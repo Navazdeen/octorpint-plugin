@@ -1,7 +1,7 @@
 // Tune view checks (Tasks 5, 6 and 7) against the deployed plugin. Harmless only: every live command is intercepted by the
 // safety net below and never reaches the printer; Klipper and print state are simulated in the browser.
 const { chromium } = require("playwright"); const fs = require("fs");
-const R = []; const ONLY = process.argv[2] || "all"; const BLOCKED = []; let FORCE_RUN_FAIL = false; let FORCE_403 = false;
+const R = []; const ONLY = process.argv[2] || "all"; const BLOCKED = []; let FORCE_RUN_FAIL = false; let FORCE_403 = false; let FORCE_RUN_500 = false;
 function ok(n, p, d) { R.push((p ? "PASS " : "FAIL ") + n + (d !== undefined ? " - " + (typeof d === "string" ? d : JSON.stringify(d)).slice(0, 220) : "")); }
 const VM = "ko.dataFor(document.getElementById('kui'))";
 const SHOTS = "/home/navaz/kobra-printer/shots/";
@@ -20,6 +20,7 @@ async function open(b, w, h, route, opts) {
     if (/\/api\/plugin\/kobra_ui$/.test(req.url()) && body.command === "run" && /^RESPOND /.test(body.script || "") && !FORCE_RUN_FAIL) return route.continue();
     if (/\/plugin\/kobra_ui\/diag$/.test(req.url())) return route.fulfill({ status: 200, contentType: "application/json", body: "{}" });   // the page's own diagnostics beacon
     BLOCKED.push(req.url().replace(/^.*\/(api|plugin\/kobra_ui)\//, "/$1/") + " " + (req.postData() || "").slice(0, 160));
+    if (FORCE_RUN_500 && body.command === "run") return route.fulfill({ status: 500, contentType: "text/html", body: "simulated: no socket" });   // makes the page use OctoPrint's fallback (also held here)
     if (FORCE_RUN_FAIL && body.command === "run") {
       // accepted, then Klipper "rejects" it: the plugin's pushed run result with ok:false
       const pg = req.frame().page();
@@ -314,6 +315,7 @@ const runs = list => list.filter(x => /"command":"run"/.test(x)).map(x => { try 
     const fakeIdle = pg => pg.evaluate(`(function (v) { if (!v._fcd7) { v._fcd7 = v.fromCurrentData; v.fromCurrentData = function () {}; }
       v.flags({ operational: true }); v.toolActual(28); v.toolTarget(0); v.bedActual(27); v.bedTarget(0);
       v.applyKlipper({ delta: { webhooks: { state: "ready" }, manual_probe: { is_active: false, z_position: null, z_position_lower: null, z_position_upper: null } } }); })(${VM})`);
+    const WIZON = /^\/plugin\/kobra_ui\/tune\/wizard \{"active":true,"token":"w[a-z0-9]{6,39}"\}$/, WIZOFF = /^\/plugin\/kobra_ui\/tune\/wizard \{"active":false,"token":"w[a-z0-9]{6,39}"\}$/;
     const wizOf = pg => pg.evaluate(() => { const v = ko.dataFor(document.getElementById("kui")), w = v.wiz && v.wiz(); return w ? { id: w.id, step: w.step, phase: w.phase } : null; });
     const card7 = pg => pg.evaluate(() => { const c = document.getElementById("kui-wiz"), vis = e => !!(e && e.offsetParent);
       return { vis: vis(c), text: vis(c) ? c.innerText : "", next: vis(document.getElementById("kui-wiz-next")) ? document.getElementById("kui-wiz-next").textContent.trim() : null,
@@ -326,7 +328,7 @@ const runs = list => list.filter(x => /"command":"run"/.test(x)).map(x => { try 
     // walk a fresh wizard to the paper step (every command held back by the net)
     const toPaper = async pg => {
       await pg.click("#kui-wiz-start-zoffset"); await pg.waitForTimeout(250); await yes(pg); await pg.waitForTimeout(500);
-      await pg.evaluate(`(function (v) { v.toolActual(150.4); v.bedActual(59.1); })(${VM})`); await pg.waitForTimeout(300);
+      await pg.evaluate(`(function (v) { v.toolTarget(150); v.bedTarget(60); v.toolActual(150.4); v.bedActual(59.1); })(${VM})`); await pg.waitForTimeout(300);
       await pg.click("#kui-wiz-next"); await pg.waitForTimeout(250); await yes(pg); await pg.waitForTimeout(500);
       await pg.evaluate(`${VM}.applyKlipper({ delta: { manual_probe: { is_active: true, z_position: 1.2, z_position_lower: null, z_position_upper: null } } })`); await pg.waitForTimeout(400);
     };
@@ -366,7 +368,7 @@ const runs = list => list.filter(x => /"command":"run"/.test(x)).map(x => { try 
     await ack(p, s1b);
     await p.evaluate(() => document.getElementById("kui-main").scrollTo(0, 0));
     await p.screenshot({ path: SHOTS + "tune-t7-z1-heat.png" });
-    const notYet = await p.evaluate(`(function (v) { v.toolActual(140); v.bedActual(60); return v.wiz().step; })(${VM})`);
+    const notYet = await p.evaluate(`(function (v) { v.toolTarget(150); v.bedTarget(60); v.toolActual(140); v.bedActual(60); return v.wiz().step; })(${VM})`);
     const slide = await p.evaluate(`(function (v) { v.toolActual(149.2); v.bedActual(58.5); var e = document.querySelector("#kui-wiz .wizstep"), a = e.getAnimations ? e.getAnimations() : [];
       return { step: v.wiz().step, ms: a.length ? a[a.length - 1].effect.getTiming().duration : null, easing: a.length ? a[a.length - 1].effect.getTiming().easing : null }; })(${VM})`);
     await p.waitForTimeout(400);
@@ -393,7 +395,7 @@ const runs = list => list.filter(x => /"command":"run"/.test(x)).map(x => { try 
     const afterB = takeBlocked(); await ack(p, afterB); await p.waitForTimeout(300);
     const s4w = await wizOf(p), s4card = await card7(p);
     await p.screenshot({ path: SHOTS + "tune-t7-z4-done.png" });
-    ok("T7 steps", s1b.some(x => x === '/plugin/kobra_ui/tune/wizard {"active":true}') && s1.length === 1 && s1[0] === "M140 S60\nM104 S150"
+    ok("T7 steps", s1b.some(x => WIZON.test(x)) && s1.length === 1 && s1[0] === "M140 S60\nM104 S150"
       && s1w && s1w.step === 0 && notYet === 0 && slide.step === 1 && /Home and probe/.test(s2card.next || "")
       && !!ask2 && /hom/i.test(ask2) && s2pre.length === 0 && s2.length === 1 && s2[0] === "G28\nPROBE_CALIBRATE"
       && s3w && s3w.step === 2 && s3card.z === "1.200" && nudge.join() === "TESTZ Z=-0.025" && zEnd === "1.175"
@@ -404,7 +406,7 @@ const runs = list => list.filter(x => /"command":"run"/.test(x)).map(x => { try 
     ok("T7 Z reading counts (180 ms)", Number(zMid) < 1.2 && Number(zMid) > 1.175 && zEnd === "1.175", { zMid, zEnd });
     await p.click("#kui-wiz-next"); await p.waitForTimeout(400);
     const fin = takeBlocked(), finW = await wizOf(p), finStore = await p.evaluate(() => sessionStorage.getItem("kobra_ui.wizard"));
-    ok("T7 done closes", fin.length === 1 && fin[0] === '/plugin/kobra_ui/tune/wizard {"active":false}' && !finW && !finStore, { fin, finW, finStore });
+    ok("T7 done closes", fin.length === 1 && WIZOFF.test(fin[0]) && !finW && !finStore, { fin, finW, finStore });
     ok("T7 slide", slide.ms === 220 && /cubic-bezier\(0?\.2, ?0?\.8, ?0?\.2, ?1\)/.test(slide.easing || ""), slide);
 
     // cancel on the paper step
@@ -412,19 +414,63 @@ const runs = list => list.filter(x => /"command":"run"/.test(x)).map(x => { try 
     await toPaper(p); const cw = await wizOf(p); takeBlocked();
     await p.click("#kui-wiz-cancel"); await p.waitForTimeout(500);
     const cb = takeBlocked(), cr = runs(cb);
-    ok("T7 cancel", cw && cw.step === 2 && cr.join() === "ABORT\nTURN_OFF_HEATERS" && cb.some(x => x === '/plugin/kobra_ui/tune/wizard {"active":false}') && !(await wizOf(p)), { cw, cb });
+    ok("T7 cancel", cw && cw.step === 2 && cr.join() === "ABORT\nTURN_OFF_HEATERS" && cb.some(x => WIZOFF.test(x)) && !(await wizOf(p)), { cw, cb });
 
-    // the probe is aborted elsewhere (the plugin's 10 minute timeout): the wizard says so
+    // the probe is aborted elsewhere (the plugin's 10 minute timeout): the wizard says so; an error from before this run is ignored
     await fakeIdle(p); takeBlocked();
+    await pushTune(p, { file_changed: false, pending_ours: false, held: false, wizard: false, saved: {}, error: "Paper test left open for 10 minutes: probe aborted and heaters off" });
+    await p.waitForTimeout(100);
     await toPaper(p); takeBlocked();
     await p.evaluate(`${VM}.applyKlipper({ delta: { manual_probe: { is_active: false, z_position: null } } })`); await p.waitForTimeout(200);
+    const staleText = (await card7(p)).text;
+    ok("T7 lost ignores an error from before the run", /Paper test aborted/.test(staleText) && /aborted or ended elsewhere/.test(staleText) && !/10 minutes/.test(staleText), staleText.slice(0, 260));
     await pushTune(p, { file_changed: false, pending_ours: false, held: false, wizard: true, saved: {}, error: "Paper test left open for 10 minutes: probe aborted and heaters off" }); await p.waitForTimeout(400);
     const lostW = await wizOf(p), lostCard = await card7(p), lostSent7 = takeBlocked();
     await p.click("#kui-wiz-next"); await p.waitForTimeout(400);
     const lostClose = takeBlocked();
     ok("T7 probe aborted elsewhere", lostW && lostW.phase === "lost" && /aborted/i.test(lostCard.text) && /10 minutes/.test(lostCard.text) && lostSent7.length === 0
-      && runs(lostClose).join() === "TURN_OFF_HEATERS" && lostClose.some(x => x === '/plugin/kobra_ui/tune/wizard {"active":false}') && !(await wizOf(p)), { lostW, lost: lostCard.text.slice(0, 240), lostSent: lostSent7, lostClose });
+      && runs(lostClose).join() === "TURN_OFF_HEATERS" && lostClose.some(x => WIZOFF.test(x)) && !(await wizOf(p)), { lostW, lost: lostCard.text.slice(0, 240), lostSent: lostSent7, lostClose });
     await pushTune(p, { file_changed: false, pending_ours: false, held: false, wizard: false, saved: {} });
+
+    // a print starting mid-wizard closes it and sends no cleanup (the heaters belong to the print)
+    await fakeIdle(p); takeBlocked();
+    await toPaper(p); takeBlocked();
+    await p.evaluate(`${VM}.flags({ operational: true, printing: true })`); await p.waitForTimeout(400);
+    const pmB = takeBlocked(), pmW = await wizOf(p), pmT = await toasts();
+    ok("T7 print starting mid-wizard closes it without cleanup", !pmW && runs(pmB).length === 0 && pmB.length === 1 && WIZOFF.test(pmB[0])
+      && pmT.some(t => /Calibration closed/.test(t) && /heaters were left alone/.test(t)), { pmW, pmB, pmT });
+    await fakeIdle(p); await p.waitForTimeout(200); takeBlocked();
+
+    // Feels right (ACCEPT) waits for Klipper to be ready
+    await toPaper(p); takeBlocked();
+    await delta(p, { webhooks: { state: "shutdown" } }); await p.waitForTimeout(300);
+    const nrA = await p.evaluate(() => ({ dis: document.getElementById("kui-wiz-next").disabled, hold: (document.getElementById("kui-wiz-hold") || {}).textContent }));
+    await p.click("#kui-wiz-next", { force: true }); await p.evaluate(`${VM}.wizNext()`); await p.waitForTimeout(300);
+    const nrAB = takeBlocked();
+    await delta(p, { webhooks: { state: "ready" } }); await p.waitForTimeout(300);
+    ok("T7 Feels right needs Klipper ready", nrA.dis && /Klipper is shutdown/.test(nrA.hold || "") && nrAB.length === 0, { nrA, nrAB });
+
+    // ACCEPT sent through OctoPrint's fallback (no reply from Klipper): no /tune/pending, the user is told to check the console
+    FORCE_RUN_500 = true;
+    await p.click("#kui-wiz-next"); await p.waitForTimeout(800);
+    FORCE_RUN_500 = false;
+    const fbB = takeBlocked(), fbW = await wizOf(p), fbCard = await card7(p);
+    const fbCmds = fbB.filter(x => /\/api\/printer\/command /.test(x)).map(x => JSON.parse(x.slice(x.indexOf("{"))).commands.join("|"));
+    ok("T7 ACCEPT without a reply", !fbB.some(x => /tune\/pending/.test(x)) && fbCmds.join() === "ACCEPT,TURN_OFF_HEATERS" && fbW && fbW.step === 3
+      && /Check the console/.test(fbCard.text) && /SAVE_CONFIG/.test(fbCard.text), { fbB, fbCmds, fbW, card: fbCard.text.slice(0, 260) });
+    await p.click("#kui-wiz-next"); await p.waitForTimeout(400); takeBlocked();
+
+    // heater targets cleared elsewhere (FIRMWARE_RESTART): the heat step stops waiting and says so
+    await fakeIdle(p); takeBlocked();
+    await p.click("#kui-wiz-start-zoffset"); await p.waitForTimeout(250); await yes(p); await p.waitForTimeout(500); takeBlocked();
+    await p.evaluate(`(function (v) { v.toolTarget(150); v.bedTarget(60); v.toolActual(80); })(${VM})`); await p.waitForTimeout(200);
+    const hlEarly = await wizOf(p);
+    await p.evaluate(`(function (v) { v.wiz().data.sentAt = Date.now() - 20000; v.toolTarget(0); v.bedTarget(0); v.toolActual(79); })(${VM})`); await p.waitForTimeout(300);
+    const hlW = await wizOf(p), hlCard = await card7(p), hlSent = takeBlocked();
+    await p.click("#kui-wiz-next"); await p.waitForTimeout(400);
+    const hlClose = takeBlocked();
+    ok("T7 heat targets cleared elsewhere", hlEarly.phase === "wait" && hlW && hlW.phase === "lost" && /Heating stopped/.test(hlCard.text) && hlSent.length === 0
+      && runs(hlClose).join() === "TURN_OFF_HEATERS" && hlClose.some(x => WIZOFF.test(x)) && !(await wizOf(p)), { hlEarly, hlW, card: hlCard.text.slice(0, 240), hlSent, hlClose });
 
     // reload mid-wizard: Continue / Abort and cool down (the net is per context, so it survives the reload)
     await fakeIdle(p); takeBlocked();
@@ -443,9 +489,33 @@ const runs = list => list.filter(x => /"command":"run"/.test(x)).map(x => { try 
     await p.screenshot({ path: SHOTS + "tune-t7-reload.png" });
     await p.click("#kui-wiz-abort"); await p.waitForTimeout(500);
     const ab = takeBlocked();
-    ok("T7 reload", !!stored && /"id":"zoffset"/.test(stored) && offer.card && offer.cont && offer.abort === "Abort and cool down"
-      && runs(ab).join() === "TURN_OFF_HEATERS" && ab.some(x => x === '/plugin/kobra_ui/tune/wizard {"active":false}') && !(await wizOf(p))
+    ok("T7 reload", !!stored && /"id":"zoffset"/.test(stored) && /"token":"w[a-z0-9]+"/.test(stored) && offer.card && offer.cont && offer.abort === "Abort and cool down"
+      && runs(ab).join() === "TURN_OFF_HEATERS" && ab.some(x => WIZOFF.test(x)) && !(await wizOf(p))
       && !(await p.evaluate(() => sessionStorage.getItem("kobra_ui.wizard"))), { stored, offer, ab, reloadStartup: reloadStartup.filter(x => /kobra_ui/.test(x)) });
+
+    // reload again: Continue is refused while Klipper isn't ready, and a print running closes it without sending anything
+    await fakeIdle(p); takeBlocked();
+    await p.click("#kui-wiz-start-zoffset"); await p.waitForTimeout(250); await yes(p); await p.waitForTimeout(500); takeBlocked();
+    await p.reload({ waitUntil: "domcontentloaded", timeout: 120000 });
+    await p.waitForSelector("html.kui-on #kui .app", { timeout: 120000 }); await p.waitForTimeout(5000);
+    await p.addStyleTag({ content: ".ui-pnotify{display:none!important}" });
+    takeBlocked();
+    const net7r2 = await netOn(p);
+    ok("T7 safety net active after the second reload", net7r2);
+    if (!net7r2) throw new Error("safety net not active after the second reload");
+    await fakeIdle(p); await p.waitForTimeout(300);
+    await delta(p, { webhooks: { state: "shutdown" } }); await p.waitForTimeout(300);
+    const cont = await p.evaluate(() => ({ phase: ko.dataFor(document.getElementById("kui")).wiz().phase, dis: document.getElementById("kui-wiz-continue").disabled,
+      hold: (document.getElementById("kui-wiz-hold") || {}).textContent }));
+    await p.evaluate(`${VM}.wizContinue()`); await p.waitForTimeout(200);
+    const contAfter = (await wizOf(p)).phase;
+    await delta(p, { webhooks: { state: "ready" } }); await p.waitForTimeout(300);
+    ok("T7 Continue refused while not ready", cont.phase === "resume" && cont.dis && /Klipper is shutdown/.test(cont.hold || "") && contAfter === "resume", { cont, contAfter });
+    takeBlocked();
+    await p.evaluate(`${VM}.flags({ operational: true, printing: true })`); await p.waitForTimeout(400);
+    const prB = takeBlocked(), prW = await wizOf(p);
+    ok("T7 abort while printing sends nothing", !prW && runs(prB).length === 0 && prB.every(x => WIZOFF.test(x)) && !(await p.evaluate(() => sessionStorage.getItem("kobra_ui.wizard"))), { prW, prB });
+    await fakeIdle(p); await p.waitForTimeout(200); takeBlocked();
 
     // reduced motion: the step change is a short fade
     const pr7 = await open(b, 1600, 1000, "tune", { reducedMotion: "reduce" });
@@ -454,7 +524,7 @@ const runs = list => list.filter(x => /"command":"run"/.test(x)).map(x => { try 
     if (!net7m) throw new Error("safety net not active on the reduced motion page");
     await fakeIdle(pr7); await pr7.waitForTimeout(300); takeBlocked();
     await pr7.click("#kui-wiz-start-zoffset"); await pr7.waitForTimeout(250); await yes(pr7); await pr7.waitForTimeout(500); takeBlocked();
-    const slideR = await pr7.evaluate(`(function (v) { v.toolActual(150); v.bedActual(60); var e = document.querySelector("#kui-wiz .wizstep"), a = e.getAnimations ? e.getAnimations() : [];
+    const slideR = await pr7.evaluate(`(function (v) { v.toolTarget(150); v.bedTarget(60); v.toolActual(150); v.bedActual(60); var e = document.querySelector("#kui-wiz .wizstep"), a = e.getAnimations ? e.getAnimations() : [];
       return { step: v.wiz().step, ms: a.length ? a[a.length - 1].effect.getTiming().duration : null, frames: a.length ? a[a.length - 1].effect.getKeyframes().map(f => f.transform || "") : null }; })(${VM})`);
     await pr7.click("#kui-wiz-cancel"); await pr7.waitForTimeout(400);
     const rc = takeBlocked();

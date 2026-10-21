@@ -5,6 +5,7 @@ JSON, so it holds lists and plain numbers only.
 """
 
 import math
+import re
 
 KNOBS = [
     {"key": "speed", "label": "Speed", "cmd": "M220 S{v}", "min": 10, "max": 300, "steps": [5, 10],
@@ -75,8 +76,33 @@ def check_changes(changes, wizard=None):
     return out
 
 
-def wizard_active(until, now):
-    return now <= until
+WIZARD_TTL = 600  # a wizard's flag lapses this long after its last heartbeat
+WIZARD_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
+
+
+def wizard_active(tokens, now):
+    """True while any wizard's flag is unexpired. `tokens` is {token: until}; a plain number is one `until`."""
+    if isinstance(tokens, dict):
+        return any(now <= until for until in tokens.values())
+    return now <= tokens
+
+
+def wizard_token_ok(token):
+    return isinstance(token, str) and bool(WIZARD_TOKEN_RE.match(token))
+
+
+def wizard_set(tokens, token, active, now, ttl=WIZARD_TTL):
+    """Turn one wizard's flag on (refresh) or off. Returns (new tokens dict, newly_active).
+
+    Expired tokens are pruned. newly_active is True only when this token was not already active,
+    so the 60 s heartbeats don't count as a new wizard. Clearing a token leaves the others alone."""
+    out = {t: u for t, u in tokens.items() if now <= u}
+    newly = bool(active) and token not in out
+    if active:
+        out[token] = now + ttl
+    else:
+        out.pop(token, None)
+    return out, newly
 
 
 def restart_action(s):
@@ -111,7 +137,7 @@ def queue_state(status, tune, now, connected=True, octoprint_busy=False):
     g = lambda obj, key: ((status.get(obj) or {}).get(key))
     return {"klippy": (g("webhooks", "state") or "unknown") if connected else "unknown",
             "paused": bool(g("pause_resume", "is_paused")), "octoprint_busy": bool(octoprint_busy), "print_state": g("print_stats", "state") or "",
-            "idle_state": g("idle_timeout", "state") or "", "wizard": wizard_active(tune.wizard_until, now),
+            "idle_state": g("idle_timeout", "state") or "", "wizard": wizard_active(tune.wizards, now),
             "probing": bool(g("manual_probe", "is_active")), "held": tune.held,
             "file_changed": tune.file_changed, "pending": bool(g("configfile", "save_config_pending")),
             "pending_ours": tune.pending_ours}

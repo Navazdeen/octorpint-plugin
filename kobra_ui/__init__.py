@@ -769,13 +769,16 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
         if not Permissions.CONTROL.can():
             flask.abort(403)
         body = flask.request.get_json(silent=True)
-        active = bool(body.get("active")) if isinstance(body, dict) else False
+        if not isinstance(body, dict) or not tuning.wizard_token_ok(body.get("token")):
+            return flask.make_response(flask.jsonify({"error": "token: 1-40 letters, digits, - or _"}), 400)
+        active = bool(body.get("active"))
         with self._tune_lock:
-            if active and not tuning.wizard_active(self._tune.wizard_until, time.time()):
-                self._probe_reset = True  # wizard newly opened (the 60 s repeats don't count)
-            self._tune.wizard_until = time.time() + 600 if active else 0.0
+            self._tune.wizards, newly = tuning.wizard_set(self._tune.wizards, body["token"], active, time.time())
+            if newly:
+                self._probe_reset = True  # this wizard was just opened (its 60 s repeats don't count)
+            on = tuning.wizard_active(self._tune.wizards, time.time())
         self._push_tune()
-        return flask.jsonify({"wizard": active})
+        return flask.jsonify({"wizard": on})
 
     @octoprint.plugin.BlueprintPlugin.route("/tune/pending", methods=["POST"])
     def tune_pending(self):
@@ -947,7 +950,7 @@ def _history(name):
 
 
 __plugin_name__ = "Kobra UI"
-__plugin_version__ = "2.9.8"
+__plugin_version__ = "2.9.9"
 __plugin_description__ = "Full-screen console for the Kobra 2 Neo on OctoPrint + Klipper"
 __plugin_pythoncompat__ = ">=3.9,<4"
 __plugin_implementation__ = KobraUiPlugin()

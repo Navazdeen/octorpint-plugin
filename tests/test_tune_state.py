@@ -21,3 +21,9 @@ def test_public_shape(tmp_path):
     s = TuneState(str(tmp_path))
     assert set(s.public()) == {"file_changed", "pending_ours", "held", "wizard", "saved"}
     assert s.public()["wizard"] is False
+
+
+def test_wizard_tokens_not_persisted(tmp_path):
+    s = TuneState(str(tmp_path)); s.wizards = {"a": 9e18}; s.save()
+    assert s.public()["wizard"] is True
+    assert TuneState(str(tmp_path)).wizards == {}

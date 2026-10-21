@@ -1,6 +1,6 @@
 import pytest
 
-from tuning import KNOBS, blocked_reason, probe_timed_out, queue_state, check_changes, format_value, restart_action, rotation_distance, wizard_active
+from tuning import KNOBS, blocked_reason, probe_timed_out, queue_state, check_changes, format_value, restart_action, rotation_distance, wizard_active, wizard_set, wizard_token_ok
 
 
 def test_format_value():
@@ -47,6 +47,43 @@ def test_restart_action(over, want):
 def test_wizard_flag_expires():
     assert wizard_active(1000, 999) and not wizard_active(1000, 1001)
 
+
+def test_wizard_tokens_two_tabs():
+    t, new_a = wizard_set({}, "a", True, 100.0)
+    t, new_b = wizard_set(t, "b", True, 110.0)
+    assert new_a and new_b and wizard_active(t, 120.0)
+    t, _ = wizard_set(t, "a", False, 130.0)          # tab A finishes
+    assert set(t) == {"b"} and wizard_active(t, 130.0)  # tab B still holds the flag
+    t, _ = wizard_set(t, "b", False, 140.0)
+    assert t == {} and not wizard_active(t, 140.0)
+
+
+def test_wizard_tokens_expire_and_prune():
+    t, _ = wizard_set({}, "a", True, 100.0)
+    assert wizard_active(t, 700.0) and not wizard_active(t, 701.0)
+    t, newly = wizard_set(t, "b", True, 800.0)        # "a" lapsed: pruned on the next call
+    assert set(t) == {"b"} and newly
+    t, _ = wizard_set(t, "zzz", False, 801.0)          # clearing an unknown token changes nothing
+    assert set(t) == {"b"}
+
+
+def test_wizard_newly_active_only_for_new_token():
+    t, newly = wizard_set({}, "a", True, 100.0)
+    assert newly
+    t, newly = wizard_set(t, "a", True, 160.0)         # heartbeat
+    assert not newly and t["a"] == 760.0
+    t, newly = wizard_set(t, "b", True, 170.0)         # a second wizard opens while "a" is active
+    assert newly
+    t, newly = wizard_set(t, "a", True, 2000.0)        # "a" had lapsed: counts as new again
+    assert newly
+    t, newly = wizard_set(t, "c", False, 2001.0)
+    assert not newly
+
+
+def test_wizard_token_ok():
+    assert wizard_token_ok("w-1a2b_C") and wizard_token_ok("x" * 40)
+    assert not wizard_token_ok("") and not wizard_token_ok("x" * 41) and not wizard_token_ok("a b") and not wizard_token_ok(5) and not wizard_token_ok(None)
+
 def test_knobs_match_spec():
     k = {x["key"]: x for x in KNOBS}
     assert list(k) == ["speed", "flow", "pa", "pa_smooth", "accel", "scv", "zoff"]
@@ -62,7 +99,7 @@ class _T:
     file_changed = True
     pending_ours = False
     held = True
-    wizard_until = 0.0
+    wizards = {}
 
 
 def test_queue_state_and_reason():

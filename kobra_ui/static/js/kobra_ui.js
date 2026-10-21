@@ -297,7 +297,8 @@ $(function () {
             if (run.after) run.after(false);
         };
         self.newRunId = function () { return "r" + (++runSeq) + "-" + Date.now().toString(36); };
-        // after(ok) runs once Klipper has answered (ok false: it refused the command); on the OctoPrint fallback right away
+        // after(ok) runs once Klipper has answered (ok false: it refused the command); on the OctoPrint fallback right away,
+        // as after(true, {fallback: true}): sent, outcome unknown (callers that only look at ok treat it as done)
         self.gcode = function (cmd, after, el) {
             var id = self.newRunId(), run = self.runFeedback(id, cmd, after, el);
             OctoPrint.simpleApiCommand(PLUGIN, "run", { script: cmd, id: id }).fail(function () {
@@ -305,7 +306,7 @@ $(function () {
                 delete runs[id]; setBusy(run.btn, false);
                 OctoPrint.control.sendGcode(cmd);
                 if (run.toast) self.toastSet(run.toast, "Sent " + cmd.split(/\s/)[0], "info", "Watch the console for the result.");
-                if (after) after(true);
+                if (after) after(true, { fallback: true });   // sent, but nobody knows whether Klipper took it
             });
         };
         function finishRun(r) {
