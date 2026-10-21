@@ -27,13 +27,14 @@ try { if (window.localStorage.getItem("kobra_ui.classic") !== "1") document.docu
 </script>
 
 <script type="text/html" id="kui-knob">
-  <div class="knob" data-bind="attr: { 'data-key': key }, css: { 'is-changed': changed(), 'is-off': !!$root.tuneBlock(), 'is-drag': dragging() }">
+  <div class="knob" data-bind="attr: { 'data-key': key }, css: { 'is-changed': changed(), 'is-off': !!$root.tuneBlock(), 'is-drag': dragging(), 'is-saved': flash() }">
     <span class="kname"><span data-bind="text: label"></span><small data-bind="text: cmdName, attr: { title: title }"></small></span>
     <div class="kctl">
       <div class="ktrack" data-bind="event: { pointerdown: $root.tuneDown }">
         <span class="krail"></span><span class="kfill" data-bind="style: { transform: fillStyle() }"></span>
         <span class="ktick" data-bind="visible: tickLeft() !== null, style: { left: tickLeft() }, attr: { 'data-l': tickLabel() }"></span>
-        <span class="kmove"><span class="kpos" data-bind="style: { transform: thumbStyle() }"><span class="kthumb" role="slider" data-bind="visible: value() !== null, attr: { 'aria-label': label, 'aria-valuemin': min, 'aria-valuemax': max, 'aria-valuenow': value(), 'aria-valuetext': valueAria(), 'aria-disabled': $root.tuneBlock() ? 'true' : null, tabindex: $root.tuneBlock() ? -1 : 0 }, event: { keydown: $root.tuneKey }"></span></span></span>
+        <span class="ktick2" title="Saved to printer.cfg; applies after the restart" data-bind="visible: savedLeft() !== null, style: { left: savedLeft() }"></span>
+        <span class="kmove"><span class="kpos" data-bind="style: { transform: thumbStyle() }"><span class="kthumb" role="slider" data-bind="visible: value() !== null, attr: { 'aria-label': label, 'aria-valuemin': min, 'aria-valuemax': max, 'aria-valuenow': value(), 'aria-valuetext': valueAria(), 'aria-disabled': $root.tuneBlock() ? 'true' : null, tabindex: $root.tuneBlock() ? -1 : 0 }, event: { keydown: $root.tuneKey, keyup: $root.tuneKeyUp, blur: $root.tuneBlur }"></span></span></span>
       </div>
       <div class="ksteps" data-bind="foreach: stepButtons">
         <button type="button" data-bind="text: label, attr: { 'data-d': d, 'aria-label': aria }, enable: !$root.tuneBlock(), click: function () { $root.tuneStep($parent, $data) }"></button>
@@ -402,6 +403,17 @@ try { if (window.localStorage.getItem("kobra_ui.classic") !== "1") document.docu
               <p id="kui-tune-block" class="kblock" data-bind="visible: tuneBlock(), text: tuneBlock() + '. The sliders work again once it is ready.'"></p>
               <p class="empty" data-bind="visible: !tuneKnobs().length, text: tuneError() || 'Reading the tuning values…'"></p>
               <div id="kui-tune-knobs" class="knobs" data-bind="template: { name: 'kui-knob', foreach: tuneKnobs }"></div>
+              <div class="kactions" id="kui-tune-actions">
+                <button type="button" class="kb" id="kui-tune-revert" data-bind="enable: tuneChanged().length > 0 && !tuneBlock(), click: tuneRevert"><i class="fa-solid fa-rotate-left"></i>Revert all to config</button>
+                <button type="button" class="kb accent" id="kui-tune-save" data-bind="enable: tuneSaveable().length > 0 && !tuneBlock(), click: tuneSaveOpen"><i class="fa-regular fa-floppy-disk"></i>Save to config…</button>
+              </div>
+              <!-- ko if: tuneChip() -->
+              <div class="kchip" id="kui-tune-chip" role="status">
+                <span class="ktxt"><b data-bind="text: tuneChip().text"></b><span data-bind="visible: !!tuneChip().keys, text: ' · ' + tuneChip().keys"></span></span>
+                <button type="button" class="kb sm" id="kui-chip-hold" data-bind="visible: tuneChip().canHold, text: tuneChip().held ? 'Release' : 'Hold', click: tuneHold"></button>
+                <button type="button" class="kb sm primary" id="kui-chip-now" data-bind="visible: tuneChip().canNow, click: tuneRestartNow"><i class="fa-solid fa-rotate"></i>Restart now</button>
+              </div>
+              <!-- /ko -->
               <p class="note">Changes apply as soon as you let go of a slider or press a step, and last until Klipper restarts. Speed and flow are for the current print only.</p>
             </section>
             <section class="card" id="kui-tune-wiz" aria-labelledby="kui-h-cal">
@@ -713,6 +725,19 @@ try { if (window.localStorage.getItem("kobra_ui.classic") !== "1") document.docu
         <button class="kb" data-bind="click: confirmNo"><i class="fa-solid fa-xmark"></i>Back</button>
         <button class="kb" data-bind="css: confirmDanger() ? 'danger' : 'primary', click: confirmYes"><i class="fa-solid fa-check"></i><span data-bind="text: confirmButton()"></span></button>
         <!-- /ko -->
+      </div>
+    </div>
+  </div>
+
+  <div class="kmodalwrap" id="kui-tune-diff" data-bind="visible: tuneDiffOpen()" role="dialog" aria-modal="true" aria-labelledby="kui-diff-h">
+    <div class="kmodal">
+      <h4 id="kui-diff-h"><i class="fa-regular fa-floppy-disk"></i><span>Save to printer.cfg?</span></h4>
+      <div class="kdiff" data-bind="visible: tuneDiffLines().length, foreach: tuneDiffLines"><div class="dline" data-bind="text: t, css: c"></div></div>
+      <p data-bind="visible: tuneDiffZ()">Z offset: Klipper applies it to the probe (Z_OFFSET_APPLY_PROBE)</p>
+      <p class="kdnote">Klipper restarts after the print, or when you press Restart now. A backup of the old file goes to the config history.</p>
+      <div class="foot">
+        <button class="kb" id="kui-diff-cancel" data-bind="click: tuneSaveCancel"><i class="fa-solid fa-xmark"></i>Cancel</button>
+        <button class="kb primary" id="kui-diff-save" data-bind="click: tuneSaveGo"><i class="fa-solid fa-check"></i>Save</button>
       </div>
     </div>
   </div>

@@ -280,9 +280,11 @@ $(function () {
         function setBusy(btn, on) { if (!btn) return; btn.classList.toggle("is-busy", on); if (on) btn.setAttribute("aria-busy", "true"); else btn.removeAttribute("aria-busy"); }
         function cleanError(e) { return String(e || "Klipper didn't say why.").split("\n")[0].replace(/^!!\s*/, "").slice(0, 200); }
         // register a run so its pushed result turns into a toast and the clicked button's spinner stops
-        self.runFeedback = function (id, cmd, after) {
+        // el: the element that started it (its button gets the spinner); null for none; left out, the focused button
+        self.runFeedback = function (id, cmd, after, el) {
             var fb = feedbackFor(cmd);
-            var btn = document.activeElement && document.activeElement.closest ? document.activeElement.closest("#kui button") : null;
+            if (el === undefined) el = document.activeElement;
+            var btn = el && el.closest ? el.closest("#kui button") : null;
             var run = runs[id] = { cmd: cmd, fb: fb, btn: btn, after: after, toast: fb.busy ? self.toast(fb.busy, "busy") : null };
             setBusy(btn, true);
             return run;
@@ -296,8 +298,8 @@ $(function () {
         };
         self.newRunId = function () { return "r" + (++runSeq) + "-" + Date.now().toString(36); };
         // after(ok) runs once Klipper has answered (ok false: it refused the command); on the OctoPrint fallback right away
-        self.gcode = function (cmd, after) {
-            var id = self.newRunId(), run = self.runFeedback(id, cmd, after);
+        self.gcode = function (cmd, after, el) {
+            var id = self.newRunId(), run = self.runFeedback(id, cmd, after, el);
             OctoPrint.simpleApiCommand(PLUGIN, "run", { script: cmd, id: id }).fail(function () {
                 // no socket path (Klipper's API socket missing): send through OctoPrint, without a completion signal
                 delete runs[id]; setBusy(run.btn, false);

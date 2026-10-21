@@ -776,3 +776,23 @@ html.kui-on #offline_overlay .btn:hover, html.kui-on #reloadui_overlay .btn:hove
   #kui .ktrack .ktick { top: 10px; }
   #kui .ktrack .kpos { top: 14px; }
 }
+
+/* ---------- Tune: save to config, revert, restart chip ---------- */
+#kui .knob { position: relative; }
+#kui .ktrack .ktick2 { position: absolute; top: 8px; width: 8px; height: 8px; margin-left: -4px; box-sizing: border-box; border-radius: 50%; border: 1px solid var(--accent-ink); background: none; pointer-events: none; }
+#kui .knob.is-saved::after { content: ""; position: absolute; inset: 0; border-radius: 6px; background: rgba(68,162,130,.16); pointer-events: none; animation: kui-saved-flash .4s var(--ease-out); }
+@keyframes kui-saved-flash { from { opacity: 1; } to { opacity: 0; } }
+#kui .kactions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: space-between; margin-top: 16px; }
+#kui .kchip { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 14px; padding: 10px 12px; border-radius: 8px; background: var(--pill-warning-bg); color: var(--pill-warning-ink); font-size: 12px; animation: kui-chip-in .2s var(--ease-out); }
+#kui .kchip .ktxt { flex: 1 1 200px; min-width: 0; color: var(--text); }
+#kui .kchip .ktxt b { font-weight: 500; color: var(--pill-warning-ink); }
+@keyframes kui-chip-in { from { opacity: 0; transform: translateY(8px); } }
+#kui .kdiff { margin: 8px 0; padding: 8px 0; border-radius: 6px; background: var(--surface); font: 12px/18px var(--mono); max-height: 40vh; overflow: auto; }
+#kui .kdiff .dline { white-space: pre; padding: 0 12px; color: #b9bac0; }
+#kui .kdiff .dline.d-head { color: var(--muted); }
+#kui .kdiff .dline.d-add { color: var(--pill-positive-ink); background: var(--pill-positive-bg); }
+#kui .kdiff .dline.d-del { color: var(--pill-negative-ink); background: var(--pill-negative-bg); }
+#kui .kmodal .kdnote { color: var(--muted); font-size: 12px; }
+@media (prefers-reduced-motion: reduce) {
+  #kui .kchip, #kui .knob.is-saved::after { animation-duration: .08s; }
+}

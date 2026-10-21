@@ -41,11 +41,19 @@ window.KobraTune = function (self, h) {
 
     function makeRow(kn, name) {
         var step = Math.min.apply(Math, kn.steps), dec = decimals(step);
+        function clamp(v) { return Math.min(kn.max, Math.max(kn.min, v)); }
+        function frac(v) { return v === null ? 0 : (clamp(v) - kn.min) / (kn.max - kn.min); }
         var r = {
-            key: kn.key, label: kn.label, cmd: kn.cmd, min: kn.min, max: kn.max, steps: kn.steps, unit: kn.unit,
+            key: kn.key, label: kn.label, cmd: kn.cmd, save: kn.save, min: kn.min, max: kn.max, steps: kn.steps, unit: kn.unit,
             cmdName: name, dec: dec, unitStep: step,
             dragging: ko.observable(false)
         };
+        r.flash = ko.observable(false);
+        // the value saved to printer.cfg that Klipper only takes on after a restart: a second, hollow tick
+        r.savedLeft = ko.pureComputed(function () {
+            var v = (self.tuneState().saved || {})[kn.key];
+            return v === undefined || v === null || isNaN(v) ? null : (frac(Number(v)) * 100).toFixed(3) + "%";
+        });
         // Klipper's live value, in the row's units
         r.live = ko.pureComputed(function () {
             var o = self.kstat()[kn.live[0]], v = o ? o[kn.live[1]] : undefined;
@@ -69,8 +77,6 @@ window.KobraTune = function (self, h) {
             var v = r.value(), c = r.config();
             return v !== null && c !== null && Math.abs(v - c) > step / 2;
         });
-        function clamp(v) { return Math.min(kn.max, Math.max(kn.min, v)); }
-        function frac(v) { return v === null ? 0 : (clamp(v) - kn.min) / (kn.max - kn.min); }
         r.frac = ko.pureComputed(function () { return frac(r.value()); });
         r.thumbStyle = ko.pureComputed(function () { return "translateX(" + (r.frac() * 100).toFixed(3) + "%)"; });
         r.fillStyle = ko.pureComputed(function () { return "scaleX(" + r.frac().toFixed(5) + ")"; });
@@ -110,12 +116,33 @@ window.KobraTune = function (self, h) {
                     if (!ok && zTarget !== null) zTarget = round(zTarget - d, 6);
                     if (!zOut) zTarget = null;
                     if (!ok) r.value(r.live());
-                });
+                }, null);
                 return;
             }
             text = kn.cmd.replace("{v}", plain(v));
             r.value(v);
-            self.gcode(text, function (ok) { if (!ok && !r.dragging()) r.value(r.live()); });
+            self.gcode(text, function (ok) { if (!ok && !r.dragging()) r.value(r.live()); }, null);
+        };
+        // the command that puts this row back to printer.cfg
+        r.revertCmd = function () {
+            if (kn.key === "zoff") {
+                var from = expected(); if (from === null) from = 0;
+                return kn.cmd.replace("{d}", plain(round(-from, 3))) + (self.homedZ() ? " MOVE=1" : "");
+            }
+            return kn.cmd.replace("{v}", plain(r.config()));
+        };
+        // keyboard: the value moves at once, the command goes out when the key is let go (or 400 ms after the last press)
+        var kTimer = null;
+        r.kbdActive = function () { return kTimer !== null; };
+        r.kbdMove = function (to, d) {
+            var v = to !== null ? to : (kTimer !== null || r.dragging() ? r.value() : base()) + d;
+            r.dragging(true); r.value(round(clamp(v), 6));
+            clearTimeout(kTimer); kTimer = setTimeout(r.kbdSend, 400);
+        };
+        r.kbdSend = function () {
+            if (kTimer === null) return;
+            clearTimeout(kTimer); kTimer = null;
+            var v = r.value(); r.dragging(false); r.send(v);
         };
         r.stepBy = function (d) { r.send(base() + d); };
         r.step = r.stepBy;
@@ -163,33 +190,135 @@ window.KobraTune = function (self, h) {
         var ev = e.originalEvent || e;
         if (self.tuneBlock() || (ev.button !== undefined && ev.button > 0)) return true;
         var track = e.currentTarget || ev.currentTarget, rect = track.getBoundingClientRect();
+        var onThumb = !!(ev.target && ev.target.closest && ev.target.closest(".kthumb")), moved = false;
         function at(x) { return r.valueAt((x - rect.left) / rect.width); }
         try { track.setPointerCapture(ev.pointerId); } catch (err) { /* old browsers: listeners below still work while over the track */ }
-        r.dragging(true); r.value(at(ev.clientX));
-        function move(m) { rect = track.getBoundingClientRect(); r.value(at(m.clientX)); }
+        r.kbdSend();
+        r.dragging(true);
+        if (!onThumb) { r.value(at(ev.clientX)); moved = true; }   // a tap on the thumb itself changes nothing
+        function move(m) { moved = true; rect = track.getBoundingClientRect(); r.value(at(m.clientX)); }
+        function unlisten() {
+            track.removeEventListener("pointermove", move); track.removeEventListener("pointerup", end);
+            track.removeEventListener("pointercancel", end); track.removeEventListener("lostpointercapture", end);
+        }
         function end(u) {
-            track.removeEventListener("pointermove", move); track.removeEventListener("pointerup", end); track.removeEventListener("pointercancel", end);
+            unlisten();
             var v = r.value(); r.dragging(false);
-            if (u.type === "pointercancel") { r.value(r.live()); return; }   // the browser took the gesture (scroll): send nothing
+            // the browser took the gesture (scroll) or the capture went away: send nothing, follow Klipper again
+            if (u.type !== "pointerup") { r.value(r.live()); return; }
+            if (!moved) return;
             r.send(v);
         }
-        track.addEventListener("pointermove", move); track.addEventListener("pointerup", end); track.addEventListener("pointercancel", end);
+        track.addEventListener("pointermove", move); track.addEventListener("pointerup", end);
+        track.addEventListener("pointercancel", end); track.addEventListener("lostpointercapture", end);
         ev.preventDefault();
         return false;
     };
+    // arrows and Page keys move the value; Home and End jump to the ends. One command per gesture, sent on key up.
     self.tuneKey = function (r, e) {
         if (self.tuneBlock()) return true;
-        var big = Math.max.apply(Math, r.steps), d = { ArrowRight: r.unitStep, ArrowUp: r.unitStep, ArrowLeft: -r.unitStep, ArrowDown: -r.unitStep, PageUp: big, PageDown: -big }[e.key];
-        if (d === undefined) return true;
-        r.stepBy(d);
+        var big = Math.max.apply(Math, r.steps), k = e.key;
+        var d = { ArrowRight: r.unitStep, ArrowUp: r.unitStep, ArrowLeft: -r.unitStep, ArrowDown: -r.unitStep, PageUp: big, PageDown: -big }[k];
+        if (d !== undefined) r.kbdMove(null, d);
+        else if (k === "Home") r.kbdMove(r.min, 0);
+        else if (k === "End") r.kbdMove(r.max, 0);
+        else return true;
         return false;
     };
+    self.tuneKeyUp = function (r, e) { if (r.kbdActive()) r.kbdSend(); return true; };
+    self.tuneBlur = function (r) { r.kbdSend(); return true; };
     self.tuneStep = function (r, b) { r.stepBy(b.d); };
+
+    /* ------------------------------ save to config, revert, restart chip ------------------------------ */
+    function flashRows(rows) {
+        rows.forEach(function (r) { r.flash(false); });
+        setTimeout(function () { rows.forEach(function (r) { r.flash(true); }); }, 20);
+        setTimeout(function () { rows.forEach(function (r) { r.flash(false); }); }, 460);
+    }
+    function failText(x, fallback) { return (x && x.responseJSON && x.responseJSON.error) || fallback; }
+    self.tuneChanged = ko.pureComputed(function () { return self.tuneKnobs().filter(function (r) { return r.changed(); }); });
+    self.tuneSaveable = ko.pureComputed(function () { return self.tuneChanged().filter(function (r) { return r.save === "file" || r.save === "probe"; }); });
+
+    self.tuneRevert = function () {
+        var rows = self.tuneChanged();
+        if (!rows.length || self.tuneBlock()) return;
+        self.confirm("Revert to printer.cfg?", h.num(rows.length) + (rows.length === 1 ? " value goes" : " values go") + " back to what printer.cfg says: "
+            + rows.map(function (r) { return r.label.toLowerCase(); }).join(", ") + ". Nothing is written to the file.", "Revert", false, function () {
+            var now = self.tuneChanged();
+            if (!now.length || self.tuneBlock()) return;
+            self.gcode(now.map(function (r) { return r.revertCmd(); }).join("\n"), null, null);
+        });
+    };
+
+    self.tuneDiffOpen = ko.observable(false);
+    self.tuneDiffLines = ko.observableArray([]);
+    self.tuneDiffZ = ko.observable(false);
+    self.tuneDiffBusy = ko.observable(false);
+    var saveJob = null;   // {file: {key: value}, rows, probe: bool} for the open dialog
+    function diffLines(text) {
+        return String(text || "").split("\n").filter(function (l) { return l !== ""; }).map(function (l) {
+            if (/^(\+\+\+|---|@@)/.test(l)) return { t: l, c: "d-head" };
+            if (l.charAt(0) === "+") return { t: l, c: "d-add" };
+            if (l.charAt(0) === "-") return { t: "−" + l.slice(1), c: "d-del" };
+            return { t: l, c: "d-ctx" };
+        });
+    }
+    self.tuneSaveOpen = function () {
+        var rows = self.tuneSaveable();
+        if (!rows.length || self.tuneBlock()) return;
+        var file = {}, fileRows = rows.filter(function (r) { return r.save === "file"; }), probe = rows.some(function (r) { return r.key === "zoff"; });
+        fileRows.forEach(function (r) { file[r.key] = Number(plain(r.value())); });
+        saveJob = { file: file, fileRows: fileRows, probeRows: rows.filter(function (r) { return r.key === "zoff"; }), probe: probe };
+        function show(diff) { self.tuneDiffLines(diffLines(diff)); self.tuneDiffZ(probe); self.tuneDiffOpen(true); }
+        if (!fileRows.length) { show(""); return; }
+        OctoPrint.get("plugin/" + PLUGIN + "/tune/preview", { data: { changes: JSON.stringify(file) } }).done(function (r) { show(r && r.diff); })
+            .fail(function (x) { saveJob = null; self.toast("Couldn't preview the change", "bad", failText(x, "No answer from OctoPrint. Try again.")); });
+    };
+    self.tuneSaveCancel = function () { self.tuneDiffOpen(false); saveJob = null; };
+    self.tuneSaveGo = function () {
+        var job = saveJob; self.tuneDiffOpen(false); saveJob = null;
+        if (!job) return;
+        function probeStep() {
+            if (!job.probe) return;
+            self.gcode("Z_OFFSET_APPLY_PROBE", function (ok) {
+                if (!ok) return;
+                OctoPrint.postJson("plugin/" + PLUGIN + "/tune/pending", {}).done(function () { flashRows(job.probeRows); })
+                    .fail(function (x) { self.toast("Couldn't note the Z offset as waiting", "bad", failText(x, "Klipper has it; use Restart now when the printer is idle.")); });
+            }, null);
+        }
+        if (!Object.keys(job.file).length) { probeStep(); return; }
+        self.tuneDiffBusy(true);
+        OctoPrint.postJson("plugin/" + PLUGIN + "/tune/save", { changes: job.file }).done(function (r) {
+            self.toast(r && r.saved === false ? "printer.cfg already has these values" : "Saved to printer.cfg", r && r.saved === false ? "info" : "good", "They apply after the next Klipper restart.");
+            flashRows(job.fileRows); probeStep();
+        }).fail(function (x) { self.toast("Couldn't save to printer.cfg", "bad", failText(x, "No answer from OctoPrint. Try again.")); })
+            .always(function () { self.tuneDiffBusy(false); });
+    };
+
+    self.tuneChip = ko.pureComputed(function () {
+        var s = self.tuneState();
+        if (!s || !(s.file_changed || s.pending_ours)) return null;
+        var keys = Object.keys(s.saved || {}).map(function (k) {
+            var r = self.tuneKnobs().filter(function (x) { return x.key === k; })[0]; return r ? r.label : k;
+        });
+        return { text: "Changes waiting for a restart", keys: keys.join(", "), held: !!s.held, canHold: true, canNow: self.canMachine() };
+    });
+    self.tuneQueue = function (action) {
+        OctoPrint.postJson("plugin/" + PLUGIN + "/tune/queue", { action: action }).fail(function (x) {
+            self.toast(action === "now" ? "Couldn't restart Klipper" : "Couldn't change the restart", "bad", failText(x, "No answer from OctoPrint. Try again."));
+        });
+    };
+    self.tuneHold = function () { self.tuneQueue(self.tuneState().held ? "release" : "hold"); };
+    self.tuneRestartNow = function () { self.tuneQueue("now"); };
 
     /* ------------------------------ wiring ------------------------------ */
     var baseMessage = self.onDataUpdaterPluginMessage;
     self.onDataUpdaterPluginMessage = function (plugin, data) {
-        if (plugin === PLUGIN && data && data.tune) self.tuneState(data.tune);
+        if (plugin === PLUGIN && data && data.tune) {
+            self.tuneState(data.tune);
+            if (data.tune.restarted) self.toast("Klipper restarted with the new settings", "good");
+            if (data.tune.error) self.toast("The restart didn't go through", "bad", String(data.tune.error).slice(0, 200));
+        }
         return baseMessage.apply(self, arguments);
     };
     var baseStartup = self.onStartupComplete;
