@@ -1856,6 +1856,8 @@ $(function () {
         if (window.KobraDeck) window.KobraDeck(self, { PLUGIN: PLUGIN, store: store, esc: esc, num: num, k: k, schedulePack: schedulePack });
         // live tuning sliders live in kobra_tune.js
         if (window.KobraTune) window.KobraTune(self, { PLUGIN: PLUGIN, store: store, esc: esc, num: num, k: k, schedulePack: schedulePack });
+        // calibration wizards (frame and Z offset paper test) live in kobra_wizards.js
+        if (window.KobraWizards) window.KobraWizards(self, { PLUGIN: PLUGIN, store: store, esc: esc, num: num, k: k, schedulePack: schedulePack });
     }
 
     OCTOPRINT_VIEWMODELS.push({

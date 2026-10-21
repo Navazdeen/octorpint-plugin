@@ -44,6 +44,36 @@ try { if (window.localStorage.getItem("kobra_ui.classic") !== "1") document.docu
   </div>
 </script>
 
+<!-- wizard step views: a step with view: "x" renders the template kui-wiz-x (with $root) -->
+<script type="text/html" id="kui-wiz-heat">
+  <div class="wheat" data-bind="foreach: wizHeat">
+    <div class="wh"><span class="wl" data-bind="text: label"></span><span class="wm"><i data-bind="style: { transform: 'scaleX(' + frac() + ')' }"></i></span><span class="wv num" data-bind="text: text()"></span></div>
+  </div>
+</script>
+
+<script type="text/html" id="kui-wiz-zpaper">
+  <div class="wzgrid">
+    <svg class="wfig" viewBox="0 0 360 130" role="img" aria-label="The nozzle above a sheet of paper on the bed">
+      <rect class="wbed" x="30" y="104" width="300" height="10" rx="2"></rect>
+      <rect class="wpaper" x="104" y="100" width="152" height="4" rx="1"></rect>
+      <text class="wlbl" x="262" y="96">paper</text>
+      <g class="wnoz" data-bind="style: { transform: wizZNozzle() }">
+        <rect class="wblock" x="-24" y="-64" width="48" height="34" rx="3"></rect>
+        <path class="wtip" d="M-11 -30 H11 L4 -1.5 Q0 0 -4 -1.5 Z"></path>
+      </g>
+    </svg>
+    <div class="wread">
+      <div class="wbig"><span class="v num" id="kui-wiz-z" data-bind="text: wizZText()"></span><span class="u">mm nozzle Z</span></div>
+      <div class="wpad" role="group" aria-label="Move the nozzle">
+        <button type="button" data-d="-0.1" aria-label="Lower the nozzle 0.1 mm" data-bind="enable: wizZCan(), click: function () { wizZNudge(-0.1) }">−0.1<small>lower</small></button>
+        <button type="button" data-d="-0.025" aria-label="Lower the nozzle 0.025 mm" data-bind="enable: wizZCan(), click: function () { wizZNudge(-0.025) }">−0.025<small>lower</small></button>
+        <button type="button" data-d="0.025" aria-label="Raise the nozzle 0.025 mm" data-bind="enable: wizZCan(), click: function () { wizZNudge(0.025) }">+0.025<small>raise</small></button>
+        <button type="button" data-d="0.1" aria-label="Raise the nozzle 0.1 mm" data-bind="enable: wizZCan(), click: function () { wizZNudge(0.1) }">+0.1<small>raise</small></button>
+      </div>
+    </div>
+  </div>
+</script>
+
 <div id="kui">
   <div class="app">
     <nav class="rail" aria-label="Main">
@@ -398,6 +428,27 @@ try { if (window.localStorage.getItem("kobra_ui.classic") !== "1") document.docu
           <div class="right" data-bind="template: { name: 'kui-topright' }"></div></header>
         <div class="view">
           <div class="tunewrap">
+            <section class="card wizcard" id="kui-wiz" aria-labelledby="kui-h-wiz" data-bind="visible: !!wiz()">
+              <h2 id="kui-h-wiz"><span data-bind="text: wizTitle()"></span><span class="aside" data-bind="text: wizOf()"></span></h2>
+              <div class="wbars" aria-hidden="true" data-bind="foreach: wizBars()"><i data-bind="css: $data"></i></div>
+              <div class="wizstep" aria-live="polite">
+                <h3 data-bind="text: wizStepTitle()"></h3>
+                <p class="wtext" data-bind="text: wizText()"></p>
+                <!-- ko if: wizViewName() --><div class="wview" data-bind="template: { name: 'kui-wiz-' + wizViewName() }"></div><!-- /ko -->
+                <p class="wstatus" id="kui-wiz-status" data-bind="visible: wizStatus(), text: wizStatus()"></p>
+                <p class="kblock" data-bind="visible: wizError(), text: wizError()"></p>
+              </div>
+              <div class="wfoot">
+                <!-- ko if: wizPhase() === 'resume' -->
+                <button type="button" class="kb" id="kui-wiz-abort" data-bind="click: wizCancel"><i class="fa-solid fa-snowflake"></i>Abort and cool down</button>
+                <button type="button" class="kb primary" id="kui-wiz-continue" data-bind="click: wizContinue"><i class="fa-solid fa-play"></i>Continue</button>
+                <!-- /ko -->
+                <!-- ko ifnot: wizPhase() === 'resume' -->
+                <button type="button" class="kb" id="kui-wiz-cancel" data-bind="visible: wizCancelShown(), enable: wizPhase() !== 'busy', click: wizCancel"><i class="fa-solid fa-xmark"></i><span data-bind="text: wizCancelLabel()"></span></button>
+                <button type="button" class="kb primary" id="kui-wiz-next" data-bind="enable: wizNextEnabled(), css: { 'is-busy': wizPhase() === 'busy' }, click: wizNext"><i class="fa-solid" data-bind="css: wizNextIcon()"></i><span data-bind="text: wizNextLabel()"></span></button>
+                <!-- /ko -->
+              </div>
+            </section>
             <section class="card" aria-labelledby="kui-h-live">
               <h2 id="kui-h-live">Live tuning <span class="aside"><span class="state" data-bind="text: tuneAside(), css: { warn: isPrinting() || isPaused() }"></span></span></h2>
               <p id="kui-tune-block" class="kblock" data-bind="visible: tuneBlock(), text: tuneBlock() + '. The sliders work again once it is ready.'"></p>
@@ -418,7 +469,19 @@ try { if (window.localStorage.getItem("kobra_ui.classic") !== "1") document.docu
             </section>
             <section class="card" id="kui-tune-wiz" aria-labelledby="kui-h-cal">
               <h2 id="kui-h-cal">Calibrate</h2>
-              <p class="empty">Guided calibrations for Z offset, pressure advance, PID and rotation distance will show here.</p>
+              <p class="kblock" id="kui-wiz-block" data-bind="visible: wizBlock(), text: wizBlock()"></p>
+              <ul class="wizlist" id="kui-wizlist" data-bind="foreach: wizList">
+                <li data-bind="attr: { 'data-wiz': id }, css: { 'is-soon': !ready }">
+                  <i class="fa-solid" aria-hidden="true" data-bind="css: icon"></i>
+                  <span class="wt" data-bind="text: title"></span>
+                  <span class="s" data-bind="text: sub"></span>
+                  <span class="r">
+                    <!-- ko if: ready --><button type="button" class="kb sm wstart" data-bind="attr: { id: 'kui-wiz-start-' + id, 'aria-label': 'Start ' + title }, enable: $root.wizCanStart(), click: function () { $root.wizStart(id) }">Start…</button><!-- /ko -->
+                    <!-- ko ifnot: ready --><span class="wsoon">Coming next</span><!-- /ko -->
+                  </span>
+                </li>
+              </ul>
+              <p class="note">Each step says what the printer will do before it heats, homes or moves. Cancel stops the calibration and turns the heaters off.</p>
             </section>
           </div>
         </div>

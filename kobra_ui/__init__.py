@@ -853,7 +853,7 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
         return True
 
     def get_assets(self):
-        return {"js": ["js/kobra_deck.js", "js/kobra_tune.js", "js/kobra_ui.js"], "css": ["css/kobra_ui.css"]}
+        return {"js": ["js/kobra_deck.js", "js/kobra_tune.js", "js/kobra_wizards.js", "js/kobra_ui.js"], "css": ["css/kobra_ui.css"]}
 
     def get_template_configs(self):
         return [{"type": "generic", "template": "kobra_ui_app.jinja2", "custom_bindings": True}]
@@ -947,7 +947,7 @@ def _history(name):
 
 
 __plugin_name__ = "Kobra UI"
-__plugin_version__ = "2.9.5"
+__plugin_version__ = "2.9.8"
 __plugin_description__ = "Full-screen console for the Kobra 2 Neo on OctoPrint + Klipper"
 __plugin_pythoncompat__ = ">=3.9,<4"
 __plugin_implementation__ = KobraUiPlugin()

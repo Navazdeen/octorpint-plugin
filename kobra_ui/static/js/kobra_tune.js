@@ -236,17 +236,20 @@ window.KobraTune = function (self, h) {
         setTimeout(function () { rows.forEach(function (r) { r.flash(false); }); }, 460);
     }
     function failText(x, fallback) { return (x && x.responseJSON && x.responseJSON.error) || fallback; }
+    // /tune/save and /tune/queue need the Settings permission
+    function settingsFail(x, fallback) { return x && x.status === 403 ? "You need the Settings permission to do this." : failText(x, fallback); }
     self.tuneChanged = ko.pureComputed(function () { return self.tuneKnobs().filter(function (r) { return r.changed(); }); });
     self.tuneSaveable = ko.pureComputed(function () { return self.tuneChanged().filter(function (r) { return r.save === "file" || r.save === "probe"; }); });
 
     self.tuneRevert = function () {
         var rows = self.tuneChanged();
         if (!rows.length || self.tuneBlock()) return;
+        // the commands are fixed when the dialog opens: Revert sends exactly the change set the dialog listed
+        var script = rows.map(function (r) { return r.revertCmd(); }).join("\n");
         self.confirm("Revert to printer.cfg?", h.num(rows.length) + (rows.length === 1 ? " value goes" : " values go") + " back to what printer.cfg says: "
             + rows.map(function (r) { return r.label.toLowerCase(); }).join(", ") + ". Nothing is written to the file.", "Revert", false, function () {
-            var now = self.tuneChanged();
-            if (!now.length || self.tuneBlock()) return;
-            self.gcode(now.map(function (r) { return r.revertCmd(); }).join("\n"), null, null);
+            if (self.tuneBlock()) return;
+            self.gcode(script, null, null);
         });
     };
 
@@ -291,7 +294,7 @@ window.KobraTune = function (self, h) {
         OctoPrint.postJson("plugin/" + PLUGIN + "/tune/save", { changes: job.file }).done(function (r) {
             self.toast(r && r.saved === false ? "printer.cfg already has these values" : "Saved to printer.cfg", r && r.saved === false ? "info" : "good", "They apply after the next Klipper restart.");
             flashRows(job.fileRows); probeStep();
-        }).fail(function (x) { self.toast("Couldn't save to printer.cfg", "bad", failText(x, "No answer from OctoPrint. Try again.")); })
+        }).fail(function (x) { self.toast("Couldn't save to printer.cfg", "bad", settingsFail(x, "No answer from OctoPrint. Try again.")); })
             .always(function () { self.tuneDiffBusy(false); });
     };
 
@@ -305,7 +308,7 @@ window.KobraTune = function (self, h) {
     });
     self.tuneQueue = function (action) {
         OctoPrint.postJson("plugin/" + PLUGIN + "/tune/queue", { action: action }).fail(function (x) {
-            self.toast(action === "now" ? "Couldn't restart Klipper" : "Couldn't change the restart", "bad", failText(x, "No answer from OctoPrint. Try again."));
+            self.toast(action === "now" ? "Couldn't restart Klipper" : "Couldn't change the restart", "bad", settingsFail(x, "No answer from OctoPrint. Try again."));
         });
     };
     self.tuneHold = function () { self.tuneQueue(self.tuneState().held ? "release" : "hold"); };
@@ -317,7 +320,10 @@ window.KobraTune = function (self, h) {
         if (plugin === PLUGIN && data && data.tune) {
             self.tuneState(data.tune);
             if (data.tune.restarted) self.toast("Klipper restarted with the new settings", "good");
-            if (data.tune.error) self.toast("The restart didn't go through", "bad", String(data.tune.error).slice(0, 200));
+            if (data.tune.error) {
+                var err = String(data.tune.error);
+                self.toast(/^Paper test/.test(err) ? "Paper test aborted" : "The restart didn't go through", "bad", err.slice(0, 200));
+            }
         }
         return baseMessage.apply(self, arguments);
     };
