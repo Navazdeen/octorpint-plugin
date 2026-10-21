@@ -243,11 +243,14 @@ const runs = list => list.filter(x => /"command":"run"/.test(x)).map(x => { try 
     ok("T6 buttons enabled", await p.evaluate(() => !document.getElementById("kui-tune-revert").disabled && !document.getElementById("kui-tune-save").disabled));
     await p.click("#kui-tune-revert"); await p.waitForTimeout(300);
     const rvAsk = takeBlocked().length;
+    const askNow = pg => pg.evaluate(() => { const m = [...document.querySelectorAll("#kui .kmodalwrap")].filter(e => getComputedStyle(e).display !== "none" && /kui-conf-h/.test(e.getAttribute("aria-labelledby") || ""))[0]; return m ? m.innerText : null; });
+    const rvText = await askNow(p);
     await p.screenshot({ path: SHOTS + "tune-t6-revert.png" });
     await p.click("#kui .kmodal .foot .kb.primary:visible"); await p.waitForTimeout(500);
     const rv = runs(takeBlocked());
     const wantRv = ["M220 S100", "SET_PRESSURE_ADVANCE ADVANCE=" + pacfg, "SET_VELOCITY_LIMIT ACCEL=" + acfg, "SET_GCODE_OFFSET Z_ADJUST=-0.05"];
     ok("T6 revert", rvAsk === 0 && rv.length === 1 && JSON.stringify(rv[0].split("\n")) === JSON.stringify(wantRv), { rvAsk, rv, wantRv });
+    ok("(b) idle revert names the Z offset change", /Z offset: lower 0\.05 mm/.test(rvText || "") && !/left as is/.test(rvText || "") && !/<span/.test(rvText || ""), rvText);
     await settle(); takeBlocked();
     // the dialog's change set is what goes out, even if Klipper's values move while it is open
     await delta(p, { gcode_move: { speed_factor: 1.2, homing_origin: [0, 0, 0.05] }, extruder: { pressure_advance: Math.round((pacfg + 0.01) * 1000) / 1000 }, toolhead: { max_accel: acfg + 1000 } });
@@ -258,6 +261,24 @@ const runs = list => list.filter(x => /"command":"run"/.test(x)).map(x => { try 
     const rv2 = runs(takeBlocked());
     ok("T6 revert sends the set the dialog showed", rv2.length === 1 && JSON.stringify(rv2[0].split("\n")) === JSON.stringify(wantRv), { rv2, wantRv });
     await settle(); takeBlocked();
+    // (b) mid-print (OctoPrint's flags, or Klipper's own print_stats) the Z offset is left out of Revert all
+    const midRevert = async how => {
+      await delta(p, { gcode_move: { speed_factor: 1.2, homing_origin: [0, 0, 0.4] } }); await p.waitForTimeout(300);
+      if (how === "octoprint") await p.evaluate(`(function (v) { v._fcdR = v.fromCurrentData; v.fromCurrentData = function () {}; v.flags({ operational: true, printing: true }); })(${VM})`);
+      else await delta(p, { print_stats: { state: "printing" } });
+      await p.waitForTimeout(300); takeBlocked();
+      await p.evaluate(`${VM}.tuneRevert()`); await p.waitForTimeout(300);
+      const text = await askNow(p);
+      await p.click("#kui .kmodal .foot .kb.primary:visible"); await p.waitForTimeout(500);
+      const sent = runs(takeBlocked());
+      if (how === "octoprint") await p.evaluate(`(function (v) { v.fromCurrentData = v._fcdR; v.flags({ operational: true }); })(${VM})`);
+      else await delta(p, { print_stats: { state: "standby" } });
+      await settle(); takeBlocked();
+      return { text, sent };
+    };
+    const mrO = await midRevert("octoprint"), mrK = await midRevert("klipper");
+    const zoffOut = r => r.sent.length === 1 && !/SET_GCODE_OFFSET/.test(r.sent[0]) && /M220 S100/.test(r.sent[0]) && /Z offset is left as is during a print — use the step buttons/.test(r.text || "") && !/raise|lower/.test(r.text || "");
+    ok("(b) mid-print revert sends no SET_GCODE_OFFSET", zoffOut(mrO) && zoffOut(mrK), { mrO, mrK });
 
     // ---------------- T6 diff dialog and save ----------------
     const pa1 = Math.round((pacfg + 0.01) * 1000) / 1000;
@@ -287,9 +308,34 @@ const runs = list => list.filter(x => /"command":"run"/.test(x)).map(x => { try 
     const zp = takeBlocked();
     // I1: the queue is held, Klipper applies the probe offset and it is noted as ours BEFORE printer.cfg changes; then released
     ok("T6 save posts zoff", /Z offset: Klipper applies it to the probe \(Z_OFFSET_APPLY_PROBE\)/.test(zline) && zs.length === 2
-      && zs[0] === '/plugin/kobra_ui/tune/queue {"action":"hold"}' && runs(zs).join() === "Z_OFFSET_APPLY_PROBE" && /"command":"run"/.test(zs[1])
+      && zs[0] === '/plugin/kobra_ui/tune/queue {"action":"hold","ttl":60}' && runs(zs).join() === "Z_OFFSET_APPLY_PROBE" && /"command":"run"/.test(zs[1])
       && zp.length === 3 && zp[0] === "/plugin/kobra_ui/tune/pending {}" && zp[1] === '/plugin/kobra_ui/tune/save {"changes":{"pa":' + pa1 + '}}'
-      && zp[2] === '/plugin/kobra_ui/tune/queue {"action":"release"}', { zline: zline.slice(0, 200), zs, zp });
+      && zp[2] === '/plugin/kobra_ui/tune/queue {"action":"release_lease"}', { zline: zline.slice(0, 200), zs, zp });
+    await settle(); takeBlocked();
+    // (c) the user's own Hold is on: the sequence still takes only its lease and lets go of only that
+    const zSeq = async () => {
+      await delta(p, { gcode_move: { homing_origin: [0, 0, 0.05] } }); await p.waitForTimeout(300);
+      await p.evaluate(`${VM}.tuneSaveOpen()`); await p.waitForSelector("#kui-tune-diff", { state: "visible" }); await p.waitForTimeout(300);
+      await p.click("#kui-diff-save"); await p.waitForTimeout(500);
+      return takeBlocked();
+    };
+    await p.evaluate(t => ko.dataFor(document.getElementById("kui")).onDataUpdaterPluginMessage("kobra_ui", { tune: t }), { file_changed: false, pending_ours: false, held: true, wizard: false, saved: {} });
+    const mh1 = await zSeq(); await ack(p, mh1); await p.waitForTimeout(600);
+    const mh2 = takeBlocked();
+    const mhAll = mh1.concat(mh2).filter(x => /tune\/queue/.test(x));
+    ok("(c) a manual Hold survives the sequence: only its own lease is taken and released", mhAll.length === 2 && mhAll[0] === '/plugin/kobra_ui/tune/queue {"action":"hold","ttl":60}'
+      && mhAll[1] === '/plugin/kobra_ui/tune/queue {"action":"release_lease"}' && !mhAll.some(x => /"action":"release"\}/.test(x)), { mh1, mh2 });
+    await p.evaluate(t => ko.dataFor(document.getElementById("kui")).onDataUpdaterPluginMessage("kobra_ui", { tune: t }), { file_changed: false, pending_ours: false, held: false, wizard: false, saved: {} });
+    await settle(); takeBlocked();
+    // (c) no reply for Z_OFFSET_APPLY_PROBE: the page gives up, releases its lease and says so; a late reply does nothing more
+    await p.evaluate(`${VM}.tuneSeqTimeout = 700`);
+    const to1 = await zSeq(); await p.waitForTimeout(900);
+    const to2 = takeBlocked(), toT = await p.evaluate(() => [...document.querySelectorAll("#kui .toast")].map(t => t.textContent.trim()).filter(t => /Couldn't confirm the Z offset save — check the console/.test(t)));
+    await ack(p, to1); await p.waitForTimeout(600);
+    const to3 = takeBlocked();
+    await p.evaluate(`${VM}.tuneSeqTimeout = 90000`);
+    ok("(c) sequence timeout releases the lease", runs(to1).join() === "Z_OFFSET_APPLY_PROBE" && to2.length === 1 && to2[0] === '/plugin/kobra_ui/tune/queue {"action":"release_lease"}'
+      && toT.length >= 1 && to3.length === 0, { to1, to2, toT, to3 });
     await settle(); takeBlocked();
 
     // ---------------- T6 saved tick and chip ----------------

@@ -113,6 +113,32 @@ def wizard_set(tokens, token, active, now, ttl=WIZARD_TTL):
     return out, newly
 
 
+HOLD_TTL_MAX = 600  # s: the longest lease a client hold may take
+
+
+def queue_held(manual, lease_until, now):
+    """The queue waits while the user's manual Hold is on or a client's lease has not run out."""
+    return bool(manual) or (lease_until is not None and now < lease_until)
+
+
+def hold_update(manual, lease_until, action, ttl, now):
+    """(manual, lease_until) after a /tune/queue request.
+
+    hold without ttl: the chip's manual Hold (no end). hold with ttl: a lease until now + ttl (never shortened, never
+    touches the manual Hold). release: the manual Hold only. release_lease: the lease only. ValueError for a bad ttl."""
+    if action == "hold" and ttl is not None:
+        if isinstance(ttl, bool) or not isinstance(ttl, (int, float)) or not 0 < ttl <= HOLD_TTL_MAX:
+            raise ValueError("ttl: 1-%d seconds" % HOLD_TTL_MAX)
+        return manual, max(lease_until or 0, now + ttl)
+    if action == "hold":
+        return True, lease_until
+    if action == "release":
+        return False, lease_until
+    if action == "release_lease":
+        return manual, None
+    raise ValueError("unknown hold action")
+
+
 def restart_action(s):
     """'none' | 'save_config' | 'restart' for the background queue."""
     if (s["klippy"] != "ready" or s["print_state"] in ("printing", "paused")
@@ -165,7 +191,7 @@ def queue_state(status, tune, now, connected=True, octoprint_busy=False):
     return {"klippy": (g("webhooks", "state") or "unknown") if connected else "unknown",
             "paused": bool(g("pause_resume", "is_paused")), "octoprint_busy": bool(octoprint_busy), "print_state": g("print_stats", "state") or "",
             "idle_state": g("idle_timeout", "state") or "", "wizard": wizard_active(tune.wizards, now),
-            "probing": bool(g("manual_probe", "is_active")), "held": tune.held,
+            "probing": bool(g("manual_probe", "is_active")), "held": queue_held(tune.held, getattr(tune, "held_until", None), now),
             "file_changed": tune.file_changed, "pending": bool(g("configfile", "save_config_pending")),
             "pending_ours": tune.pending_ours}
 

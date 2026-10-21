@@ -772,15 +772,22 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
             flask.abort(403)
         body = flask.request.get_json(silent=True)
         action = body.get("action") if isinstance(body, dict) else None
-        if action in ("hold", "release"):
-            # hold waits for a restart already in flight, so once it answers no queued action is running
+        if action in ("hold", "release", "release_lease"):
+            # hold waits for a restart already in flight, so once it answers no queued action is running.
+            # {hold, ttl}: a client's lease that ends by itself; plain hold / release: the chip's manual Hold.
+            ttl = body.get("ttl")
             with self._queue_action_lock, self._tune_lock:
-                self._tune.held = action == "hold"
+                try:
+                    self._tune.held, self._tune.held_until = tuning.hold_update(
+                        self._tune.held, self._tune.held_until, action, ttl, time.time())
+                except ValueError as exc:
+                    return flask.make_response(flask.jsonify({"error": str(exc)}), 400)
                 self._tune.save()
+                out = {"held": self._tune.held, "held_until": self._tune.held_until}
             self._push_tune()
-            return flask.jsonify({"held": action == "hold"})
+            return flask.jsonify(out)
         if action != "now":
-            return flask.make_response(flask.jsonify({"error": "action must be hold, release or now"}), 400)
+            return flask.make_response(flask.jsonify({"error": "action must be hold, release, release_lease or now"}), 400)
         s = dict(self._queue_snapshot(), held=False)
         reason = tuning.blocked_reason(s)
         if reason:
@@ -985,7 +992,7 @@ def _history(name):
 
 
 __plugin_name__ = "Kobra UI"
-__plugin_version__ = "2.9.18"
+__plugin_version__ = "2.9.19"
 __plugin_description__ = "Full-screen console for the Kobra 2 Neo on OctoPrint + Klipper"
 __plugin_pythoncompat__ = ">=3.9,<4"
 __plugin_implementation__ = KobraUiPlugin()

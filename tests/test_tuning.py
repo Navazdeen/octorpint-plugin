@@ -1,6 +1,6 @@
 import pytest
 
-from tuning import KNOBS, PENDING_GRACE, blocked_reason, stale_flags, wizard_conflict, probe_timed_out, queue_state, check_changes, format_value, restart_action, rotation_distance, wizard_active, wizard_set, wizard_token_ok
+from tuning import KNOBS, PENDING_GRACE, HOLD_TTL_MAX, hold_update, queue_held, blocked_reason, stale_flags, wizard_conflict, probe_timed_out, queue_state, check_changes, format_value, restart_action, rotation_distance, wizard_active, wizard_set, wizard_token_ok
 
 
 def test_format_value():
@@ -175,3 +175,36 @@ def test_wizard_conflict():
     assert wizard_conflict({"a": 200}, "a", 100) is False          # own heartbeat / reload of the same run
     assert wizard_conflict({"a": 200}, "b", 100) is True           # another screen
     assert wizard_conflict({"a": 50}, "b", 100) is False           # the other one lapsed
+
+
+# (c) a client hold is a lease that ends by itself; a manual Hold from the chip has no end
+def test_lease_expires():
+    manual, until = hold_update(False, None, "hold", 60, 100.0)
+    assert (manual, until) == (False, 160.0)
+    assert queue_held(manual, until, 159.9) and not queue_held(manual, until, 160.0)
+
+def test_manual_hold_has_no_ttl_and_survives_a_lease_release():
+    manual, until = hold_update(False, None, "hold", None, 100.0)          # chip
+    assert manual and until is None and queue_held(manual, until, 1e12)
+    manual, until = hold_update(manual, until, "hold", 60, 110.0)           # the save sequence takes a lease
+    manual, until = hold_update(manual, until, "release_lease", None, 120.0)  # ...and lets go of it
+    assert manual and until is None and queue_held(manual, until, 1e12)
+
+def test_lease_never_shortens_and_manual_release_keeps_the_lease():
+    _, until = hold_update(False, None, "hold", 60, 100.0)
+    _, until2 = hold_update(False, until, "hold", 10, 110.0)
+    assert until2 == 160.0
+    manual, until3 = hold_update(True, until2, "release", None, 120.0)     # chip Release: the manual hold only
+    assert not manual and until3 == 160.0 and queue_held(manual, until3, 150.0)
+
+@pytest.mark.parametrize("ttl", [0, -5, HOLD_TTL_MAX + 1, "60", True, float("nan")])
+def test_lease_ttl_refused(ttl):
+    with pytest.raises(ValueError):
+        hold_update(False, None, "hold", ttl, 100.0)
+
+def test_queue_state_uses_the_lease():
+    class T(_T):
+        held = False
+        held_until = 200.0
+    st = {"webhooks": {"state": "ready"}, "print_stats": {"state": "standby"}, "idle_timeout": {"state": "Idle"}}
+    assert queue_state(st, T(), 100.0)["held"] is True and queue_state(st, T(), 200.0)["held"] is False

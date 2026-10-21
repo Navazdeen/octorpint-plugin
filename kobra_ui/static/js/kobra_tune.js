@@ -8,6 +8,8 @@ window.KobraTune = function (self, h) {
     // the Z offset moves the nozzle under a running print: it changes by its step buttons only (0.01 / 0.05 mm), never by
     // a tap or drag on the track or Home/End, and no single change bigger than its largest step is ever sent
     var ZOFF_MAX_STEP = 0.05;
+    var HOLD_TTL = 60;   // s: the save sequence's lease on the restart queue
+    self.tuneSeqTimeout = 90000;   // ms the Z offset save sequence waits before giving up (checks shorten it)
 
     function decimals(x) { var s = String(x), i = s.indexOf("."); return i < 0 ? 0 : s.length - i - 1; }
     function round(v, d) { var f = Math.pow(10, d); return Math.round(v * f) / f; }
@@ -132,12 +134,10 @@ window.KobraTune = function (self, h) {
             r.value(v);
             self.gcode(text, function (ok) { if (!ok && !r.dragging()) r.value(r.live()); }, null);
         };
-        // the command that puts this row back to printer.cfg
+        // the command that puts this row back to printer.cfg; for the Z offset its change (+ raises the nozzle)
+        r.revertDelta = function () { var from = expected(); return round(-(from === null ? 0 : from), 3); };
         r.revertCmd = function () {
-            if (kn.key === "zoff") {
-                var from = expected(); if (from === null) from = 0;
-                return kn.cmd.replace("{d}", plain(round(-from, 3))) + (self.homedZ() ? " MOVE=1" : "");
-            }
+            if (kn.key === "zoff") return kn.cmd.replace("{d}", plain(r.revertDelta())) + (self.homedZ() ? " MOVE=1" : "");
             return kn.cmd.replace("{v}", plain(r.config()));
         };
         // keyboard: the value moves at once, the command goes out when the key is let go (or 400 ms after the last press)
@@ -257,15 +257,31 @@ window.KobraTune = function (self, h) {
     self.tuneChanged = ko.pureComputed(function () { return self.tuneKnobs().filter(function (r) { return r.changed(); }); });
     self.tuneSaveable = ko.pureComputed(function () { return self.tuneChanged().filter(function (r) { return r.save === "file" || r.save === "probe"; }); });
 
+    // a print runs (OctoPrint's or Klipper's own state): the Z offset is not reverted in one jump under it
+    self.tunePrinting = ko.pureComputed(function () {
+        var st = self.kstat(), ps = ((st.print_stats || {}).state) || "";
+        return self.isPrinting() || self.isPaused() || ps === "printing" || ps === "paused" || !!((st.pause_resume || {}).is_paused);
+    });
+    var ZOFF_KEEP = "Z offset is left as is during a print — use the step buttons.";
     self.tuneRevert = function () {
-        var rows = self.tuneChanged();
-        if (!rows.length || self.tuneBlock()) return;
+        var all = self.tuneChanged();
+        if (!all.length || self.tuneBlock()) return;
+        var printing = self.tunePrinting(), keepZ = printing && all.some(function (r) { return r.fixed; });
+        var rows = printing ? all.filter(function (r) { return !r.fixed; }) : all;
+        if (!rows.length) { self.inform("Nothing to revert", ZOFF_KEEP); return; }
         // the commands are fixed when the dialog opens: Revert sends exactly the change set the dialog listed
-        var script = rows.map(function (r) { return r.revertCmd(); }).join("\n");
-        self.confirm("Revert to printer.cfg?", h.num(rows.length) + (rows.length === 1 ? " value goes" : " values go") + " back to what printer.cfg says: "
-            + rows.map(function (r) { return r.label.toLowerCase(); }).join(", ") + ". Nothing is written to the file.", "Revert", false, function () {
+        var cmds = rows.map(function (r) { return { fixed: r.fixed, cmd: r.revertCmd() }; });
+        var names = rows.map(function (r) {
+            if (!r.fixed) return r.label.toLowerCase();
+            var d = r.revertDelta();
+            return "Z offset: " + (d >= 0 ? "raise " : "lower ") + Math.abs(d).toFixed(2) + " mm";
+        });
+        self.confirm("Revert to printer.cfg?", rows.length + (rows.length === 1 ? " value goes" : " values go") + " back to what printer.cfg says: "
+            + names.join(", ") + ". Nothing is written to the file." + (keepZ ? " " + ZOFF_KEEP : ""), "Revert", false, function () {
             if (self.tuneBlock()) return;
-            self.gcode(script, null, null);
+            var now = self.tunePrinting();   // a print may have started while the dialog was open
+            var script = cmds.filter(function (c) { return !(now && c.fixed); }).map(function (c) { return c.cmd; }).join("\n");
+            if (script) self.gcode(script, null, null);
         });
     };
 
@@ -337,26 +353,38 @@ window.KobraTune = function (self, h) {
         if (!job.probe) { saveFile(function () {}); return; }
         // Z offset: Klipper takes it (Z_OFFSET_APPLY_PROBE) and it is noted as ours (/tune/pending) BEFORE printer.cfg changes:
         // a file save lets the restart queue restart Klipper, and a babystep not yet applied would be lost with it. The queue is
-        // held for the whole sequence (unless the user holds it already); the hold answers only once no restart is in flight.
-        var heldBefore = !!self.tuneState().held;
-        function queue(action) { return heldBefore ? $.Deferred().resolve().promise() : OctoPrint.postJson("plugin/" + PLUGIN + "/tune/queue", { action: action }); }
-        function release() {
-            queue("release").fail(function (x) { self.toast("The restart is still on hold", "bad", settingsFail(x, "Press Release on the restart chip.")); });
+        // held for the whole sequence by a lease that ends by itself on the server (a closed page can't leave it held); the
+        // hold answers only once no restart is in flight. A user's own Hold is never touched. The page gives up after
+        // tuneSeqTimeout ms (a lost run reply) and lets go of the lease.
+        var over = false, timer = null;
+        function queue(body) { return OctoPrint.postJson("plugin/" + PLUGIN + "/tune/queue", body); }
+        function finish() {   // once only: lease released, busy off; false when it already ended
+            if (over) return false;
+            over = true; clearTimeout(timer); self.tuneDiffBusy(false);
+            queue({ action: "release_lease" }).fail(function (x) {
+                self.toast("The restart waits up to a minute more", "info", settingsFail(x, "The hold ends by itself within " + HOLD_TTL + " s."));
+            });
+            return true;
         }
         self.tuneDiffBusy(true);
-        queue("hold").done(function () {
+        queue({ action: "hold", ttl: HOLD_TTL }).done(function () {
+            if (over) return;
+            timer = setTimeout(function () {
+                if (finish()) self.toast("Couldn't confirm the Z offset save — check the console", "bad", "No reply from Klipper in time. The restart queue is released; see the console for whether Z_OFFSET_APPLY_PROBE ran.");
+            }, self.tuneSeqTimeout);
             self.gcode("Z_OFFSET_APPLY_PROBE", function (ok) {
+                if (over) return;
                 if (!ok) {
-                    self.tuneDiffBusy(false); release();
+                    finish();
                     if (Object.keys(job.file).length) self.toast("printer.cfg was not changed", "bad", "Klipper didn't take the Z offset, so nothing was saved. Try again.");
                     return;
                 }
                 OctoPrint.postJson("plugin/" + PLUGIN + "/tune/pending", {}).done(function () { flashRows(job.probeRows); })
                     .fail(function (x) { self.toast("Couldn't note the Z offset as waiting", "bad", failText(x, "Klipper has it; use Restart now when the printer is idle.")); })
-                    .always(function () { saveFile(release); });
+                    .always(function () { if (!over) saveFile(finish); });
             }, null);
         }).fail(function (x) {
-            self.tuneDiffBusy(false);
+            over = true; self.tuneDiffBusy(false);
             self.toast("Nothing was saved", "bad", settingsFail(x, "Couldn't hold the restart queue (no answer from OctoPrint). Try again."));
         });
     };

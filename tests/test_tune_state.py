@@ -19,7 +19,7 @@ def test_corrupt_file_loads_defaults(tmp_path):
 
 def test_public_shape(tmp_path):
     s = TuneState(str(tmp_path))
-    assert set(s.public()) == {"file_changed", "pending_ours", "held", "wizard", "saved"}
+    assert set(s.public()) == {"file_changed", "pending_ours", "held", "lease", "wizard", "saved"}
     assert s.public()["wizard"] is False
 
 
@@ -39,3 +39,9 @@ def test_old_state_file_with_file_changed_gets_a_conservative_save_time(tmp_path
     import time
     t0 = time.time()
     assert TuneState(str(tmp_path)).last_save_at >= t0   # only a Klipper start after now clears it
+
+
+def test_lease_persisted_and_public(tmp_path):
+    s = TuneState(str(tmp_path)); s.held_until = 9e18; s.save()
+    t = TuneState(str(tmp_path))
+    assert t.held_until == 9e18 and t.public()["held"] is False and t.public()["lease"] is True
