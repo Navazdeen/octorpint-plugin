@@ -474,12 +474,12 @@ window.KobraWizards = function (self, h) {
     function pidFresh(d) { var n = pidNew(d.heater); return !!n && JSON.stringify(n) !== d.before; }
     function patchData(patch) { var w = self.wiz(); if (w && w.id === "pid") self.wiz($.extend({}, w, { data: $.extend({}, w.data, patch) })); }
 
-    // Klipper is busy with a PID_CALIBRATE for this heater (one from before a reload, or one sent without a reply):
-    // the G-code queue is held ("Printing" in idle_timeout) and the heater has a target
-    function pidBusy(d) {
-        var st = self.kstat(), it = (st.idle_timeout || {}).state, h = st[d && d.heater] || {};
-        return it === "Printing" && Number(h.target) > 0;
-    }
+    // Klipper may still be busy with a PID_CALIBRATE: its G-code queue is held ("Printing" in idle_timeout), or this
+    // wizard run sent its PID command without seeing it end (no reply, or a reload since) and the heater still has a
+    // target (PID_CALIBRATE holds it until it is done). A heater preheated by hand doesn't block a fresh start.
+    function pidQueueBusy() { return ((self.kstat().idle_timeout || {}).state) === "Printing"; }
+    function pidHeaterBusy(d) { return !!(d && d.sent) && Number((self.kstat()[d.heater] || {}).target) > 0; }
+    function pidBusy(d) { return pidQueueBusy() || pidHeaterBusy(d); }
     // sent through OctoPrint without a reply, no new values yet and Klipper still busy: only an emergency stop helps
     function pidStillRunning(d) { return !!d.unconfirmed && !pidFresh(d) && pidBusy(d); }
     function estopConfirm(stillBusy, stop) {
@@ -615,14 +615,14 @@ window.KobraWizards = function (self, h) {
                     var r = pidOf(d), t = pidTemp(d);
                     if (!pidValid(d)) { done(false, "The target is out of range. Go back and pick another."); return; }
                     d.temp = t; d.old = pidOld(d.heater); d.before = JSON.stringify(pidNew(d.heater));
-                    d.unconfirmed = false; d.sampling = true; pidSamples([]);
+                    d.unconfirmed = false; d.sampling = true; d.sent = true; pidSamples([]);
                     self.gcode(r.macro + " TEMP=" + t, function (ok, info) {
-                        if (info && info.fallback) {   // sent through OctoPrint: the result shows once Klipper reports it
+                        if (info && info.fallback) {   // d.sent stays: it may still be running   // sent through OctoPrint: the result shows once Klipper reports it
                             d.unconfirmed = true;
                             self.toast("No reply from Klipper for " + r.macro, "bad", "It went out through OctoPrint. The new values show here once Klipper reports them.");
                             done(true, info); return;
                         }
-                        d.sampling = false;
+                        d.sampling = false; d.sent = false;   // Klipper answered: the run is over
                         if (!ok) { done(false, "Klipper stopped the tuning (it said why in the message above). Nothing was changed; try again or cancel."); return; }
                         done(true);
                     }, null);
@@ -630,7 +630,10 @@ window.KobraWizards = function (self, h) {
                 status: function (d) { return pidReading(d) || "Waiting for the first temperature reading…"; },
                 busyCancel: { label: "Emergency stop…", run: function (d, ctl) { estopConfirm(ctl.busy, ctl.close); } },
                 // a run from before a reload (or from the console) still holds Klipper: don't queue a second one behind it
-                hold: function (d) { return pidBusy(d) ? "Klipper is still tuning the " + pidOf(d).name + ". Wait until it finishes, or use the emergency stop." : null; },
+                hold: function (d) {
+                    if (pidHeaterBusy(d)) return "Klipper may still be tuning — wait for the heater to switch off, or use Emergency stop.";
+                    return pidQueueBusy() ? "Klipper is still busy with a command (perhaps tuning the " + pidOf(d).name + "). Wait until it finishes, or use Emergency stop." : null;
+                },
                 resumeText: function (d) {
                     return "The page reloaded while the " + pidOf(d).name + " was being tuned. If Klipper has finished, Continue shows the new values. While it is still tuning, Continue waits; an emergency stop is the only way to halt it.";
                 },
