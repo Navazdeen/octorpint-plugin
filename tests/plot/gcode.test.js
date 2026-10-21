@@ -94,3 +94,32 @@ test("estimate within 10 % of summed move times", async () => {
     assert.ok(r.estSeconds > 10);
     assert.ok(Math.abs(r.estSeconds - sum) / sum <= 0.1, r.estSeconds + " vs " + sum);
 });
+
+test("header values cannot inject G-code", () => {
+    const nasty = "x\nG1 Z-50\r\nG1 Z-50 G1 Z-50";
+    const t = GC.write(plan([[[0, 0], [1, 1]]]), job({ header: { design: nasty, revision: "1\nG1 Z-50", layer: "top\x00", settings: { "k\nG1 Z-50": "v\nG1 Z-50" } } })).text;
+    assert.equal(t.split("\n").filter((l) => l.startsWith("; design:")).length, 1);
+    assert.ok(!t.split(/[\r\n\u2028]/).some((l) => l.startsWith("G1 Z-50")));
+    assert.ok(!t.split("\n").some((l) => l.startsWith("G1 Z-50")));
+    const long = GC.write(plan([[[0, 0], [1, 1]]]), job({ header: { design: "a".repeat(500) } })).text;
+    assert.equal(long.split("\n").find((l) => l.startsWith("; design:")).length, "; design: ".length + 120);
+});
+
+test("invalid numbers are refused before any text", () => {
+    const p = plan([[[0, 0], [1, 1]]]);
+    for (const [o, field] of [[{ press: NaN }, "press"], [{ lift: NaN }, "lift"], [{ lift: -2 }, "lift"], [{ lift: 0.2 }, "lift"],
+        [{ touchZ: NaN }, "touchZ"], [{ drawSpeed: 0 }, "drawSpeed"], [{ origin: [NaN, 1] }, "origin"], [{ penOffset: [1, undefined] }, "penOffset"]]) {
+        assert.throws(() => GC.write(p, job(o)), (e) => e.code === "invalid" && e.field === field, JSON.stringify(o));
+    }
+    assert.throws(() => GC.write(plan([[[0, 0], [NaN, 1]]]), job()), (e) => e.code === "invalid" && /^strokes/.test(e.field));
+    assert.throws(() => GC.frame(p, job({ lift: NaN })), { code: "invalid" });
+});
+
+test("empty strokes skipped, duplicates compared to last emitted, empty plan has null bounds", () => {
+    const r = GC.write(plan([[], [[0, 0], [0.0003, 0], [0.0006, 0], [1, 0]]]), job());
+    assert.equal(body(r.text).filter((l) => l.startsWith("G1 X")).length, 2);
+    assert.match(r.text, /^; strokes: 1$/m);
+    const e = GC.write(plan([]), job());
+    assert.equal(e.nozzleBounds, null);
+    assert.deepEqual(body(e.text), ["_PLOT_START", "G90", "G1 Z12.000 F480", "_PLOT_END"]);
+});
