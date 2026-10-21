@@ -19,6 +19,7 @@ class TuneState:
         self.pending_ours = False   # Klipper holds SAVE_CONFIG items the Tune view caused
         self.held = False           # the user asked the restart queue to wait
         self.wizard_until = 0.0     # wizard flag lapses at this time (not persisted)
+        self.pending_gen = 0        # bumped by each /tune/pending (not persisted)
         self.saved = {}             # key -> value saved to the file, waiting for restart
         try:
             with open(self.path, encoding="utf-8") as f:

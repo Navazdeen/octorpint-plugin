@@ -308,6 +308,7 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
         self._tune_lock = threading.RLock()  # guards every read and write of self._tune
         self._queue_action_lock = threading.Lock()  # one restart/save action at a time
         self._queue_backoff = 0.0
+        self._probe_reset = False
 
     # --- startup ----------------------------------------------------------
     def on_after_startup(self):
@@ -469,7 +470,7 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
                 if "error" in msg:
                     return False, (msg["error"] or {}).get("message") or "Klipper rejected the command"
                 return True, None
-            return False, "No answer from Klipper after %d minutes" % (timeout // 60)
+            return False, "No answer from Klipper after %s" % (("%d minutes" % (timeout // 60)) if timeout >= 60 else "%d seconds" % timeout)
         except (OSError, ConnectionError, ValueError) as exc:
             if script.strip() in ("RESTART", "SAVE_CONFIG") and isinstance(exc, ConnectionError):
                 return True, None  # Klipper drops the socket while it restarts
@@ -608,14 +609,29 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
 
     def _queue_snapshot(self):
         snap = self._watcher.snapshot() if self._watcher else {"status": {}}
+        try:
+            busy = self._printer.get_state_id() in ("PRINTING", "PAUSED", "PAUSING", "RESUMING", "CANCELLING",
+                                                    "FINISHING", "STARTING")
+        except Exception:
+            busy = True  # can't tell: don't restart
         with self._tune_lock:
-            return tuning.queue_state(snap.get("status", {}), self._tune, time.time())
+            return tuning.queue_state(snap.get("status", {}), self._tune, time.time(),
+                                      bool(snap.get("connected")), busy)
 
-    def _run_queue_action(self, action):
-        """SAVE_CONFIG or RESTART now; on success clear what the Tune view caused. Returns ok."""
+    def _run_queue_action(self, action, forced=False):
+        """SAVE_CONFIG or RESTART now; on success clear what the Tune view caused. Returns ok.
+
+        The state is rebuilt under the action lock; nothing is sent if the decision changed meanwhile.
+        `forced` (the "now" button) ignores `held`."""
         with self._queue_action_lock:
+            s = self._queue_snapshot()
+            if forced:
+                s["held"] = False
+            if tuning.restart_action(s) != action:
+                return False
             with self._tune_lock:
                 before = dict(self._tune.saved)
+                pending_before = self._tune.pending_gen
             ok, error = self._klippy_script("SAVE_CONFIG" if action == "save_config" else "RESTART", QUEUE_TIMEOUT)
             if not ok:
                 self._logger.warning("kobra_ui restart queue: %s failed: %s", action, error)
@@ -628,7 +644,8 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
                     if self._tune.saved.get(k) == v:
                         del self._tune.saved[k]
                 self._tune.file_changed = bool(self._tune.saved)
-                self._tune.pending_ours = False
+                if self._tune.pending_gen == pending_before:  # no /tune/pending during the call
+                    self._tune.pending_ours = False
                 self._tune.save()
             self._push_tune({"restarted": action})
             return True
@@ -645,6 +662,9 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
                     continue
                 s = self._queue_snapshot()
                 now = time.time()
+                if self._probe_reset:  # a wizard was just opened: any probe seen now is a new one
+                    self._probe_reset = False
+                    probe_since = None
                 if not s["probing"]:
                     probe_since = None
                 elif probe_since is None:
@@ -741,7 +761,7 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
         with self._tune_lock:
             self._tune.held = False
             self._tune.save()
-        threading.Thread(target=self._run_queue_action, args=(todo,), daemon=True, name="kobra_ui-restart-now").start()
+        threading.Thread(target=self._run_queue_action, args=(todo, True), daemon=True, name="kobra_ui-restart-now").start()
         return flask.jsonify({"action": todo})
 
     @octoprint.plugin.BlueprintPlugin.route("/tune/wizard", methods=["POST"])
@@ -751,6 +771,8 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
         body = flask.request.get_json(silent=True)
         active = bool(body.get("active")) if isinstance(body, dict) else False
         with self._tune_lock:
+            if active and not tuning.wizard_active(self._tune.wizard_until, time.time()):
+                self._probe_reset = True  # wizard newly opened (the 60 s repeats don't count)
             self._tune.wizard_until = time.time() + 600 if active else 0.0
         self._push_tune()
         return flask.jsonify({"wizard": active})
@@ -761,6 +783,7 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
             flask.abort(403)
         with self._tune_lock:
             self._tune.pending_ours = True
+            self._tune.pending_gen += 1
             self._tune.save()
         self._push_tune()
         return flask.jsonify({"pending_ours": True})
@@ -924,7 +947,7 @@ def _history(name):
 
 
 __plugin_name__ = "Kobra UI"
-__plugin_version__ = "2.9.1"
+__plugin_version__ = "2.9.2"
 __plugin_description__ = "Full-screen console for the Kobra 2 Neo on OctoPrint + Klipper"
 __plugin_pythoncompat__ = ">=3.9,<4"
 __plugin_implementation__ = KobraUiPlugin()

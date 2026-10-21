@@ -82,7 +82,8 @@ def wizard_active(until, now):
 def restart_action(s):
     """'none' | 'save_config' | 'restart' for the background queue."""
     if (s["klippy"] != "ready" or s["print_state"] in ("printing", "paused")
-            or s["idle_state"] == "Printing" or s["wizard"] or s["probing"] or s["held"]):
+            or s["idle_state"] == "Printing" or s.get("paused") or s.get("octoprint_busy")
+            or s["wizard"] or s["probing"] or s["held"]):
         return "none"
     if s["pending"]:
         # SAVE_CONFIG keeps foreign pending items; RESTART would drop them.
@@ -103,10 +104,13 @@ def probe_timed_out(active_since, now, limit=600):
     return active_since is not None and now - active_since >= limit
 
 
-def queue_state(status, tune, now):
-    """The `s` dict for restart_action, from Klipper's status and a TuneState."""
+def queue_state(status, tune, now, connected=True, octoprint_busy=False):
+    """The `s` dict for restart_action, from Klipper's status and a TuneState.
+
+    Not connected -> the last status is stale, so klippy reads "unknown" (blocks)."""
     g = lambda obj, key: ((status.get(obj) or {}).get(key))
-    return {"klippy": g("webhooks", "state") or "unknown", "print_state": g("print_stats", "state") or "",
+    return {"klippy": (g("webhooks", "state") or "unknown") if connected else "unknown",
+            "paused": bool(g("pause_resume", "is_paused")), "octoprint_busy": bool(octoprint_busy), "print_state": g("print_stats", "state") or "",
             "idle_state": g("idle_timeout", "state") or "", "wizard": wizard_active(tune.wizard_until, now),
             "probing": bool(g("manual_probe", "is_active")), "held": tune.held,
             "file_changed": tune.file_changed, "pending": bool(g("configfile", "save_config_pending")),
@@ -119,6 +123,10 @@ def blocked_reason(s):
         return "Klipper is not ready"
     if s["print_state"] in ("printing", "paused") or s["idle_state"] == "Printing":
         return "The printer is printing"
+    if s.get("paused"):
+        return "A print is paused"
+    if s.get("octoprint_busy"):
+        return "OctoPrint is printing"
     if s["wizard"]:
         return "A calibration wizard is open"
     if s["probing"]:

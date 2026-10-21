@@ -70,7 +70,7 @@ def test_queue_state_and_reason():
           "idle_timeout": {"state": "Idle"}, "configfile": {"save_config_pending": True},
           "manual_probe": {"is_active": False}}
     s = queue_state(st, _T, 100.0)
-    assert s == {"klippy": "ready", "print_state": "standby", "idle_state": "Idle", "wizard": False,
+    assert s == {"paused": False, "octoprint_busy": False, "klippy": "ready", "print_state": "standby", "idle_state": "Idle", "wizard": False,
                  "probing": False, "held": True, "file_changed": True, "pending": True, "pending_ours": False}
     assert restart_action(s) == "none" and restart_action(dict(s, held=False)) == "save_config"
     assert blocked_reason(dict(s, held=False)) is None
@@ -80,3 +80,20 @@ def test_queue_state_and_reason():
     assert blocked_reason(dict(s, probing=True)) == "A paper test is in progress"
     assert blocked_reason(dict(s, file_changed=False, pending=False)) == "Nothing is waiting for a restart"
     assert queue_state({}, _T, 100.0)["klippy"] != "ready"
+
+
+def test_queue_blocks_on_pause_octoprint_and_disconnect():
+    st = {"webhooks": {"state": "ready"}, "print_stats": {"state": "standby"},
+          "idle_timeout": {"state": "Ready"}, "configfile": {"save_config_pending": False},
+          "pause_resume": {"is_paused": True}}
+    t = _T()
+    t.held = False
+    s = queue_state(st, t, 1.0)
+    assert s["paused"] and restart_action(s) == "none" and blocked_reason(s) == "A print is paused"
+    st["pause_resume"]["is_paused"] = False
+    s = queue_state(st, t, 1.0)
+    assert restart_action(s) == "restart" and blocked_reason(s) is None
+    s = queue_state(st, t, 1.0, octoprint_busy=True)
+    assert restart_action(s) == "none" and blocked_reason(s) == "OctoPrint is printing"
+    s = queue_state(st, t, 1.0, connected=False)
+    assert s["klippy"] == "unknown" and restart_action(s) == "none" and blocked_reason(s) == "Klipper is not ready"
