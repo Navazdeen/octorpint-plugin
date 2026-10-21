@@ -348,6 +348,8 @@
     }
 
     function buildLayer(name, text) {
+        // gerber-parser takes a % inside a G04 comment for a parameter block; it is only text there
+        text = text.replace(/(^|[*%\n])([ \t\r]*G0*4(?!\d)[^*]*)/g, function (m, a, b) { return a + b.replace(/%/g, " "); });
         checkGerber(name, text);
         var plot = plotText(name, text, "gerber"), k = plot.k;
         var parsed = operations(plot.objs), tools = {}, features = [], clear = [];

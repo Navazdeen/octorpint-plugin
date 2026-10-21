@@ -179,6 +179,8 @@ test("unreadable Gerber names the file and line", async () => {
     await assert.rejects(importFiles([bad, OUTLINE]), (e) => {
         assert.match(e.message, /Gerber_TopLayer\.GTL/); assert.match(e.message, /line 7\b/); return true;
     });
+    const pct = file("Gerber_TopLayer.GTL", MM_HEAD + "G04 Scale: 100% *\n%ADD10C,1*%\nD10*\nX0Y0D03*\nM02*\n");
+    assert.equal((await importFiles([pct])).layers.top.features.length, 1, "a % inside a G04 comment is fine");
     const noise = file("Gerber_BottomLayer.GBL", "\u0001\u0002 not a gerber at all ÿ\n");
     await assert.rejects(importFiles([noise]), (e) => {
         assert.match(e.message, /Gerber_BottomLayer\.GBL/); assert.match(e.message, /line 1\b/); return true;
