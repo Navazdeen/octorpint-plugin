@@ -1,0 +1,616 @@
+<title>Kobra Plot Tab</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Public+Sans:wght@400;500;600&display=swap">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/js/all.min.js"></script>
+<style>
+/* Layout: one screen, no page scroll on desktop. Board fills the left; right panel = accordion stepper (only the live step open,
+   its controls inline) with Frame/Draw pinned at the bottom; settings slide over the panel. Tablet: board on top, panel below.
+   Phone: board strip, stepper, sticky action bar. Dark-only, as the app. */
+:root {
+  color-scheme: dark;
+  --ground: #171719; --surface: #131217; --raised: #1b1a1f; --sunk: #0e0d11; --border: #222224; --rule: #1f1e23; --control: #3a3a3e;
+  --text: #fff; --muted: #8a8c92; --faint: #5d5c64; --accent: #e8792f; --accent-ink: #f0955a; --accent-wash: #2a1d14;
+  --positive: #44a282; --positive-ink: #6fcaa4; --positive-wash: #15281f; --warning: #d9a441; --warning-ink: #e8c37a; --warning-wash: #221d12;
+  --negative: #d93f55; --negative-ink: #ef7a8e; --blue: #4a8ad6; --copper: #5a3a1e; --copper-edge: #3a2c20; --plate: #1a1410; --white: #fff; --ink-dark: #111;
+  --font: "Public Sans", system-ui, sans-serif; --mono: "JetBrains Mono", ui-monospace, monospace;
+  --ease: cubic-bezier(.2,.8,.2,1); --panel: 380px;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; }
+body { background: var(--ground); color: var(--text); font: 13px/1.45 var(--font); }
+.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+button { font: inherit; color: inherit; cursor: pointer; }
+button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+[hidden] { display: none !important; }
+
+.app { display: grid; grid-template-columns: 76px minmax(0, 1fr); height: 100%; }
+.rail { border-right: 1px solid var(--border); padding: 14px 8px; display: flex; flex-direction: column; gap: 4px; }
+.mark { width: 36px; height: 36px; margin: 0 auto 18px; border-radius: 8px; background: var(--accent); color: #1a0d04; display: grid; place-items: center; font-weight: 600; flex: none; }
+.rail a { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0 7px; color: var(--muted); font-size: 11px; border-radius: 6px; text-decoration: none; position: relative; }
+.rail a svg { font-size: 16px; }
+.rail a.on { color: var(--text); }
+.rail a.on::before { content: ""; position: absolute; right: -9px; top: 8px; bottom: 8px; width: 1px; background: var(--accent); }
+
+main { display: grid; grid-template-rows: auto auto minmax(0, 1fr); min-width: 0; min-height: 0; height: 100%; }
+.gut { padding-left: max(24px, env(safe-area-inset-left, 0px)); padding-right: max(24px, env(safe-area-inset-right, 0px)); }
+.top { display: flex; align-items: center; gap: 14px; padding-block: 14px 10px; flex-wrap: wrap; }
+.top h1 { font: 600 24px/30px var(--font); letter-spacing: -.02em; }
+.top .finding { color: var(--muted); font-size: 13.5px; }
+.top .finding b { color: var(--text); font-weight: 500; }
+.top .right { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.pill { display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 10px; border-radius: 999px; background: #1b2828; color: #5fc39c; font-size: 12px; }
+.pill svg { font-size: 11px; }
+.pill.pen { background: var(--accent-wash); color: var(--accent-ink); }
+.estop { height: 40px; padding: 0 18px 0 14px; border-radius: 999px; border: 0; background: var(--negative); color: var(--white); font-weight: 600; font-size: 14px; display: inline-flex; gap: 9px; align-items: center; box-shadow: 0 0 0 3px #3a1720; }
+.switch { display: flex; gap: 6px; padding-block: 0 12px; flex-wrap: wrap; align-items: center; }
+.switch button { height: 28px; padding: 0 12px; border-radius: 999px; border: 1px dashed #4a4a50; background: none; color: var(--muted); font-size: 12px; display: inline-flex; gap: 7px; align-items: center; }
+.switch button.on { border-style: solid; border-color: var(--accent); color: var(--text); }
+.switch .note { color: var(--faint); font-size: 12px; margin-left: 6px; }
+
+.work { display: grid; grid-template-columns: minmax(0, 1fr) var(--panel); gap: 16px; min-height: 0; padding-bottom: max(16px, env(safe-area-inset-bottom, 0px)); }
+
+/* ---------- board (left) ---------- */
+.boardcard { background: var(--surface); border-radius: 6px; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-height: 0; overflow: hidden; }
+.bhead { display: flex; align-items: center; gap: 10px; padding: 12px 14px 10px; flex-wrap: wrap; }
+.bhead h2 { font: 600 15px/20px var(--font); }
+.bhead .tools { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.seg { display: inline-flex; gap: 12px; flex-wrap: wrap; }
+.seg button { background: none; border: 0; color: var(--muted); font-size: 12px; padding: 4px 0; }
+.seg button.on { color: var(--text); box-shadow: inset 0 -1px 0 var(--accent); }
+.kb { height: 32px; padding: 0 13px; border-radius: 999px; border: 1px solid var(--control); background: none; display: inline-flex; align-items: center; gap: 8px; font-size: 13px; white-space: nowrap; }
+.kb svg { color: var(--muted); font-size: 12px; }
+.kb.sm { height: 28px; padding: 0 11px; font-size: 12px; }
+.kb.icon { width: 32px; padding: 0; justify-content: center; }
+.kb.sm.icon { width: 28px; }
+.kb.primary { background: var(--white); color: var(--ink-dark); border-color: var(--white); font-weight: 500; }
+.kb.primary svg { color: var(--ink-dark); }
+.kb.accent { border-color: var(--accent); color: var(--accent-ink); }
+.kb.accent svg { color: var(--accent-ink); }
+.kb.danger { border-color: var(--negative); color: var(--negative-ink); }
+.kb.danger svg { color: var(--negative-ink); }
+.kb[disabled] { opacity: .4; cursor: default; }
+.board { position: relative; min-height: 0; background: var(--sunk); margin: 0 14px; border-radius: 6px; overflow: hidden; }
+.board svg.pcb { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.overlay { position: absolute; left: 10px; right: 10px; top: 10px; display: flex; gap: 8px; flex-wrap: wrap; pointer-events: none; }
+.overlay > * { pointer-events: auto; }
+.badge { display: inline-flex; gap: 7px; align-items: center; height: 28px; padding: 0 11px; border-radius: 999px; background: rgba(34,29,18,.94); color: var(--warning-ink); font-size: 12px; border: 1px solid #3a3020; }
+.legend { position: absolute; left: 10px; bottom: 10px; display: flex; gap: 12px; flex-wrap: wrap; font-size: 11.5px; color: var(--muted); background: rgba(14,13,17,.85); padding: 5px 10px; border-radius: 999px; }
+.legend i.sw { display: inline-block; width: 12px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
+.views { position: absolute; right: 10px; bottom: 10px; background: rgba(14,13,17,.85); padding: 3px 12px; border-radius: 999px; }
+.strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(0, 1.6fr); gap: 1px; background: var(--rule); margin: 12px 14px 14px; border-radius: 6px; overflow: hidden; }
+.strip > div { background: var(--surface); padding: 8px 10px; min-width: 0; }
+.strip b { display: block; font: 500 15px var(--mono); }
+.strip span { color: var(--muted); font-size: 11px; }
+.strip .warn b { color: var(--warning-ink); }
+.strip .feat { display: flex; gap: 6px 12px; flex-wrap: wrap; align-items: center; }
+.strip .feat span { color: #c9cad0; font-size: 11.5px; display: inline-flex; gap: 5px; align-items: center; white-space: nowrap; }
+.strip .feat svg { color: var(--accent-ink); font-size: 10px; }
+
+/* ---------- panel (right) ---------- */
+.panel { position: relative; background: var(--surface); border-radius: 6px; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-height: 0; overflow: hidden; }
+.phead { display: flex; align-items: center; gap: 10px; padding: 12px 14px 8px; }
+.phead h2 { font: 600 15px/20px var(--font); display: flex; gap: 8px; align-items: center; }
+.phead .aside { margin-left: auto; display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 12px; }
+.pbody { overflow: auto; padding: 0 14px 10px; min-height: 0; overscroll-behavior: contain; }
+.pfoot { border-top: 1px solid var(--rule); padding: 10px 14px; display: grid; gap: 8px; }
+.pfoot .row { display: flex; gap: 8px; }
+.pfoot .row .kb { flex: 1; justify-content: center; height: 38px; }
+.readout { display: flex; gap: 14px; font: 12px var(--mono); color: var(--muted); flex-wrap: wrap; }
+.readout b { color: var(--text); font-weight: 500; }
+
+.step { border-top: 1px solid var(--rule); }
+.step:first-child { border-top: 0; }
+.shead { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 8px 0; width: 100%; text-align: left; background: none; border: 0; }
+.dot { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font: 500 11px var(--mono); border: 1px solid var(--control); color: var(--muted); }
+.done .dot { background: var(--positive-wash); border-color: var(--positive-wash); color: var(--positive-ink); }
+.now .dot { border-color: var(--accent); color: var(--accent-ink); }
+.shead .t { font-size: 13px; }
+.shead .r { color: var(--muted); font: 11.5px var(--mono); }
+.done .shead .t { color: #c9cad0; }
+.later .shead { opacity: .5; }
+.opt { font: 11px var(--font); color: var(--muted); border: 1px solid var(--control); border-radius: 999px; padding: 0 6px; margin-left: 6px; }
+.sbody { padding: 0 0 12px 34px; display: grid; gap: 10px; }
+.sbody p { color: var(--muted); font-size: 12px; }
+.jog { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 14px; align-items: center; }
+.pad { display: grid; grid-template-columns: repeat(3, 38px); grid-template-rows: repeat(3, 38px); gap: 5px; }
+.pad button { border-radius: 9px; border: 1px solid var(--control); background: #18171c; }
+.pad button.c svg { color: var(--muted); }
+.stepsz { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); }
+
+/* drawing */
+.bar { height: 8px; border-radius: 999px; background: #232227; overflow: hidden; }
+.bar i { display: block; height: 100%; width: 62%; background: var(--accent); border-radius: inherit; }
+.kv { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.kv div { background: var(--raised); border-radius: 6px; padding: 8px 10px; }
+.kv b { display: block; font: 500 15px var(--mono); }
+.kv span { font-size: 11px; color: var(--muted); }
+.note { display: flex; gap: 10px; padding: 10px 12px; border-radius: 6px; background: var(--raised); font-size: 12px; color: var(--muted); }
+.note svg { margin-top: 2px; flex: none; }
+
+/* settings drawer, slides over the panel */
+.drawer { position: absolute; inset: 0; background: var(--surface); display: grid; grid-template-rows: auto minmax(0, 1fr); transform: translateX(102%); visibility: hidden; transition: transform .26s var(--ease), visibility 0s .26s; z-index: 3; box-shadow: -18px 0 40px rgba(0,0,0,.35); }
+.drawer.open { transform: none; visibility: visible; transition: transform .26s var(--ease); }
+.dbody { overflow: auto; padding: 0 14px 14px; overscroll-behavior: contain; }
+.grp + .grp { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--rule); }
+.grp h3 { font: 500 12px var(--font); color: var(--muted); margin-bottom: 8px; display: flex; gap: 8px; align-items: center; }
+.grp h3 svg { color: var(--accent-ink); }
+.fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; }
+.f { display: grid; gap: 3px; min-width: 0; }
+.f label { font-size: 11.5px; color: #c9cad0; }
+.f .h { font-size: 10.5px; color: var(--muted); }
+.inp { height: 30px; border-radius: 999px; border: 1px solid var(--control); background: #18171c; color: var(--text); padding: 0 11px; font: 12px var(--mono); display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; white-space: nowrap; }
+.inp .u { color: var(--muted); font-size: 10.5px; }
+.inp.chg { border-color: var(--accent); }
+.f.wide { grid-column: 1 / -1; }
+.tog { display: flex; align-items: center; gap: 10px; font-size: 12px; }
+.tog .sw { width: 30px; height: 17px; border-radius: 999px; background: var(--accent); position: relative; flex: none; }
+.tog .sw::after { content: ""; position: absolute; top: 2px; right: 2px; width: 13px; height: 13px; border-radius: 50%; background: var(--white); }
+.choice { display: inline-flex; border: 1px solid var(--control); border-radius: 999px; overflow: hidden; }
+.choice button { border: 0; background: none; padding: 0 10px; height: 28px; font-size: 11.5px; color: var(--muted); display: inline-flex; gap: 6px; align-items: center; }
+.choice button.on { background: var(--accent-wash); color: var(--accent-ink); }
+.meter { height: 6px; border-radius: 999px; background: #232227; overflow: hidden; margin: 2px 0 6px; }
+.meter i { display: block; height: 100%; width: 41%; background: var(--accent); border-radius: inherit; }
+.calib { display: flex; gap: 10px; align-items: center; padding: 8px 10px; border-radius: 6px; background: var(--raised); margin-top: 8px; font-size: 11.5px; color: var(--muted); }
+.calib svg.mini { flex: none; }
+
+/* icon motion: transform/opacity only */
+@keyframes kui-nudge { 0%,100% { transform: translateY(0); } 40% { transform: translateY(-3px); } }
+@keyframes kui-spin { to { transform: rotate(360deg); } }
+@keyframes kui-lift { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
+@keyframes kui-draw { 0%,100% { transform: rotate(0); } 30% { transform: rotate(-14deg) translateX(-1px); } 65% { transform: rotate(8deg) translateX(1px); } }
+@keyframes kui-shake { 0%,100% { transform: rotate(0); } 25% { transform: rotate(-12deg); } 75% { transform: rotate(12deg); } }
+@keyframes kui-pop { 0% { transform: scale(.2); opacity: 0; } 70% { transform: scale(1.2); opacity: 1; } 100% { transform: scale(1); } }
+@keyframes kui-ring { 0% { transform: scale(.6); opacity: .9; } 100% { transform: scale(2.2); opacity: 0; } }
+@keyframes kui-write { 0%,100% { transform: translate(0,0) rotate(0); } 25% { transform: translate(2px,-1px) rotate(-6deg); } 50% { transform: translate(4px,0) rotate(0); } 75% { transform: translate(2px,1px) rotate(6deg); } }
+@keyframes kui-gear { to { transform: rotate(90deg); } }
+@keyframes kui-open { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+.rail a:hover svg, .pad button:hover svg { animation: kui-nudge .45s var(--ease); }
+.hv-spin:hover svg { animation: kui-spin .6s var(--ease); }
+.hv-lift:hover svg { animation: kui-lift .7s var(--ease) infinite; }
+.hv-draw:not([disabled]):hover svg { animation: kui-draw .8s var(--ease) infinite; }
+.hv-shake:hover svg { animation: kui-shake .35s ease-in-out 2; }
+.hv-gear:hover svg { animation: kui-gear .4s var(--ease) both; }
+.pop { animation: kui-pop .5s var(--ease) both; }
+.step:nth-child(2) .pop { animation-delay: .1s; } .step:nth-child(3) .pop { animation-delay: .2s; }
+.sbody { animation: kui-open .22s var(--ease) both; }
+.writing { animation: kui-write 1.2s ease-in-out infinite; }
+.penring { transform-box: fill-box; transform-origin: center; animation: kui-ring 1.6s var(--ease) infinite; }
+/* ---------- library ---------- */
+.crumbs { display: inline-flex; gap: 8px; align-items: center; color: var(--muted); font-size: 13.5px; }
+.crumbs a { color: var(--muted); text-decoration: none; display: inline-flex; gap: 6px; align-items: center; }
+.crumbs a:hover { color: var(--text); }
+.crumbs b { color: var(--text); font-weight: 500; }
+.lib { display: grid; grid-template-columns: minmax(0, 1fr) var(--panel); gap: 16px; min-height: 0; padding-bottom: max(16px, env(safe-area-inset-bottom, 0px)); }
+.libmain { background: var(--surface); border-radius: 6px; display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; overflow: hidden; }
+.libhead { display: flex; gap: 10px; align-items: center; padding: 12px 14px 10px; flex-wrap: wrap; }
+.libhead h2 { font: 600 15px/20px var(--font); }
+.libhead .tools { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.search { display: inline-flex; gap: 8px; align-items: center; height: 30px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--control); color: var(--muted); font-size: 12px; min-width: 180px; }
+.grid { overflow: auto; padding: 0 14px 14px; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; align-content: start; overscroll-behavior: contain; }
+.drop { background: none; border: 1px dashed #4a4a50; border-radius: 8px; display: grid; place-items: center; text-align: center; gap: 6px; padding: 14px; color: var(--muted); font-size: 12px; min-height: 196px; }
+.drop svg.fa-file-zipper { font-size: 26px; color: var(--accent-ink); }
+.drop b { color: var(--text); font-weight: 500; font-size: 13px; }
+.dcard { background: #18171c; border: 1px solid #242329; border-radius: 8px; overflow: hidden; cursor: pointer; display: grid; text-align: left; padding: 0; }
+.dcard:hover { border-color: #3a3a40; }
+.dcard.sel { border-color: var(--accent); }
+.thumb { aspect-ratio: 4 / 3; background: var(--sunk); display: block; width: 100%; }
+.thumb svg { width: 100%; height: 100%; display: block; }
+.dmeta { padding: 9px 11px 10px; display: grid; gap: 4px; }
+.dname { font: 500 12.5px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dsub { display: flex; gap: 6px; align-items: center; color: var(--muted); font-size: 11.5px; flex-wrap: wrap; }
+.lay { font: 10.5px/17px var(--mono); padding: 0 6px; border-radius: 4px; background: #232227; color: #b9bac0; }
+.lay.on { background: var(--accent-wash); color: var(--accent-ink); }
+.res { display: inline-flex; gap: 5px; align-items: center; }
+.res.good { color: var(--positive-ink); } .res.warn { color: var(--warning-ink); }
+.detail .bigthumb { aspect-ratio: 4 / 3; background: var(--sunk); border-radius: 6px; overflow: hidden; }
+.detail .bigthumb svg { width: 100%; height: 100%; display: block; }
+.namefield { display: flex; gap: 8px; align-items: center; }
+.namefield .inp { flex: 1; font-size: 13px; height: 32px; }
+.notes { min-height: 54px; border-radius: 8px; border: 1px solid var(--control); background: #18171c; padding: 8px 11px; font-size: 12px; color: #c9cad0; }
+.hist { display: grid; gap: 0; }
+.hrow { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--rule); }
+.hrow:first-child { border-top: 0; }
+.hrow .ht { aspect-ratio: 4 / 3; background: var(--sunk); border-radius: 4px; overflow: hidden; }
+.hrow .ht svg { width: 100%; height: 100%; display: block; }
+.hrow .hm { font-size: 12px; } .hrow .hm small { display: block; color: var(--muted); font: 11px var(--mono); }
+.sect { font: 500 12px var(--font); color: var(--muted); margin: 14px 0 8px; display: flex; gap: 8px; align-items: center; }
+.sect svg { color: var(--accent-ink); }
+.where { display: flex; gap: 10px; padding: 9px 11px; border-radius: 6px; background: var(--raised); font-size: 11.5px; color: var(--muted); margin-top: 12px; }
+.where svg { margin-top: 2px; flex: none; color: var(--accent-ink); }
+@keyframes kui-drop { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
+.drop:hover svg.fa-file-zipper { animation: kui-drop .9s var(--ease) infinite; }
+.hv-edit:hover svg { animation: kui-write .7s ease-in-out; }
+@media (max-width: 1100px), (max-height: 640px) {
+  .lib { grid-template-columns: minmax(0, 1fr); }
+  .libmain { grid-template-rows: auto auto; }
+  .grid { overflow: visible; }
+}
+@media (max-width: 640px) {
+  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 0 10px 10px; }
+  .drop { min-height: 150px; grid-column: 1 / -1; }
+  .search { min-width: 0; flex: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after, svg { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; } }
+
+/* ---------- tablet or short screens: board on top, panel below ---------- */
+@media (max-width: 1100px), (max-height: 640px) {
+  html, body { height: auto; }
+  .app { height: auto; min-height: 100%; }
+  main { height: auto; grid-template-rows: auto auto auto; }
+  .work { grid-template-columns: minmax(0, 1fr); }
+  .boardcard { grid-template-rows: auto auto auto; }
+  .board { aspect-ratio: 16 / 10; max-height: 58vh; }
+  .panel { grid-template-rows: auto auto auto; overflow: visible; }
+  .pbody { overflow: visible; }
+  .drawer { position: fixed; inset: auto 0 0 0; height: min(86vh, 760px); border-radius: 12px 12px 0 0; transform: translateY(102%); padding-bottom: env(safe-area-inset-bottom, 0px); z-index: 20; }
+  .drawer.open { transform: none; }
+  .pfoot { position: sticky; bottom: 0; background: var(--surface); z-index: 2; padding-bottom: max(10px, env(safe-area-inset-bottom, 0px)); border-radius: 0 0 6px 6px; }
+}
+/* ---------- phone ---------- */
+@media (max-width: 640px) {
+  .app { grid-template-columns: minmax(0, 1fr); }
+  .rail { flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--border); padding: 8px max(16px, env(safe-area-inset-left, 0px)); gap: 2px; }
+  .rail .mark { margin: 0 8px 0 0; }
+  .rail a { flex: none; min-width: 54px; }
+  .rail a.on::before { right: 8px; left: 8px; top: auto; bottom: -9px; width: auto; height: 1px; }
+  .gut { padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+  .top h1 { font-size: 21px; }
+  .top .finding { flex-basis: 100%; order: 3; }
+  .pill:not(.pen) { display: none; }
+  .estop { height: 36px; font-size: 13px; padding: 0 14px 0 12px; }
+  .board { aspect-ratio: 4 / 3; margin: 0 10px; }
+  .legend { display: none; }
+  .strip { grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 10px; }
+  .strip .featcell { grid-column: 1 / -1; }
+  .bhead .tools { margin-left: 0; }
+  .fields { grid-template-columns: minmax(0, 1fr); }
+}
+</style>
+
+<div class="app">
+  <nav class="rail" aria-label="Views">
+    <div class="mark">K2</div>
+    <a href="#"><i class="fa-solid fa-print"></i>Printer</a>
+    <a href="#"><i class="fa-solid fa-table-cells-large"></i>Macros</a>
+    <a href="#"><i class="fa-solid fa-sliders"></i>Tune</a>
+    <a href="#" class="on" aria-current="page"><i class="fa-solid fa-pen-nib"></i>Plot</a>
+    <a href="#"><i class="fa-regular fa-folder-open"></i>Files</a>
+    <a href="#"><i class="fa-solid fa-chart-area"></i>Mesh</a>
+    <a href="#"><i class="fa-solid fa-microchip"></i>Klipper</a>
+  </nav>
+  <main>
+    <div class="top gut">
+      <h1>Plot</h1>
+      <span class="crumbs" id="crumbs"><a href="#" data-go="library"><i class="fa-solid fa-layer-group"></i>Library</a><i class="fa-solid fa-chevron-right" style="font-size:10px"></i><b>Motor driver</b><span class="finding">· 38 × 52 mm on a 70 × 100 plate · about <b class="num">14 min</b></span></span>
+      <div class="right">
+        <span class="pill pen"><i class="fa-solid fa-pen-nib fa-bounce" style="--fa-bounce-height:-2px;--fa-animation-duration:2.6s;--fa-bounce-start-scale-x:1;--fa-bounce-start-scale-y:1;--fa-bounce-jump-scale-x:1;--fa-bounce-jump-scale-y:1;--fa-bounce-land-scale-x:1;--fa-bounce-land-scale-y:1"></i>Pen mounted</span>
+        <span class="pill"><i class="fa-solid fa-temperature-low"></i>Hotend cold</span>
+        <span class="pill"><i class="fa-solid fa-circle-check"></i>Klipper ready</span>
+        <button class="estop hv-shake"><i class="fa-solid fa-hand"></i>Emergency stop</button>
+      </div>
+    </div>
+    <div class="switch gut">
+      <button data-s="library"><i class="fa-solid fa-layer-group"></i>Library</button>
+      <button class="on" data-s="setup"><i class="fa-solid fa-screwdriver-wrench"></i>Setting up</button>
+      <button data-s="drawing"><i class="fa-solid fa-pen-nib"></i>Drawing</button>
+      <button data-s="settings"><i class="fa-solid fa-gear"></i>Settings open</button>
+      <span class="note">Draft switcher, not part of the design. Sample board, invented numbers.</span>
+    </div>
+
+    <div class="lib gut" id="libview" hidden>
+      <section class="libmain" aria-label="Plot library">
+        <div class="libhead">
+          <h2>Designs <span style="color:var(--muted);font-weight:400;font-size:12px">6, kept apart from print files</span></h2>
+          <div class="tools">
+            <span class="search"><i class="fa-solid fa-magnifying-glass"></i>Search designs</span>
+            <span class="seg"><button class="on">Recent</button><button>A–Z</button><button>Most drawn</button></span>
+          </div>
+        </div>
+        <div class="grid" id="grid">
+          <button class="drop"><i class="fa-solid fa-file-zipper"></i><b>Drop the EasyEDA Gerber zip</b><span>or the .GTL / .GBL / .DRL files. The layers are picked out for you.</span><span class="kb sm" style="margin-top:4px"><i class="fa-solid fa-arrow-up-from-bracket"></i>Choose files</span></button>
+        </div>
+      </section>
+      <aside class="panel detail" aria-label="Design details">
+        <div class="phead">
+          <h2>Motor driver</h2>
+          <div class="aside"><button class="kb sm icon" aria-label="Duplicate"><i class="fa-regular fa-copy"></i></button><button class="kb sm icon" aria-label="Delete"><i class="fa-regular fa-trash-can"></i></button></div>
+        </div>
+        <div class="pbody">
+          <div class="bigthumb" id="bigthumb"></div>
+          <div class="sect"><i class="fa-solid fa-pen"></i>Name</div>
+          <div class="namefield"><div class="inp">Motor driver <span class="u">was motor-driver-v3</span></div><button class="kb sm icon hv-edit" aria-label="Rename"><i class="fa-solid fa-pen"></i></button></div>
+          <div class="sect"><i class="fa-solid fa-layer-group"></i>Layers</div>
+          <div class="dsub"><span class="lay on">GTL top</span><span class="lay">GBL bottom</span><span class="lay">DRL 23 holes</span><span class="lay">GKO outline</span></div>
+          <div class="sect"><i class="fa-regular fa-note-sticky"></i>Notes</div>
+          <div class="notes">v3: widened the U1 gap to 0.35 mm. Second pass helps on the ground pour.</div>
+          <div class="sect"><i class="fa-solid fa-clock-rotate-left"></i>Drawn 3 times</div>
+          <div class="hist" id="hist"></div>
+          <div class="where"><i class="fa-solid fa-circle-info"></i>Designs and their plot files live in the plugin's own folder and run through Klipper's SD card, so they never appear among your print files.</div>
+        </div>
+        <div class="pfoot">
+          <div class="row">
+            <button class="kb"><i class="fa-solid fa-pen-to-square"></i>Edit settings</button>
+            <button class="kb primary" data-go="setup"><i class="fa-solid fa-arrow-right-to-bracket"></i>Open on the workbench</button>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <div class="work gut" id="workview">
+      <section class="boardcard" aria-label="Board preview">
+        <div class="bhead">
+          <h2>motor-driver.GTL</h2>
+          <div class="tools">
+            <span class="seg"><button class="on">Top</button><button>Bottom (mirrored)</button></span>
+            <button class="kb sm icon hv-spin" aria-label="Rotate 90 degrees"><i class="fa-solid fa-rotate-right"></i></button>
+            <button class="kb sm hv-lift"><i class="fa-solid fa-arrow-up-from-bracket"></i>Load Gerber</button>
+          </div>
+        </div>
+        <div class="board" id="board">
+          <div class="overlay"><span class="badge"><i class="fa-solid fa-triangle-exclamation fa-fade" style="--fa-fade-opacity:.45;--fa-animation-duration:2.4s"></i>2 gaps narrower than the pen, near U1</span></div>
+          <div class="legend">
+            <span><i class="sw" style="background:var(--copper)"></i>Copper</span>
+            <span><i class="sw" style="background:var(--accent)"></i>Pen</span>
+            <span><i class="sw" style="background:var(--blue);height:1px"></i>Travel</span>
+            <span><i class="sw" style="background:var(--white);width:7px;height:7px;border-radius:50%"></i>Holes</span>
+          </div>
+          <div class="views"><span class="seg"><button class="on">Strokes</button><button>Copper</button><button>Travel</button></span></div>
+        </div>
+        <div class="strip">
+          <div><b>0.40</b><span>thinnest trace, mm</span></div>
+          <div class="warn"><b>0.30</b><span>narrowest gap, mm</span></div>
+          <div><b>3.1 m</b><span>pen down, 2 passes</span></div>
+          <div><b>0.21</b><span>plate flatness, mm</span></div>
+          <div class="featcell"><div class="feat">
+            <span><i class="fa-solid fa-grip-lines"></i>18 traces · strokes</span>
+            <span><i class="fa-regular fa-circle-dot"></i>26 pads · rings</span>
+            <span><i class="fa-solid fa-bars"></i>1 pour · hatch</span>
+            <span><i class="fa-regular fa-circle"></i>23 holes · open</span>
+          </div></div>
+        </div>
+      </section>
+
+      <aside class="panel" aria-label="Plot controls">
+        <div class="phead">
+          <h2 id="ptitle">Set up</h2>
+          <div class="aside"><span id="pcount">4 of 7</span><button class="kb sm icon hv-gear" id="gear" aria-label="Pen and job settings"><i class="fa-solid fa-gear"></i></button></div>
+        </div>
+
+        <div class="pbody" data-state="setup">
+          <div class="step done"><button class="shead"><span class="dot"><i class="fa-solid fa-check pop"></i></span><span class="t">Home with the pen off</span><span class="r">2 min ago</span></button></div>
+          <div class="step done"><button class="shead"><span class="dot"><i class="fa-solid fa-check pop"></i></span><span class="t">Probe the plate <span class="opt">optional</span></span><span class="r">0.21 mm</span></button></div>
+          <div class="step done"><button class="shead"><span class="dot"><i class="fa-solid fa-check pop"></i></span><span class="t">Mount the pen</span><span class="r">Z homing off</span></button></div>
+          <div class="step now">
+            <button class="shead" aria-expanded="true"><span class="dot">4</span><span class="t">Place on the plate's lower-left corner</span><span class="r">X 42 Y 31.5</span></button>
+            <div class="sbody">
+              <p>Jog the pen over the plate's corner, then set the origin. The board starts 3 mm in from it.</p>
+              <div class="jog">
+                <div class="pad">
+                  <span></span><button aria-label="Y plus"><i class="fa-solid fa-arrow-up"></i></button><span></span>
+                  <button aria-label="X minus"><i class="fa-solid fa-arrow-left"></i></button><button class="c" aria-label="Go to origin"><i class="fa-solid fa-crosshairs"></i></button><button aria-label="X plus"><i class="fa-solid fa-arrow-right"></i></button>
+                  <span></span><button aria-label="Y minus"><i class="fa-solid fa-arrow-down"></i></button><span></span>
+                </div>
+                <div style="display:grid;gap:8px;min-width:0">
+                  <div class="stepsz"><i class="fa-solid fa-ruler-horizontal"></i><span class="seg"><button>0.1</button><button class="on">1</button><button>10</button></span>mm</div>
+                  <div class="readout"><span>pen X <b>42.0</b></span><span>Y <b>31.5</b></span></div>
+                  <button class="kb accent"><i class="fa-solid fa-crosshairs fa-beat" style="--fa-beat-scale:1.18;--fa-animation-duration:1.8s"></i>Set origin</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="step later"><button class="shead"><span class="dot">5</span><span class="t">Touch off: lower until it just touches</span><span class="r">Z jog</span></button></div>
+          <div class="step later"><button class="shead"><span class="dot">6</span><span class="t">Frame the board in the air</span><span class="r">2 mm up</span></button></div>
+          <div class="step later"><button class="shead"><span class="dot">7</span><span class="t">Draw</span><span class="r">14 min</span></button></div>
+        </div>
+
+        <div class="pbody" data-state="drawing" hidden>
+          <div style="display:grid;gap:12px;padding-top:4px">
+            <div class="bar"><i></i></div>
+            <div class="kv">
+              <div><b>62%</b><span>done</span></div>
+              <div><b>5:20</b><span>left</span></div>
+              <div><b>1.9 m</b><span>of 3.1 m</span></div>
+            </div>
+            <div class="note"><i class="fa-solid fa-circle-info"></i>Pause lifts the pen 2 mm and parks it off the plate, so you can check the ink or swap the pen. Resume touches down where it stopped.</div>
+            <div class="readout"><span>pen X <b>66.0</b></span><span>Y <b>43.5</b></span><span>Z <b>−0.50</b></span><span>pass <b>2 / 2</b></span></div>
+          </div>
+        </div>
+
+        <div class="pfoot">
+          <div class="row" data-state="setup">
+            <button class="kb" disabled><i class="fa-regular fa-square"></i>Frame</button>
+            <button class="kb primary hv-draw" disabled><i class="fa-solid fa-pen-nib"></i>Draw 14 min</button>
+          </div>
+          <div class="row" data-state="drawing" hidden>
+            <button class="kb"><i class="fa-solid fa-pause"></i>Pause, pen up</button>
+            <button class="kb danger"><i class="fa-solid fa-stop"></i>Stop</button>
+          </div>
+        </div>
+
+        <div class="drawer" id="drawer" aria-label="Pen and job settings">
+          <div class="phead">
+            <h2><i class="fa-solid fa-gear" style="color:var(--muted)"></i>Pen and job settings</h2>
+            <div class="aside"><button class="kb sm"><i class="fa-solid fa-rotate-left"></i>Defaults</button><button class="kb sm icon" id="close" aria-label="Close settings"><i class="fa-solid fa-xmark"></i></button></div>
+          </div>
+          <div class="dbody">
+            <div class="grp">
+              <h3><i class="fa-solid fa-pen-nib"></i>Pen</h3>
+              <div class="fields">
+                <div class="f"><label for="tip">Tip width</label><div class="inp" id="tip">0.40 <span class="u">mm</span></div><span class="h">Staedtler Lumocolor S</span></div>
+                <div class="f"><label for="ovl">Stroke overlap</label><div class="inp" id="ovl">25 <span class="u">%</span></div><span class="h">Strokes every 0.30 mm</span></div>
+                <div class="f"><label for="offx">Offset from nozzle X</label><div class="inp" id="offx">+28.0 <span class="u">mm</span></div></div>
+                <div class="f"><label for="offy">Offset from nozzle Y</label><div class="inp" id="offy">−4.5 <span class="u">mm</span></div></div>
+              </div>
+              <div class="calib">
+                <svg class="mini" width="30" height="30" viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="15" fill="none" stroke="var(--control)"/><path d="M17 6 V28 M6 17 H28" stroke="var(--accent)" stroke-width="2"/><circle class="penring" cx="17" cy="17" r="4" fill="none" stroke="var(--accent)"/></svg>
+                <span>Draws a cross where the nozzle thinks the pen is. Measure the real cross and enter the difference.</span>
+                <button class="kb sm" style="margin-left:auto"><i class="fa-solid fa-crosshairs"></i>Calibrate</button>
+              </div>
+            </div>
+            <div class="grp">
+              <h3><i class="fa-solid fa-gauge-high"></i>Motion</h3>
+              <div class="fields">
+                <div class="f"><label for="spd">Drawing speed</label><div class="inp" id="spd">20 <span class="u">mm/s</span></div><span class="h">Slower lays more ink</span></div>
+                <div class="f"><label for="trv">Travel speed</label><div class="inp" id="trv">120 <span class="u">mm/s</span></div></div>
+                <div class="f"><label for="press">Press into the spring</label><div class="inp" id="press">0.5 <span class="u">mm</span></div><span class="h">Below the touch-off Z</span></div>
+                <div class="f"><label for="lift">Lift for travel</label><div class="inp" id="lift">2.0 <span class="u">mm</span></div></div>
+                <div class="f"><label for="dwell">Pause at pen-down</label><div class="inp" id="dwell">80 <span class="u">ms</span></div><span class="h">Lets the ink start</span></div>
+                <div class="f"><label for="zspd">Pen up/down speed</label><div class="inp" id="zspd">8 <span class="u">mm/s</span></div></div>
+              </div>
+            </div>
+            <div class="grp">
+              <h3><i class="fa-solid fa-fill-drip"></i>Fill</h3>
+              <div class="fields">
+                <div class="f"><label for="passes">Passes</label><div class="inp chg" id="passes">2 <span class="u">×</span></div><span class="h">Second pass crosses at 90°</span></div>
+                <div class="f"><label>Large copper areas</label><div class="choice"><button class="on"><i class="fa-solid fa-bars"></i>Hatch</button><button><i class="fa-regular fa-circle-dot"></i>Rings</button></div></div>
+                <div class="f"><label for="hole">Holes left open</label><div class="inp" id="hole">Drill size <span class="u">≥ 0.6</span></div></div>
+                <div class="f"><label for="plate">Copper plate</label><div class="inp" id="plate">70 × 100 <span class="u">mm</span></div></div>
+                <div class="f wide"><div class="tog"><span class="sw"></span>Mirror bottom layers (GBL) automatically</div></div>
+              </div>
+            </div>
+            <div class="grp">
+              <h3><i class="fa-solid fa-droplet"></i>This pen</h3>
+              <div class="meter"><i></i></div>
+              <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:12px;color:var(--muted)">
+                <span><b class="num" style="color:var(--text);font-weight:500">41 m</b> drawn of about 100 m</span>
+                <button class="kb sm" style="margin-left:auto"><i class="fa-solid fa-arrows-rotate"></i>New pen</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </main>
+</div>
+
+<script>
+// sample board drawn to scale (1 mm = 9 units): copper, pen strokes per feature, travel, holes, plate, live pen position
+(function () {
+  var s = 9, W = 52 * s, H = 38 * s, P = 3 * s, o = [], cu = "var(--copper)", pen = "var(--accent)";
+  var done = 0.62, drawing = false, k = 0;
+  function pts(a) { return a.map(function (p) { return [p[0] * s, p[1] * s]; }); }
+  function norm(a, b) { var dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1; return [-dy / l, dx / l]; }
+  function offset(p, d) {
+    return p.map(function (b, i) {
+      var a = p[Math.max(0, i - 1)], c = p[Math.min(p.length - 1, i + 1)];
+      var n1 = norm(i === 0 ? b : a, i === 0 ? c : b), n2 = norm(i === p.length - 1 ? a : b, i === p.length - 1 ? b : c);
+      var nx = n1[0] + n2[0], ny = n1[1] + n2[1], l = Math.hypot(nx, ny) || 1; nx /= l; ny /= l;
+      var cos = nx * n1[0] + ny * n1[1] || 1;
+      return [b[0] + nx * d / cos, b[1] + ny * d / cos];
+    });
+  }
+  function path(p) { return "M" + p.map(function (q) { return q[0].toFixed(1) + " " + q[1].toFixed(1); }).join(" L"); }
+  function dim() { k++; return drawing && k / 60 > done ? ' opacity=".28"' : ""; }
+  function trace(a, w) {
+    var p = pts(a);
+    o.push('<path d="' + path(p) + '" stroke="' + cu + '" stroke-width="' + w * s + '" fill="none" stroke-linecap="round" stroke-linejoin="round"/>');
+    var n = Math.max(1, Math.round((w - 0.1) / 0.3)), step = (w - 0.4) / Math.max(1, n - 1);
+    for (var i = 0; i < n; i++) {
+      var d = n === 1 ? 0 : (-(w - 0.4) / 2 + i * step) * s;
+      o.push('<path d="' + path(offset(p, d)) + '" stroke="' + pen + '" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"' + dim() + '/>');
+    }
+  }
+  function pad(x, y, w, h, round, hole) {
+    var X = x * s, Y = y * s;
+    o.push(round ? '<circle cx="' + X + '" cy="' + Y + '" r="' + w * s / 2 + '" fill="' + cu + '"/>' :
+      '<rect x="' + (X - w * s / 2) + '" y="' + (Y - h * s / 2) + '" width="' + w * s + '" height="' + h * s + '" fill="' + cu + '"/>');
+    for (var r = 0; r < 6; r++) {
+      var ww = w * s - 1.8 - r * 2.7, hh = h * s - 1.8 - r * 2.7;
+      if (ww < 2 || hh < 2 || (hole && ww < hole * s + 2)) break;
+      o.push(round ? '<circle cx="' + X + '" cy="' + Y + '" r="' + ww / 2 + '" stroke="' + pen + '" stroke-width="1.2" fill="none"' + dim() + '/>' :
+        '<rect x="' + (X - ww / 2) + '" y="' + (Y - hh / 2) + '" width="' + ww + '" height="' + hh + '" stroke="' + pen + '" stroke-width="1.2" fill="none"' + dim() + '/>');
+    }
+    if (hole) o.push('<circle cx="' + X + '" cy="' + Y + '" r="' + hole * s / 2 + '" fill="var(--white)"/>');
+  }
+  function render(isDrawing) {
+    drawing = isDrawing; k = 0; o = [];
+    o.push('<svg class="pcb" viewBox="' + (-P - 26) + ' ' + (-P - 40) + ' ' + (W + 2 * P + 52) + ' ' + (H + 2 * P + 104) + '" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Preview of motor-driver top copper with pen strokes">');
+    o.push('<rect x="' + -P + '" y="' + -P + '" width="' + (W + 2 * P) + '" height="' + (H + 2 * P) + '" fill="var(--plate)" stroke="var(--muted)" stroke-dasharray="5 5" stroke-width="1"/>');
+    o.push('<rect x="0" y="0" width="' + W + '" height="' + H + '" fill="none" stroke="var(--copper-edge)" stroke-width="1"/>');
+    o.push('<rect x="' + 2 * s + '" y="' + 26 * s + '" width="' + 20 * s + '" height="' + 10 * s + '" fill="' + cu + '"/>');
+    o.push('<rect x="' + 2.2 * s + '" y="' + 26.2 * s + '" width="' + 19.6 * s + '" height="' + 9.6 * s + '" fill="none" stroke="' + pen + '" stroke-width="1.2"' + dim() + '/>');
+    for (var hy = 26.5; hy < 35.8; hy += 0.3) o.push('<line x1="' + 2.4 * s + '" y1="' + hy * s + '" x2="' + 21.6 * s + '" y2="' + hy * s + '" stroke="' + pen + '" stroke-width="1" opacity=".75"' + dim() + '/>');
+    trace([[6, 6], [18, 6], [24, 12], [33, 12]], 0.6);
+    trace([[6, 10], [14, 10], [20, 16], [33, 16], [33, 20]], 0.6);
+    trace([[40, 6], [48, 6], [48, 20]], 1.2);
+    trace([[33, 20], [28, 20], [28, 30], [22, 30]], 1.0);
+    trace([[40, 24], [46, 30], [46, 34]], 0.4);
+    for (var i = 0; i < 4; i++) { pad(34 + i * 2.03, 12, 0.9, 1.8, false); pad(34 + i * 2.03, 20, 0.9, 1.8, false); }
+    pad(6, 6, 2, 2, true, 0.8); pad(6, 10, 2, 2, false, 0.8); pad(40, 6, 2.2, 2.2, true, 0.9); pad(46, 34, 2, 2, true, 0.8); pad(40, 24, 1.6, 1.6, true, 0.6);
+    o.push('<path d="M' + 6 * s + ' ' + 10 * s + ' L' + 40 * s + ' ' + 6 * s + ' M' + 48 * s + ' ' + 20 * s + ' L' + 2 * s + ' ' + 26 * s + '" stroke="var(--blue)" stroke-width="1" stroke-dasharray="3 4" fill="none" opacity=".7"/>');
+    o.push('<circle cx="' + 35.015 * s + '" cy="' + 12 * s + '" r="14" fill="none" stroke="var(--warning)" stroke-width="1.5" stroke-dasharray="3 3"/>');
+    o.push('<path d="M' + (-P - 12) + ' ' + (H + P) + ' L' + (-P + 12) + ' ' + (H + P) + ' M' + -P + ' ' + (H + P - 12) + ' L' + -P + ' ' + (H + P + 12) + '" stroke="var(--white)" stroke-width="1.5"/>');
+    o.push('<text x="' + (-P + 8) + '" y="' + (H + P + 16) + '" fill="var(--muted)" font-size="8" font-family="Public Sans, sans-serif">origin</text>');
+    o.push('<text x="' + (W + P) + '" y="' + (-P - 6) + '" fill="var(--muted)" font-size="8" text-anchor="end" font-family="Public Sans, sans-serif">plate 70 × 100 mm</text>');
+    var px = isDrawing ? 24 * s : -P, py = isDrawing ? 12 * s : H + P;
+    o.push('<circle cx="' + px + '" cy="' + py + '" r="6" fill="none" stroke="var(--accent)" stroke-width="2"/>');
+    o.push('<circle class="penring" cx="' + px + '" cy="' + py + '" r="6" fill="none" stroke="var(--accent)" stroke-width="1.5"/>');
+    o.push('<text x="' + (px + 10) + '" y="' + (py - 8) + '" fill="var(--accent-ink)" font-size="8" font-family="Public Sans, sans-serif">pen</text>');
+    o.push('</svg>');
+    var host = document.getElementById("board"), old = host.querySelector("svg.pcb");
+    if (old) old.remove();
+    host.insertAdjacentHTML("afterbegin", o.join(""));
+  }
+  // small seeded thumbnails for the library: copper + strokes, no labels
+  function rnd(seed) { return function () { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; }; }
+  function thumb(seed, strokesOnly) {
+    var r = rnd(seed), w = 160, h = 120, q = [];
+    q.push('<svg viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="xMidYMid meet" aria-hidden="true">');
+    q.push('<rect x="12" y="10" width="136" height="100" fill="var(--plate)" stroke="var(--copper-edge)"/>');
+    var col = strokesOnly ? "var(--accent)" : "var(--copper)";
+    for (var t = 0; t < 7; t++) {
+      var x = 20 + r() * 110, y = 18 + r() * 80, x2 = 20 + r() * 110, y2 = 18 + r() * 80, mid = r() > .5 ? [x2, y] : [x, y2];
+      q.push('<path d="M' + x + ' ' + y + ' L' + mid[0] + ' ' + mid[1] + ' L' + x2 + ' ' + y2 + '" stroke="' + col + '" stroke-width="' + (1.4 + r() * 2) + '" fill="none" stroke-linejoin="round"/>');
+      if (!strokesOnly) q.push('<path d="M' + x + ' ' + y + ' L' + mid[0] + ' ' + mid[1] + ' L' + x2 + ' ' + y2 + '" stroke="var(--accent)" stroke-width=".7" fill="none" stroke-linejoin="round" opacity=".9"/>');
+      q.push('<circle cx="' + x + '" cy="' + y + '" r="3.2" fill="' + col + '"/><circle cx="' + x + '" cy="' + y + '" r="1.1" fill="var(--white)"/>');
+      q.push('<circle cx="' + x2 + '" cy="' + y2 + '" r="3.2" fill="' + col + '"/><circle cx="' + x2 + '" cy="' + y2 + '" r="1.1" fill="var(--white)"/>');
+    }
+    if (r() > .4) { var px = 20 + r() * 60, py = 60 + r() * 30; q.push('<rect x="' + px + '" y="' + py + '" width="44" height="22" fill="' + col + '" opacity=".9"/>'); }
+    q.push('</svg>');
+    return q.join("");
+  }
+  var designs = [
+    ["Motor driver", 38, 52, ["GTL", "GBL", "DRL"], "Drawn today", "good", 11],
+    ["USB-C breakout", 22, 30, ["GTL", "DRL"], "Drawn 3 days ago", "good", 23],
+    ["ESP32 relay board", 60, 45, ["GTL", "GBL", "DRL"], "Drawn last week", "warn", 37],
+    ["LED matrix row", 90, 18, ["GTL", "DRL"], "Not drawn yet", "", 41],
+    ["Buck converter", 28, 34, ["GTL", "GBL", "DRL"], "Drawn 2 weeks ago", "good", 53],
+    ["Sensor shield", 50, 50, ["GTL", "DRL"], "Drawn last month", "warn", 67]
+  ];
+  var grid = document.getElementById("grid");
+  designs.forEach(function (d, i) {
+    var res = d[5] === "good" ? '<span class="res good"><i class="fa-solid fa-circle-check"></i>Etched clean</span>' : d[5] === "warn" ? '<span class="res warn"><i class="fa-solid fa-triangle-exclamation"></i>Touched up</span>' : "";
+    grid.insertAdjacentHTML("beforeend", '<button class="dcard' + (i === 0 ? " sel" : "") + '"><span class="thumb">' + thumb(d[6]) + '</span><span class="dmeta"><span class="dname">' + d[0] + '</span><span class="dsub">' + d[1] + ' × ' + d[2] + ' mm · ' + d[4] + '</span><span class="dsub">' + d[3].map(function (l) { return '<span class="lay">' + l + '</span>'; }).join("") + res + '</span></span></button>');
+  });
+  document.getElementById("bigthumb").innerHTML = thumb(11);
+  var hist = [["Today 16:40", "14 min · 2 passes · pen 41 m", "good", "Etched clean"], ["Oct 18, 21:05", "13 min · 1 pass", "warn", "Pour had pinholes"], ["Oct 12, 19:22", "15 min · 2 passes · v2", "warn", "U1 pads bridged"]];
+  document.getElementById("hist").innerHTML = hist.map(function (h, i) {
+    return '<div class="hrow"><span class="ht">' + thumb(11 + i * 3, true) + '</span><span class="hm">' + h[0] + '<small>' + h[1] + '</small></span><span class="res ' + h[2] + '"><i class="fa-solid ' + (h[2] === "good" ? "fa-circle-check" : "fa-triangle-exclamation") + '"></i>' + h[3] + '</span></div>';
+  }).join("");
+
+  var drawer = document.getElementById("drawer");
+  function setState(st) {
+    document.querySelectorAll(".switch button").forEach(function (x) { x.classList.toggle("on", x.getAttribute("data-s") === st); });
+    var lib = st === "library";
+    document.getElementById("libview").hidden = !lib;
+    document.getElementById("workview").hidden = lib;
+    document.getElementById("crumbs").querySelector("b").hidden = lib;
+    document.getElementById("crumbs").querySelector(".finding").hidden = lib;
+    document.getElementById("crumbs").querySelector(".fa-chevron-right, svg[data-icon='chevron-right']").style.display = lib ? "none" : "";
+    if (lib) return;
+    var mode = st === "drawing" ? "drawing" : "setup";
+    document.querySelectorAll("[data-state]").forEach(function (el) { el.hidden = el.getAttribute("data-state") !== mode; });
+    document.getElementById("ptitle").innerHTML = mode === "drawing" ? '<i class="fa-solid fa-pen-nib writing" style="color:var(--accent-ink)"></i>Drawing' : "Set up";
+    document.getElementById("pcount").textContent = mode === "drawing" ? "pass 2 of 2" : "4 of 7";
+    drawer.classList.toggle("open", st === "settings");
+    render(mode === "drawing");
+  }
+  document.querySelectorAll(".switch button").forEach(function (b) { b.addEventListener("click", function () { setState(b.getAttribute("data-s")); }); });
+  document.getElementById("gear").addEventListener("click", function () { setState("settings"); });
+  document.getElementById("close").addEventListener("click", function () { setState("setup"); });
+  document.querySelectorAll("[data-go]").forEach(function (a) { a.addEventListener("click", function (e) { e.preventDefault(); setState(a.getAttribute("data-go")); }); });
+  grid.addEventListener("click", function (e) { var c = e.target.closest(".dcard"); if (!c) return; grid.querySelectorAll(".dcard").forEach(function (x) { x.classList.toggle("sel", x === c); }); });
+  render(false);
+})();
+</script>
