@@ -486,7 +486,8 @@ try { if (window.localStorage.getItem("kobra_ui.classic") !== "1") document.docu
               <div class="wfoot">
                 <!-- ko if: wizPhase() === 'resume' -->
                 <button type="button" class="kb" id="kui-wiz-abort" data-bind="click: wizCancel"><i class="fa-solid fa-snowflake"></i>Abort and cool down</button>
-                <button type="button" class="kb primary" id="kui-wiz-continue" data-bind="enable: canMachine(), click: wizContinue"><i class="fa-solid fa-play"></i>Continue</button>
+                <button type="button" class="kb danger" id="kui-wiz-estop" data-bind="visible: wizResumeStop(), click: wizResumeStopRun"><i class="fa-solid fa-hand"></i><span data-bind="text: wizResumeStop()"></span></button>
+                <button type="button" class="kb primary" id="kui-wiz-continue" data-bind="enable: wizContinueOk(), click: wizContinue"><i class="fa-solid fa-play"></i>Continue</button>
                 <!-- /ko -->
                 <!-- ko ifnot: wizPhase() === 'resume' -->
                 <button type="button" class="kb" id="kui-wiz-cancel" data-bind="visible: wizCancelShown(), enable: wizCancelEnabled(), css: { danger: wizCancelDanger() }, click: wizCancel"><i class="fa-solid fa-xmark"></i><span data-bind="text: wizCancelLabel()"></span></button>

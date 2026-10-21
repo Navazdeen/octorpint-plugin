@@ -36,9 +36,14 @@ window.KobraWizards = function (self, h) {
                                               // (probe aborted, heaters off): message shown, wizard stops
            lostTitle?: string,                // heading for that message (default: def.lostTitle, then "Stopped")
            view?: string,                     // extra markup: the template "kui-wiz-<view>" rendered with $root
-           cancelLabel?: string,              // the Cancel button's text on this step (default "Cancel")
+           cancelLabel?: string | function(data),// the Cancel button's text on this step (default "Cancel")
+           cancelDanger?(data) -> bool,       // Cancel shown in red (idle/armed phases)
            cancel?(data, finish),             // replaces the cleanup for Cancel on this step (idle/armed): finish(cmd) sends cmd
-                                              // (never while a print runs; "" sends nothing) and closes the wizard
+                                              // ("" sends nothing) and closes the wizard; it returns false and sends nothing when
+                                              // the wizard was closed meanwhile or a print runs (then it closes leaving the heaters)
+           hold?(data) -> string | null,      // checked in the "armed" and "resume" phases: the printer is busy with this step's
+                                              // work already (a run from before a reload); Start and Continue wait, reason shown.
+                                              // With busyCancel, the resume card offers it while the hold lasts
            busyCancel?: {label, run(data, ctl)},// Cancel stays enabled while the run is in flight, with this label;
                                               // ctl = {busy() -> bool (still that run), close()}
            busyLabel?: string,                // primary button text while the run is in flight
@@ -120,7 +125,9 @@ window.KobraWizards = function (self, h) {
         return "The printer is busy.";
     }
     self.wizBlock = ko.pureComputed(function () { return self.wiz() ? "" : blockReason(); });   // Calibrate list
-    self.wizHold = ko.pureComputed(function () { var w = self.wiz(); return w && w.phase !== "lost" ? blockReason() : ""; });   // step card
+    function stepHold(c) { return c && c.st.hold && ["armed", "resume"].indexOf(c.w.phase) >= 0 ? c.st.hold(c.w.data) || "" : ""; }
+    self.wizStepHold = ko.pureComputed(function () { return stepHold(cur()); });
+    self.wizHold = ko.pureComputed(function () { var w = self.wiz(); return w && w.phase !== "lost" ? blockReason() || self.wizStepHold() : ""; });   // step card
     self.wizCanStart = ko.pureComputed(function () { return !self.wiz() && self.canMachine(); });
 
     /* ------------------------------ flow ------------------------------ */
@@ -202,9 +209,9 @@ window.KobraWizards = function (self, h) {
         var ph = c.w.phase, st = c.st, g = gen, idx = c.w.step;
         if (ph === "lost") { self.wizCancel(); return; }
         if (ph === "armed") {
-            if (!self.canMachine()) return;
+            if (!self.canMachine() || stepHold(c)) return;
             self.confirm(st.ask || st.title + "?", val(st.physical, c.w.data), st.act || "Start", false, function () {
-                var n = self.wiz(); if (g === gen && n && n.step === idx && n.phase === "armed") execRun();
+                var n = self.wiz(); if (g === gen && n && n.step === idx && n.phase === "armed" && self.canMachine() && !stepHold(cur())) execRun();
             });
             return;
         }
@@ -226,9 +233,11 @@ window.KobraWizards = function (self, h) {
         }
         if (c.st.cancel && ["idle", "armed"].indexOf(c.w.phase) >= 0) {
             c.st.cancel(c.w.data, function (cmd) {
-                if (g !== gen) return;
-                if (cmd && !printing()) self.gcode(cmd, null, null);
+                if (g !== gen) return false;
+                if (printing()) { closeLeavingHeaters("A print is running, so the heaters were left alone."); return false; }
+                if (cmd) self.gcode(cmd, null, null);
                 close();
+                return true;
             });
             return;
         }
@@ -238,7 +247,7 @@ window.KobraWizards = function (self, h) {
         close();
     };
     self.wizContinue = function () {
-        var c = cur(); if (!c || c.w.phase !== "resume" || !self.canMachine()) return;
+        var c = cur(); if (!c || c.w.phase !== "resume" || !self.canMachine() || stepHold(c)) return;
         // a physical step is offered again (its command may not have reached the printer); if its result is already there, move on
         if (c.st.physical && c.st.ready && c.st.ready(c.w.data)) { setWiz({ phase: "wait" }); return; }
         if (c.st.resumeReady && c.st.resumeReady(c.w.data)) { setWiz({ phase: "idle" }); advance(); return; }
@@ -291,7 +300,7 @@ window.KobraWizards = function (self, h) {
         var c = cur(); if (!c) return false;
         var p = c.w.phase;
         if (p === "lost") return true;
-        if (p === "armed") return self.canMachine();
+        if (p === "armed") return self.canMachine() && !stepHold(c);
         if (p !== "idle") return false;
         if (c.st.run && !self.canMachine()) return false;
         return !c.st.valid || !!c.st.valid(c.w.data);
@@ -301,10 +310,25 @@ window.KobraWizards = function (self, h) {
     });
     self.wizCancelLabel = ko.pureComputed(function () {
         var c = cur(); if (!c) return "Cancel";
-        return c.w.phase === "busy" && c.st.busyCancel ? c.st.busyCancel.label : c.st.cancelLabel || "Cancel";
+        return c.w.phase === "busy" && c.st.busyCancel ? c.st.busyCancel.label : val(c.st.cancelLabel, c.w.data) || "Cancel";
     });
+    self.wizContinueOk = ko.pureComputed(function () { return self.canMachine() && !self.wizStepHold(); });
+    // after a reload, while the printer is still busy with the step (hold), the resume card offers the step's busyCancel
+    self.wizResumeStop = ko.pureComputed(function () { var c = cur(); return c && c.w.phase === "resume" && c.st.busyCancel && stepHold(c) ? c.st.busyCancel.label : ""; });
+    self.wizResumeStopRun = function () {
+        var c = cur(); if (!c || !self.wizResumeStop()) return;
+        var g = gen;
+        c.st.busyCancel.run(c.w.data, {
+            busy: function () { var n = cur(); return g === gen && !!n && n.w.phase === "resume" && !!stepHold(n); },
+            close: function () { if (g === gen) close(); }
+        });
+    };
     self.wizCancelEnabled = ko.pureComputed(function () { var c = cur(); return !!c && (c.w.phase !== "busy" || !!c.st.busyCancel); });
-    self.wizCancelDanger = ko.pureComputed(function () { var c = cur(); return !!c && c.w.phase === "busy" && !!c.st.busyCancel; });
+    self.wizCancelDanger = ko.pureComputed(function () {
+        var c = cur(); if (!c) return false;
+        if (c.w.phase === "busy") return !!c.st.busyCancel;
+        return ["idle", "armed"].indexOf(c.w.phase) >= 0 && !!c.st.cancelDanger && !!c.st.cancelDanger(c.w.data);
+    });
 
     // heater rows for any heating step: data.nozzle / data.bed are the targets the wizard set
     function heatRow(label, actual, key) {
@@ -450,26 +474,41 @@ window.KobraWizards = function (self, h) {
     function pidFresh(d) { var n = pidNew(d.heater); return !!n && JSON.stringify(n) !== d.before; }
     function patchData(patch) { var w = self.wiz(); if (w && w.id === "pid") self.wiz($.extend({}, w, { data: $.extend({}, w.data, patch) })); }
 
-    // temperature samples of the heater being tuned, recorded from OctoPrint's stream while the run step is in flight
-    // (not kept over a reload: the graph starts empty then)
+    // Klipper is busy with a PID_CALIBRATE for this heater (one from before a reload, or one sent without a reply):
+    // the G-code queue is held ("Printing" in idle_timeout) and the heater has a target
+    function pidBusy(d) {
+        var st = self.kstat(), it = (st.idle_timeout || {}).state, h = st[d && d.heater] || {};
+        return it === "Printing" && Number(h.target) > 0;
+    }
+    // sent through OctoPrint without a reply, no new values yet and Klipper still busy: only an emergency stop helps
+    function pidStillRunning(d) { return !!d.unconfirmed && !pidFresh(d) && pidBusy(d); }
+    function estopConfirm(stillBusy, stop) {
+        self.confirm("Emergency stop?", "PID tuning can't be stopped with a normal command. An emergency stop halts Klipper at once and turns every heater off; the printer then needs a firmware restart, and the new values are lost.",
+            "Emergency stop", true, function () {
+                if (!stillBusy()) { self.toast("The tuning had already finished", "info", "Nothing was stopped."); return; }
+                self.emergencyStop(); stop();
+            });
+    }
+
+    // temperature samples of the heater being tuned, from Klipper's own status pushes (the plugin's `klipper` messages):
+    // OctoPrint may get no temperature lines while PID_CALIBRATE holds Klipper's queue. Recorded while the run is in
+    // flight, with this page's clock; not kept over a reload (the graph starts empty then).
     var pidSamples = ko.observableArray([]);
-    var baseCurrent = self.fromCurrentData;
-    self.fromCurrentData = function (data) {
+    self.wizPidSamples = pidSamples;   // read-only for checks
+    var baseApply = self.applyKlipper;
+    self.applyKlipper = function (p) {
+        var r = baseApply.apply(self, arguments);
         try {
             var w = self.wiz(), d = w && w.id === "pid" ? w.data : null;
-            if (d && d.sampling && data && data.temps && data.temps.length) {
-                var key = pidOf(d).temp, arr = pidSamples(), last = arr.length ? arr[arr.length - 1].t : -Infinity, add = [];
-                data.temps.forEach(function (e) {
-                    var h = e && e[key];
-                    if (!h || typeof e.time !== "number" || e.time <= last) return;
-                    add.push({ t: e.time, a: Number(h.actual) || 0, g: Number(h.target) || 0 }); last = e.time;
-                });
-                if (add.length) pidSamples.push.apply(pidSamples, add);
+            if (d && d.sampling && p && ((p.delta && p.delta[d.heater]) || p.status)) {
+                var h = self.kstat()[d.heater] || {}, arr = pidSamples(), t = Date.now() / 1000;
+                if (typeof h.temperature === "number" && (!arr.length || t > arr[arr.length - 1].t))
+                    pidSamples.push({ t: t, a: h.temperature, g: Number(h.target) || 0 });
                 // sent without a reply (OctoPrint fallback): keep recording until Klipper reports the values
                 if (d.unconfirmed && pidFresh(d)) d.sampling = false;
             }
-        } catch (e) { /* the graph is extra: never let it break OctoPrint's data handling */ }
-        return baseCurrent.apply(self, arguments);
+        } catch (e) { /* the graph is extra: never let it break Klipper's data handling */ }
+        return r;
     };
 
     // the picker
@@ -537,7 +576,7 @@ window.KobraWizards = function (self, h) {
     function fmt(v) { var n = Number(v); return v === undefined || v === null || v === "" || isNaN(n) ? "—" : n.toFixed(3); }
     self.wizPidRows = ko.pureComputed(function () {
         var w = self.wiz(); if (!w || w.id !== "pid") return [];
-        var d = w.data, o = d.old || pidOld(d.heater), n = pidNew(d.heater) || {};
+        var d = w.data, o = d.old || pidOld(d.heater), n = (pidFresh(d) && pidNew(d.heater)) || {};
         return [["Kp", "kp"], ["Ki", "ki"], ["Kd", "kd"]].map(function (k) {
             var a = Number(o[k[1]]), b = Number(n[k[1]]), pct = a && !isNaN(a) && !isNaN(b) && n[k[1]] !== undefined ? (b - a) / Math.abs(a) * 100 : null;
             return { k: k[0], old: fmt(o[k[1]]), neu: fmt(n[k[1]]), ch: pct === null ? "—" : (pct >= 0 ? "+" : "−") + Math.abs(pct).toFixed(1) + " %" };
@@ -589,43 +628,42 @@ window.KobraWizards = function (self, h) {
                     }, null);
                 },
                 status: function (d) { return pidReading(d) || "Waiting for the first temperature reading…"; },
-                busyCancel: {
-                    label: "Emergency stop…",
-                    run: function (d, ctl) {
-                        self.confirm("Emergency stop?", "PID tuning can't be stopped with a normal command. An emergency stop halts Klipper at once and turns every heater off; the printer then needs a firmware restart, and the new values are lost.",
-                            "Emergency stop", true, function () {
-                                if (!ctl.busy()) { self.toast("The tuning had already finished", "info", "Nothing was stopped."); return; }
-                                self.emergencyStop(); ctl.close();
-                            });
-                    }
-                },
+                busyCancel: { label: "Emergency stop…", run: function (d, ctl) { estopConfirm(ctl.busy, ctl.close); } },
+                // a run from before a reload (or from the console) still holds Klipper: don't queue a second one behind it
+                hold: function (d) { return pidBusy(d) ? "Klipper is still tuning the " + pidOf(d).name + ". Wait until it finishes, or use the emergency stop." : null; },
                 resumeText: function (d) {
-                    return "The page reloaded while the " + pidOf(d).name + " was being tuned. If Klipper has finished, Continue shows the new values. If it is still tuning, wait for it to finish (the console says when): Continue would start another run.";
+                    return "The page reloaded while the " + pidOf(d).name + " was being tuned. If Klipper has finished, Continue shows the new values. While it is still tuning, Continue waits; an emergency stop is the only way to halt it.";
                 },
                 resumeReady: pidFresh
             },
             {
-                key: "result", view: "pidresult", act: "Save", busyLabel: "Saving…", cancelLabel: "Discard…",
-                title: function (d) { return d.unconfirmed && !pidNew(d.heater) ? "Waiting for Klipper" : "New values for the " + pidOf(d).name; },
+                key: "result", view: "pidresult", act: "Save", busyLabel: "Saving…",
+                cancelLabel: function (d) { return pidStillRunning(d) ? "Emergency stop…" : "Discard…"; },
+                cancelDanger: pidStillRunning,
+                title: function (d) {
+                    if (pidFresh(d)) return "New values for the " + pidOf(d).name;
+                    return d.unconfirmed ? "Waiting for Klipper" : "No new values from Klipper";
+                },
                 text: function (d) {
-                    if (!pidNew(d.heater)) return d.unconfirmed ? pidOf(d).macro + " went out without a reply from Klipper. The new values show here once Klipper reports them; the console shows the progress."
+                    if (!pidFresh(d)) return d.unconfirmed ? pidOf(d).macro + " went out without a reply from Klipper. The new values show here once Klipper reports them; while it is still tuning, Cancel is an emergency stop."
                         : "Klipper finished but didn't report new values. Check the console for what it said.";
                     return "Save keeps the new values: Klipper writes them to the config at the next restart (the restart chip shows when) and uses them from then on. Discard restarts Klipper to drop them.";
                 },
-                valid: function (d) { return !!pidNew(d.heater) && (!d.unconfirmed || pidFresh(d)); },
+                valid: pidFresh,
                 run: function (d, done) {
                     OctoPrint.postJson("plugin/" + PLUGIN + "/tune/pending", {})
                         .done(function () { done(true); })
                         .fail(function (x) { done(false, x && x.status === 403 ? "You need the Control permission to save calibration results." : "Couldn't mark the new values as waiting (no answer from OctoPrint). Try again."); });
                 },
                 cancel: function (d, finish) {
+                    if (pidStillRunning(d)) { estopConfirm(function () { return pidStillRunning(d); }, function () { finish(""); }); return; }
                     var others = Object.keys(cfgfile().save_config_pending_items || {}).filter(function (k) { return k !== d.heater; });
                     self.confirm("Restart Klipper to drop the new values?", "Klipper restarts and keeps using the saved values (Kp " + fmt((d.old || {}).kp) + ")."
                         + (others.length ? " Other changes waiting in Klipper are dropped too (" + others.join(", ") + ")." : "")
                         + " Back closes this and leaves the new values waiting in Klipper, unsaved.", "Restart Klipper", true,
                         function () { finish("RESTART"); },
                         function () {
-                            finish("");
+                            if (!finish("")) return;   // closed meanwhile (a print started): nothing to report
                             self.toast("New PID values kept, not saved", "info", "They stay in Klipper until it restarts. Send SAVE_CONFIG to keep them, or restart Klipper to drop them.");
                         });
                 }
