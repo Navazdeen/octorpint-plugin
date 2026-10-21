@@ -555,6 +555,8 @@ html.kui-on .modal .table-bordered { border-color: var(--rule); }
   #kui .prompt .hint { display: none; }
   #kui .dock .dhead, #kui .prompt, #kui .dock .lines { padding-left: 16px; padding-right: 16px; }
   #kui .kmodal .foot .kb { flex: 1; }
+  /* touch targets: every control on a phone is at least 36 px tall */
+  #kui .main button, #kui .main input:not([type="checkbox"]):not([type="radio"]), #kui .main select { min-height: 36px; }
 }
 @media (prefers-reduced-motion: reduce) { #kui * { transition: none !important; } }
 
@@ -757,6 +759,9 @@ html.kui-on #offline_overlay .btn:hover, html.kui-on #reloadui_overlay .btn:hove
 #kui .knob .ksteps button:hover:not(:disabled) { border-color: #55555b; color: var(--text); }
 #kui .knob .ksteps button:disabled { opacity: .45; cursor: default; }
 #kui .knob.is-off .ktrack { cursor: default; }
+#kui .ktrack.is-ro { cursor: default; touch-action: auto; }
+#kui .ktrack.is-ro .kthumb { width: 12px; height: 12px; left: -6px; top: 7px; box-shadow: none; }
+#kui .ktrack.is-ro .kthumb:focus-visible { box-shadow: 0 0 0 4px rgba(232,121,47,.6); }
 #kui .knob.is-off .kthumb { background: #77777e; box-shadow: none; }
 #kui .knob.is-off .kfill { background: #55555b; }
 #kui .kblock { margin: 0 0 6px; padding: 8px 12px; border-radius: 6px; background: var(--pill-negative-bg); color: var(--pill-negative-ink); font-size: 12px; }
@@ -770,11 +775,11 @@ html.kui-on #offline_overlay .btn:hover, html.kui-on #reloadui_overlay .btn:hove
   #kui .knob { grid-template-columns: minmax(0, 1fr) auto; }
   #kui .knob .kctl { grid-column: 1 / -1; grid-row: 2; }
   #kui .knob .kval { grid-column: 2; grid-row: 1; }
-  #kui .knob .ksteps button { height: 32px; padding: 0 12px; }
-  #kui .ktrack { height: 34px; }
-  #kui .ktrack .krail, #kui .ktrack .kfill { top: 16px; }
-  #kui .ktrack .ktick { top: 10px; }
-  #kui .ktrack .kpos { top: 14px; }
+  #kui .knob .ksteps button { height: 36px; padding: 0 12px; }
+  #kui .ktrack { height: 36px; }
+  #kui .ktrack .krail, #kui .ktrack .kfill { top: 17px; }
+  #kui .ktrack .ktick { top: 11px; }
+  #kui .ktrack .kpos { top: 15px; }
 }
 
 /* ---------- Tune: save to config, revert, restart chip ---------- */

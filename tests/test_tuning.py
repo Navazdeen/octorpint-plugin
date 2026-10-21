@@ -1,6 +1,6 @@
 import pytest
 
-from tuning import KNOBS, blocked_reason, probe_timed_out, queue_state, check_changes, format_value, restart_action, rotation_distance, wizard_active, wizard_set, wizard_token_ok
+from tuning import KNOBS, PENDING_GRACE, blocked_reason, stale_flags, wizard_conflict, probe_timed_out, queue_state, check_changes, format_value, restart_action, rotation_distance, wizard_active, wizard_set, wizard_token_ok
 
 
 def test_format_value():
@@ -134,3 +134,44 @@ def test_queue_blocks_on_pause_octoprint_and_disconnect():
     assert restart_action(s) == "none" and blocked_reason(s) == "OctoPrint is printing"
     s = queue_state(st, t, 1.0, connected=False)
     assert s["klippy"] == "unknown" and restart_action(s) == "none" and blocked_reason(s) == "Klipper is not ready"
+
+
+# I2: flags left behind by a restart from elsewhere (PID Discard -> RESTART, FIRMWARE_RESTART, power cycle)
+def test_stale_pending_ours_cleared_when_klipper_holds_nothing():
+    s = dict(IDLE, pending_ours=True)
+    assert stale_flags(s, 1000, last_pending_at=1000 - PENDING_GRACE - 1, last_save_at=None, klippy_started=None) == (True, False)
+
+@pytest.mark.parametrize("over,last_pending", [
+    ({"pending": True}, 0),                 # Klipper still holds them: keep
+    ({"klippy": "startup"}, 0),             # can't tell yet
+    ({"klippy": "unknown"}, 0),             # watcher not connected: stale status
+    ({}, 995),                              # /tune/pending 5 s ago: Klipper's status may lag
+])
+def test_pending_ours_kept(over, last_pending):
+    s = dict(IDLE, pending_ours=True, **over)
+    assert stale_flags(s, 1000, last_pending_at=last_pending, last_save_at=None, klippy_started=None)[0] is False
+
+def test_file_changed_cleared_after_a_klipper_start_later_than_the_save():
+    s = dict(IDLE, file_changed=True)
+    assert stale_flags(s, 1000, last_pending_at=0, last_save_at=500, klippy_started=600) == (False, True)
+
+@pytest.mark.parametrize("save,started,over", [
+    (500, 400, {}),                         # Klipper started before the save: restart still due
+    (500, None, {}),                        # start time unknown (log rotated)
+    (None, 600, {}),                        # save time unknown
+    (500, 600, {"klippy": "startup"}),      # not ready
+])
+def test_file_changed_kept(save, started, over):
+    s = dict(IDLE, file_changed=True, **over)
+    assert stale_flags(s, 1000, last_pending_at=0, last_save_at=save, klippy_started=started)[1] is False
+
+def test_nothing_to_clear():
+    assert stale_flags(dict(IDLE), 1000, 0, 500, 600) == (False, False)
+
+
+# M5: a second screen can't open a calibration while one is open elsewhere
+def test_wizard_conflict():
+    assert wizard_conflict({}, "a", 100) is False
+    assert wizard_conflict({"a": 200}, "a", 100) is False          # own heartbeat / reload of the same run
+    assert wizard_conflict({"a": 200}, "b", 100) is True           # another screen
+    assert wizard_conflict({"a": 50}, "b", 100) is False           # the other one lapsed

@@ -91,6 +91,41 @@ const runs = list => list.filter(x => /"command":"run"/.test(x)).map(x => { try 
     ok("T5 zoff delta", z1.join() === "SET_GCODE_OFFSET Z_ADJUST=0.01" && z2.join() === "SET_GCODE_OFFSET Z_ADJUST=0.01 MOVE=1", { z1, z2 });
     await delta(p, { toolhead: { homed_axes: "" } });
 
+    // ---------------- C1: the Z offset has no tappable / draggable track ----------------
+    const ZK = '#kui-tune-knobs .knob[data-key="zoff"]';
+    await delta(p, { gcode_move: { homing_origin: [0, 0, 0.1] }, toolhead: { homed_axes: "" } }); await p.waitForTimeout(200); takeBlocked();
+    const ztr = await (await p.$(ZK + " .ktrack")).boundingBox(), zv0 = (await row(p, "zoff")).value;
+    await p.mouse.click(ztr.x + ztr.width * 0.97, ztr.y + ztr.height / 2); await p.waitForTimeout(400);
+    const zTap = takeBlocked(), zv1 = (await row(p, "zoff")).value;
+    await p.mouse.move(ztr.x + ztr.width * 0.2, ztr.y + ztr.height / 2); await p.mouse.down();
+    await p.mouse.move(ztr.x + ztr.width * 0.9, ztr.y + ztr.height / 2, { steps: 6 }); const zDragging = (await row(p, "zoff")).dragging;
+    await p.mouse.up(); await p.waitForTimeout(400);
+    const zDrag = takeBlocked(), zv2 = (await row(p, "zoff")).value;
+    const zSteps = await p.evaluate(s => [...document.querySelectorAll(s + " .ksteps button")].map(b => Number(b.dataset.d)), ZK);
+    const zSent = [];
+    for (const d of ["0.05", "-0.01", "0.01", "-0.05"]) {
+      await p.click(ZK + ' .ksteps button[data-d="' + d + '"]'); await p.waitForTimeout(300);
+      const bb = takeBlocked(); zSent.push(...runs(bb)); await ack(p, bb); await p.waitForTimeout(100);
+    }
+    await delta(p, { gcode_move: { homing_origin: [0, 0, 0.1] } }); await p.waitForTimeout(200); takeBlocked();
+    await p.focus(ZK + " .kthumb");
+    await p.keyboard.press("Home"); await p.keyboard.press("End"); await p.waitForTimeout(600);
+    const zHomeEnd = takeBlocked();
+    await p.keyboard.press("ArrowUp"); await p.waitForTimeout(300);
+    const zArrowB = takeBlocked(), zArrow = runs(zArrowB); await ack(p, zArrowB);
+    await p.keyboard.press("PageDown"); await p.waitForTimeout(300);
+    const zPageB = takeBlocked(), zPage = runs(zPageB); await ack(p, zPageB);
+    await delta(p, { gcode_move: { homing_origin: [0, 0, 0.1] } }); await p.waitForTimeout(200); takeBlocked();
+    // defence in depth: a change bigger than 0.05 mm asked for directly is refused
+    await p.evaluate(() => { const v = ko.dataFor(document.getElementById("kui")), r = v.tuneKnobs().filter(x => x.key === "zoff")[0]; r.send(r.value() + 0.2); r.send(r.value() - 0.06); });
+    await p.waitForTimeout(300);
+    const zBig = takeBlocked(), zBigT = await p.evaluate(() => [...document.querySelectorAll("#kui .toast")].map(t => t.textContent.trim()).filter(t => /Z offset not changed/.test(t)));
+    ok("C1 zoff track: tap and drag send nothing", zTap.length === 0 && zv1 === zv0 && !zDragging && zDrag.length === 0 && zv2 === zv0, { zTap, zv0, zv1, zDragging, zDrag, zv2 });
+    ok("C1 zoff steps send only ±0.01 / ±0.05", zSteps.join() === "-0.05,-0.01,0.01,0.05"
+      && zSent.join("|") === "SET_GCODE_OFFSET Z_ADJUST=0.05|SET_GCODE_OFFSET Z_ADJUST=-0.01|SET_GCODE_OFFSET Z_ADJUST=0.01|SET_GCODE_OFFSET Z_ADJUST=-0.05", { zSteps, zSent });
+    ok("C1 zoff keys: Home/End nothing, an arrow one step", zHomeEnd.length === 0 && zArrow.join() === "SET_GCODE_OFFSET Z_ADJUST=0.01" && zPage.join() === "SET_GCODE_OFFSET Z_ADJUST=-0.05", { zHomeEnd, zArrow, zPage });
+    ok("C1 zoff refuses a change over 0.05 mm", zBig.length === 0 && zBigT.length >= 1 && (await row(p, "zoff")).value === 0.1, { zBig, zBigT });
+
     // ---------------- orange ----------------
     const pacfg = Number((cfg.extruder || {}).pressure_advance);
     // a blocked release above left a local value Klipper never confirmed: move Klipper away and back so the row follows it
@@ -133,6 +168,13 @@ const runs = list => list.filter(x => /"command":"run"/.test(x)).map(x => { try 
     await p.evaluate(`(function (v) { v._fcd = v.fromCurrentData; v.fromCurrentData = function () {}; v.flags({ operational: true, printing: true }); })(${VM})`); await p.waitForTimeout(500);
     const printing = await card();
     await p.screenshot({ path: SHOTS + "tune-t5-printer.png" });
+    takeBlocked();
+    const ctr = await (await p.$('#kui-tunecard .knob[data-key="zoff"] .ktrack')).boundingBox();
+    await p.mouse.click(ctr.x + ctr.width * 0.97, ctr.y + ctr.height / 2); await p.waitForTimeout(300);
+    await p.mouse.move(ctr.x + ctr.width * 0.1, ctr.y + ctr.height / 2); await p.mouse.down();
+    await p.mouse.move(ctr.x + ctr.width * 0.9, ctr.y + ctr.height / 2, { steps: 5 }); await p.mouse.up(); await p.waitForTimeout(400);
+    const cardZ = takeBlocked();
+    ok("C1 printer card zoff track sends nothing mid-print", cardZ.length === 0, cardZ);
     await p.evaluate(`(function (v) { v.flags({ operational: true, paused: true }); })(${VM})`); await p.waitForTimeout(300);
     const paused = await card();
     await p.evaluate(`(function (v) { v.fromCurrentData = v._fcd; v.flags({ operational: true }); })(${VM})`); await p.waitForTimeout(300);
@@ -226,6 +268,7 @@ const runs = list => list.filter(x => /"command":"run"/.test(x)).map(x => { try 
     await p.screenshot({ path: SHOTS + "tune-t6-diff.png" });
     await p.click("#kui-diff-cancel"); await p.waitForTimeout(200);
     const cancelled = takeBlocked(), hidden = await p.evaluate(() => !document.getElementById("kui-tune-diff").offsetParent);
+    ok("M2 save dialog idle says Klipper restarts in a few seconds", /Klipper restarts in a few seconds to load them \(heaters and motors switch off\)/.test(dlg.text) && !/after the print/.test(dlg.text), dlg.text.slice(-260));
     ok("T6 diff dialog", dlg.add.some(l => /^\+pressure_advance:/.test(l)) && dlg.del.some(l => /^−pressure_advance:/.test(l)) && !/Z offset: Klipper/.test(dlg.text) && cancelled.length === 0 && hidden, { dlg, cancelled, hidden });
 
     await p.click("#kui-tune-save"); await p.waitForSelector("#kui-tune-diff", { state: "visible" });
@@ -240,10 +283,13 @@ const runs = list => list.filter(x => /"command":"run"/.test(x)).map(x => { try 
     await p.click("#kui-diff-save"); await p.waitForTimeout(700);
     const zs = takeBlocked(), zr = zs.filter(x => /"command":"run"/.test(x));
     const zid = zr.length ? JSON.parse(zr[0].slice(zr[0].indexOf("{"))).id : "";
-    await p.evaluate(id => ko.dataFor(document.getElementById("kui")).onDataUpdaterPluginMessage("kobra_ui", { run: { id: id, ok: true } }), zid); await p.waitForTimeout(400);
+    await p.evaluate(id => ko.dataFor(document.getElementById("kui")).onDataUpdaterPluginMessage("kobra_ui", { run: { id: id, ok: true } }), zid); await p.waitForTimeout(600);
     const zp = takeBlocked();
-    ok("T6 save posts zoff", /Z offset: Klipper applies it to the probe \(Z_OFFSET_APPLY_PROBE\)/.test(zline) && zs.length === 2 && /\/tune\/save /.test(zs[0]) && runs(zs).join() === "Z_OFFSET_APPLY_PROBE"
-      && zp.length === 1 && /\/tune\/pending /.test(zp[0]), { zline: zline.slice(0, 200), zs, zp });
+    // I1: the queue is held, Klipper applies the probe offset and it is noted as ours BEFORE printer.cfg changes; then released
+    ok("T6 save posts zoff", /Z offset: Klipper applies it to the probe \(Z_OFFSET_APPLY_PROBE\)/.test(zline) && zs.length === 2
+      && zs[0] === '/plugin/kobra_ui/tune/queue {"action":"hold"}' && runs(zs).join() === "Z_OFFSET_APPLY_PROBE" && /"command":"run"/.test(zs[1])
+      && zp.length === 3 && zp[0] === "/plugin/kobra_ui/tune/pending {}" && zp[1] === '/plugin/kobra_ui/tune/save {"changes":{"pa":' + pa1 + '}}'
+      && zp[2] === '/plugin/kobra_ui/tune/queue {"action":"release"}', { zline: zline.slice(0, 200), zs, zp });
     await settle(); takeBlocked();
 
     // ---------------- T6 saved tick and chip ----------------
@@ -255,13 +301,19 @@ const runs = list => list.filter(x => /"command":"run"/.test(x)).map(x => { try 
     const tickOther = await p.evaluate(() => { const t = document.querySelector('#kui-tune-knobs .knob[data-key="accel"] .ktick2'); return !!(t && t.offsetParent); });
     ok("T6 chip hidden mid-print", !!chipP && /Changes waiting for a restart/.test(chipP.text) && /Pressure advance/.test(chipP.text) && chipP.now.indexOf("Restart now") < 0 && chipP.now.indexOf("Hold") >= 0, chipP);
     ok("T6 saved tick", tick && !tickOther);
+    const noteP = await p.evaluate(() => document.querySelector("#kui-tune-diff .kdnote").textContent);
+    ok("M2 save dialog mid-print keeps 'after the print'", /Klipper restarts after the print, or when you press Restart now/.test(noteP) && !/few seconds/.test(noteP), noteP);
     await p.evaluate(`(function (v) { v.flags({ operational: true }); })(${VM})`); await p.waitForTimeout(400);
     await p.evaluate(() => document.getElementById("kui-main").scrollTo(0, 0));
     const chipI = await p.evaluate(() => [...document.querySelectorAll("#kui-tune-chip button")].filter(b => b.offsetParent).map(b => b.textContent.trim()));
     await p.screenshot({ path: SHOTS + "tune-t6-chip.png" });
     takeBlocked();
     await p.click("#kui-chip-now"); await p.waitForTimeout(400);
+    const nowAsk = await p.evaluate(() => { const m = [...document.querySelectorAll("#kui .kmodalwrap")].filter(e => getComputedStyle(e).display !== "none" && /kui-conf-h/.test(e.getAttribute("aria-labelledby") || ""))[0]; return m ? m.innerText : null; });
+    const nowPre = takeBlocked();
+    await p.click("#kui .kmodal .foot .kb.danger:visible"); await p.waitForTimeout(400);
     const nowB = takeBlocked();
+    ok("M3 Restart now asks first", !!nowAsk && /Restart Klipper now\?/.test(nowAsk) && /heaters and motors switch off/.test(nowAsk) && nowPre.length === 0, { nowAsk, nowPre });
     await p.click("#kui-chip-hold"); await p.waitForTimeout(400);
     const holdB = takeBlocked();
     ok("T6 chip idle", chipI.indexOf("Restart now") >= 0 && nowB.length === 1 && nowB[0] === '/plugin/kobra_ui/tune/queue {"action":"now"}'
@@ -355,6 +407,28 @@ const runs = list => list.filter(x => /"command":"run"/.test(x)).map(x => { try 
     const bpSent = takeBlocked(), bpWiz = await wizOf(p), bpAsk = await confirmBox(p);
     ok("T7 blocked mid-print", bp.disabled && /print/i.test(bp.reason) && bpSent.length === 0 && !bpWiz && !bpAsk, { bp, bpSent, bpWiz, bpAsk });
     await fakeIdle(p); await p.waitForTimeout(300);
+    // M4: Klipper's own print state and readiness block a start too (OctoPrint idle)
+    const startState = () => p.evaluate(() => { const b = document.getElementById("kui-wiz-start-zoffset"), r = document.getElementById("kui-wiz-block");
+      return { disabled: !!(b && b.disabled), reason: r && r.offsetParent ? r.textContent.trim() : "" }; });
+    const ks0 = await p.evaluate(`(function (v) { var k = v.kstat(); return { ps: (k.print_stats || {}).state || "standby", pr: !!(k.pause_resume || {}).is_paused }; })(${VM})`);
+    await delta(p, { print_stats: { state: "printing" } }); await p.waitForTimeout(200);
+    const m4p = await startState(); await p.evaluate(`${VM}.wizStart("zoffset")`); await p.waitForTimeout(200); const m4pAsk = await confirmBox(p);
+    await delta(p, { print_stats: { state: ks0.ps }, pause_resume: { is_paused: true } }); await p.waitForTimeout(200);
+    const m4z = await startState();
+    await delta(p, { pause_resume: { is_paused: ks0.pr }, webhooks: { state: "shutdown" } }); await p.waitForTimeout(200);
+    const m4r = await startState(); await p.evaluate(`${VM}.wizStart("zoffset")`); await p.waitForTimeout(200); const m4rAsk = await confirmBox(p);
+    await delta(p, { webhooks: { state: "ready" } }); await p.waitForTimeout(200);
+    const m4ok = await startState(), m4B = takeBlocked();
+    ok("M4 wizard start checks Klipper's print state and readiness", m4p.disabled && /print is running/.test(m4p.reason) && !m4pAsk && m4z.disabled && /paused/.test(m4z.reason)
+      && m4r.disabled && /Klipper is shutdown/.test(m4r.reason) && !m4rAsk && !m4ok.disabled && !m4ok.reason && m4B.length === 0 && !(await wizOf(p)), { ks0, m4p, m4z, m4r, m4ok, m4B });
+    // M5: the plugin says a wizard is open while none is open here: another screen has one
+    await pushTune(p, { file_changed: false, pending_ours: false, held: false, wizard: true, saved: {} }); await p.waitForTimeout(300);
+    const m5 = await startState(); await p.evaluate(`${VM}.wizStart("zoffset")`); await p.waitForTimeout(300);
+    const m5Ask = await confirmBox(p), m5B = takeBlocked(), m5T = await toasts();
+    await pushTune(p, { file_changed: false, pending_ours: false, held: false, wizard: false, saved: {} }); await p.waitForTimeout(300);
+    const m5off = await startState();
+    ok("M5 refused while a calibration is open on another screen", m5.disabled && /A calibration is open on another screen/.test(m5.reason) && !m5Ask && m5B.length === 0 && !(await wizOf(p))
+      && m5T.some(t => /A calibration is open on another screen/.test(t)) && !m5off.disabled, { m5, m5Ask, m5B, m5off });
 
     // the confirm gates the heating; Back sends nothing
     await p.click("#kui-wiz-start-zoffset"); await p.waitForTimeout(300);
@@ -402,13 +476,14 @@ const runs = list => list.filter(x => /"command":"run"/.test(x)).map(x => { try 
       && !!ask2 && /hom/i.test(ask2) && s2pre.length === 0 && s2.length === 1 && s2[0] === "G28\nPROBE_CALIBRATE"
       && s3w && s3w.step === 2 && s3card.z === "1.200" && nudge.join() === "TESTZ Z=-0.025" && zEnd === "1.175"
       && acc.join() === "ACCEPT" && busyW && busyW.step === 2
-      && afterB.length === 2 && afterB[0] === "/plugin/kobra_ui/tune/pending {}" && runs(afterB).join() === "TURN_OFF_HEATERS"
+      && afterB.length === 3 && afterB[0] === "/plugin/kobra_ui/tune/pending {}" && runs(afterB).join() === "TURN_OFF_HEATERS" && WIZOFF.test(afterB[2])
       && s4w && s4w.step === 3 && /next restart/i.test(s4card.text),
       { s1b, s1w, notYet, slide, next2: s2card.next, ask2, s2pre, s2, s3w, z3: s3card.z, nudge, zMid, zEnd, acc, busyW, afterB, s4w, s4: s4card.text.slice(0, 200) });
+    ok("I3 the done step releases the wizard flag, the card stays", WIZOFF.test(afterB[2] || "") && s4w && s4w.step === 3 && s4card.vis && /Z offset saved/.test(s4card.text), { afterB, s4w });
     ok("T7 Z reading counts (180 ms)", Number(zMid) < 1.2 && Number(zMid) > 1.175 && zEnd === "1.175", { zMid, zEnd });
     await p.click("#kui-wiz-next"); await p.waitForTimeout(400);
     const fin = takeBlocked(), finW = await wizOf(p), finStore = await p.evaluate(() => sessionStorage.getItem("kobra_ui.wizard"));
-    ok("T7 done closes", fin.length === 1 && WIZOFF.test(fin[0]) && !finW && !finStore, { fin, finW, finStore });
+    ok("T7 done closes", fin.length === 0 && !finW && !finStore, { fin, finW, finStore });
     ok("T7 slide", slide.ms === 220 && /cubic-bezier\(0?\.2, ?0?\.8, ?0?\.2, ?1\)/.test(slide.easing || ""), slide);
 
     // cancel on the paper step
@@ -535,7 +610,7 @@ const runs = list => list.filter(x => /"command":"run"/.test(x)).map(x => { try 
     await pr7.context().close();
 
     // phone with the wizard open on the paper step
-    const ph7 = await open(b, 390, 844, "tune", { hasTouch: true });
+    const ph7 = await open(b, 390, 844, "tune", { hasTouch: true, isMobile: true });
     const net7p = await netOn(ph7);
     ok("T7 safety net active (phone page)", net7p);
     if (!net7p) throw new Error("safety net not active on the phone page");
@@ -663,8 +738,8 @@ const runs = list => list.filter(x => /"command":"run"/.test(x)).map(x => { try 
     const sv8 = takeBlocked(), sw8 = await wizOf(p), sc8 = await card7(p);
     await p.click("#kui-wiz-next"); await p.waitForTimeout(400);
     const sd8 = takeBlocked();
-    ok("T8 save", sv8.length === 1 && sv8[0] === "/plugin/kobra_ui/tune/pending {}" && sw8 && sw8.step === 3 && /next restart/i.test(sc8.text)
-      && sd8.length === 1 && WIZOFF.test(sd8[0]) && !(await wizOf(p)), { sv8, sw8, sc8: sc8.text.slice(0, 200), sd8 });
+    ok("T8 save", sv8.length === 2 && sv8[0] === "/plugin/kobra_ui/tune/pending {}" && WIZOFF.test(sv8[1]) && sw8 && sw8.step === 3 && /next restart/i.test(sc8.text)
+      && sd8.length === 0 && !(await wizOf(p)), { sv8, sw8, sc8: sc8.text.slice(0, 200), sd8 });
 
     // T8 discard: confirm → RESTART (held back); declining keeps the values and closes the wizard without a command
     const toResult = async pg => {
@@ -820,7 +895,7 @@ const runs = list => list.filter(x => /"command":"run"/.test(x)).map(x => { try 
     await p.click("#kui-wiz-cancel"); await p.waitForTimeout(400); takeBlocked();
 
     // phone: the graph and the result table fit
-    const ph8 = await open(b, 390, 844, "tune", { hasTouch: true });
+    const ph8 = await open(b, 390, 844, "tune", { hasTouch: true, isMobile: true });
     const net8p = await netOn(ph8);
     ok("T8 safety net active (phone page)", net8p);
     if (!net8p) throw new Error("safety net not active on the phone page");
@@ -942,7 +1017,7 @@ const runs = list => list.filter(x => /"command":"run"/.test(x)).map(x => { try 
     ok("T9 maths", m0.step === 3 && !m0.nextOn && m0.input === "" && m1.nextOn && new RegExp("101\\.3").test(flat) && flat.indexOf(OLD9.toFixed(3)) >= 0 && flat.indexOf(NEW9.toFixed(3)) >= 0
       && (OLD9 !== 7.084 || NEW9 === 7.176) && !m1.err, { m0: m0.rows, m1, OLD9, NEW9 });
     ok("T9 save: diff confirm, /tune/save, heaters off", !!diffOpen && /rotation_distance/.test(diffOpen) && preSave.length === 0
-      && saveB[0] === '/plugin/kobra_ui/tune/save {"changes":{"rotation_distance":' + NEW9 + '},"wizard":"rotation"}' && runs(saveB).join() === "TURN_OFF_HEATERS"
+      && saveB[0] === '/plugin/kobra_ui/tune/save {"changes":{"rotation_distance":' + NEW9 + '},"wizard":"rotation"}' && runs(saveB).join() === "M82\nTURN_OFF_HEATERS" && saveB.some(x => WIZOFF.test(x))
       && done9.step === 4 && /next restart/i.test(done9.text), { diffOpen: (diffOpen || "").slice(0, 200), preSave, saveB, done9: done9.text.slice(0, 160) });
     await p.click("#kui-wiz-next"); await p.waitForTimeout(500);
     ok("T9 done closes", !(await wizOf(p)) && takeBlocked().filter(x => !WIZOFF.test(x)).length === 0);
@@ -999,7 +1074,7 @@ const runs = list => list.filter(x => /"command":"run"/.test(x)).map(x => { try 
     ok("T9 input range", !rf2.nextOn && /0.120/.test(rf2.err.replace("–", ".")) && !rf3.nextOn, { rf2: rf2.err, rf3: rf3.err });
     await p.click("#kui-wiz-cancel"); await p.waitForTimeout(400);
     const rfC = takeBlocked();
-    ok("T9 cancel turns the heater off", runs(rfC).join() === "TURN_OFF_HEATERS" && rfC.some(x => WIZOFF.test(x)) && !(await wizOf(p)), { rfC });
+    ok("T9 cancel turns the heater off (and M82 after the extrusion)", runs(rfC).join() === "M82\nTURN_OFF_HEATERS" && rfC.some(x => WIZOFF.test(x)) && !(await wizOf(p)), { rfC });
 
     // T9 unknown outcome: the extrusion went out through OctoPrint's fallback → nothing is saved from it
     await fakeIdle(p); await kx(p, 28, 0); await p.waitForTimeout(300); takeBlocked();
@@ -1043,7 +1118,7 @@ const runs = list => list.filter(x => /"command":"run"/.test(x)).map(x => { try 
     await fakeIdle(p); await kx(p, 28, 0); await p.waitForTimeout(200); takeBlocked();
 
     // phone 390x844
-    const ph9 = await open(b, 390, 844, "tune", { hasTouch: true });
+    const ph9 = await open(b, 390, 844, "tune", { hasTouch: true, isMobile: true });
     const net9p = await netOn(ph9);
     ok("T9 safety net active (phone page)", net9p);
     if (!net9p) throw new Error("safety net not active on the phone page");
@@ -1081,10 +1156,30 @@ const runs = list => list.filter(x => /"command":"run"/.test(x)).map(x => { try 
     // ---------------- screenshots ----------------
     await p.evaluate(() => document.getElementById("kui-main").scrollTo(0, 0));
     await p.screenshot({ path: SHOTS + "tune-t5-desktop.png" });
-    const ph = await open(b, 390, 844, "tune", { hasTouch: true });
+    const ph = await open(b, 390, 844, "tune", { hasTouch: true, isMobile: true });
     ok("T5 phone: no sideways scroll", await ph.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.getElementById("kui-main").scrollWidth <= document.getElementById("kui-main").clientWidth));
     await ph.screenshot({ path: SHOTS + "tune-t5-phone.png" });
     await ph.screenshot({ path: SHOTS + "tune-t5-phone-full.png", fullPage: true });
+    // I4: a real phone (isMobile) lays the page out at device width only with the viewport meta, which is there in kui mode only
+    const vp = pg => pg.evaluate(() => { const m = document.querySelectorAll('meta[name="viewport"]');
+      return { n: m.length, content: m.length ? m[0].getAttribute("content") : null, w: innerWidth, sw: document.documentElement.scrollWidth }; });
+    const small = pg => pg.evaluate(() => [...document.querySelectorAll("#kui-main button, #kui-main input, #kui-main select, #kui-main .ktrack")]
+      .filter(e => e.offsetParent && getComputedStyle(e).visibility !== "hidden").map(e => ({ e, r: e.getBoundingClientRect() })).filter(x => x.r.width > 0 && x.r.height < 36)
+      .map(x => (x.e.id || x.e.className || x.e.tagName) + ":" + (x.e.textContent || "").trim().slice(0, 16) + ":" + Math.round(x.r.height)));
+    const vpTune = await vp(ph), smallTune = await small(ph);
+    await go(ph, "printer"); await ph.waitForTimeout(500);
+    await ph.evaluate(`(function (v) { v.fromCurrentData = function () {}; v.flags({ operational: true, printing: true }); })(${VM})`); await ph.waitForTimeout(500);
+    const vpPrinter = await vp(ph), smallPrinter = await small(ph);
+    await ph.evaluate(() => document.getElementById("kui-tunecard").scrollIntoView()); await ph.waitForTimeout(300);
+    await ph.screenshot({ path: SHOTS + "tune-i4-phone-printer.png" });
+    await ph.evaluate(`${VM}.classicUi()`); await ph.waitForTimeout(500);
+    const vpClassic = await vp(ph);
+    await ph.evaluate(() => document.getElementById("kui-back").click()); await ph.waitForTimeout(500);   // classic OctoPrint may cover it with its own overlays
+    const vpBack = await vp(ph);
+    ok("I4 phone (isMobile) at 390x844: device width, no sideways scroll", vpTune.n === 1 && vpTune.content === "width=device-width, initial-scale=1" && vpTune.w === 390 && vpTune.sw <= 390
+      && vpPrinter.w === 390 && vpPrinter.sw <= 390, { vpTune, vpPrinter });
+    ok("I4 phone controls at least 36 px tall", smallTune.length === 0 && smallPrinter.length === 0, { smallTune, smallPrinter });
+    ok("I4 viewport meta only in kui mode", vpClassic.n === 0 && vpBack.n === 1, { vpClassic, vpBack });
     ok("phone: no page errors", ph._errs.length === 0, ph._errs.join(" | "));
     await ph.context().close();
   } catch (e) { ok("no exception", false, String(e && e.stack || e)); }

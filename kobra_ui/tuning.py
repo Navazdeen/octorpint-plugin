@@ -87,6 +87,14 @@ def wizard_active(tokens, now):
     return now <= tokens
 
 
+def wizard_conflict(tokens, token, now):
+    """True when another wizard's flag is active and `token` is not an active one: a calibration is open on another screen.
+
+    The same token (its heartbeats, or the tab reloading mid-run) is never a conflict."""
+    live = {t for t, until in tokens.items() if now <= until}
+    return bool(live) and token not in live
+
+
 def wizard_token_ok(token):
     return isinstance(token, str) and bool(WIZARD_TOKEN_RE.match(token))
 
@@ -115,6 +123,25 @@ def restart_action(s):
         # SAVE_CONFIG keeps foreign pending items; RESTART would drop them.
         return "save_config" if (s["pending_ours"] or s["file_changed"]) else "none"
     return "restart" if s["file_changed"] else "none"
+
+
+PENDING_GRACE = 10  # s after a /tune/pending during which Klipper's status may not show the pending items yet
+
+
+def stale_flags(s, now, last_pending_at, last_save_at, klippy_started):
+    """(clear_pending_ours, clear_file_changed): flags that outlived what they stood for.
+
+    A restart from elsewhere (PID Discard, FIRMWARE_RESTART, a power cycle) consumes what the Tune view caused
+    without the queue noticing. `s` is queue_state(); times are epoch seconds (None = unknown).
+    - pending_ours: Klipper is ready, holds nothing for SAVE_CONFIG, and no /tune/pending came in the last
+      PENDING_GRACE seconds -> what we marked was saved or dropped already.
+    - file_changed: Klipper is ready and started after the last tune save -> it has loaded the file."""
+    ready = s["klippy"] == "ready"
+    clear_pending = bool(s["pending_ours"] and ready and not s["pending"]
+                         and now - (last_pending_at or 0) > PENDING_GRACE)
+    clear_file = bool(s["file_changed"] and ready and klippy_started is not None and last_save_at is not None
+                      and klippy_started > last_save_at)
+    return clear_pending, clear_file
 
 
 def rotation_distance(old, remaining, marked=120, requested=100):

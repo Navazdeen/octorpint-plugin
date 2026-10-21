@@ -737,10 +737,18 @@ $(function () {
             if (self.settings && self.settings.show) self.settings.show(); else $("#navbar_show_settings").trigger("click");
         };
         self.logout = function () { self.openMenu(null); if (self.loginState && self.loginState.logout) self.loginState.logout(); };
+        // the viewport meta (device-width layout on phones) is there while the Kobra UI is on, never in OctoPrint's classic UI
+        function syncViewport() {
+            var on = $("html").hasClass("kui-on"), m = document.getElementById("kui-viewport");
+            if (on && !m) {
+                m = document.createElement("meta"); m.id = "kui-viewport"; m.name = "viewport"; m.content = "width=device-width, initial-scale=1";
+                document.head.appendChild(m);
+            } else if (!on && m) m.parentNode.removeChild(m);
+        }
         self.classicUi = function () {
             self.openMenu(null);
             store("classic", "1");
-            $("html").removeClass("kui-on");
+            $("html").removeClass("kui-on"); syncViewport();
             $("#kui-back").show();
         };
 
@@ -1836,8 +1844,9 @@ $(function () {
             var pg = $("#pg-container"); if (pg.length) { pg.appendTo("#kui-v-3d"); self.has3d(true); }
             var cc = $("#canvas_container"); if (cc.length) { cc.appendTo("#kui-v-2d"); self.has2d(true); self.theme2d(); setTimeout(self.theme2d, 2000); }
             $("body").append('<button id="kui-back" type="button" style="display:none;position:fixed;right:16px;bottom:16px;z-index:2000;height:40px;padding:0 18px;border-radius:999px;border:0;background:#e8792f;color:#1a0d04;font:600 14px system-ui">Back to Kobra UI</button>');
-            $("#kui-back").on("click", function () { store("classic", "0"); $("html").addClass("kui-on"); $(this).hide(); self.syncViewer(); schedulePack(); });
+            $("#kui-back").on("click", function () { store("classic", "0"); $("html").addClass("kui-on"); syncViewport(); $(this).hide(); self.syncViewer(); schedulePack(); });
             if (store("classic") === "1") $("#kui-back").show(); else $("html").addClass("kui-on");
+            syncViewport();
             OctoPrint.simpleApiGet(PLUGIN).done(function (r) {
                 self.applyKlipper(r.klipper); self.addConsole(r.console || []); self.configFiles(r.configs || []); self.hostLoad(r.load);
             });

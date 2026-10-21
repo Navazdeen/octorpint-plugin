@@ -1,6 +1,8 @@
 <!-- Kobra UI: full-screen app, built 1:1 from the approved mockups. Bound to KobraUiViewModel. -->
 <script>/* take over as soon as the page is parsed, so OctoPrint's loading screen already has the Kobra look */
-try { if (window.localStorage.getItem("kobra_ui.classic") !== "1") document.documentElement.classList.add("kui-on"); } catch (e) { document.documentElement.classList.add("kui-on"); }</script>
+try { if (window.localStorage.getItem("kobra_ui.classic") !== "1") document.documentElement.classList.add("kui-on"); } catch (e) { document.documentElement.classList.add("kui-on"); }
+/* phones lay the page out at device width only with a viewport meta; OctoPrint's classic UI has none and isn't made for it (kobra_ui.js keeps it in step) */
+if (document.documentElement.classList.contains("kui-on") && !document.getElementById("kui-viewport")) { var kuiVp = document.createElement("meta"); kuiVp.id = "kui-viewport"; kuiVp.name = "viewport"; kuiVp.content = "width=device-width, initial-scale=1"; document.head.appendChild(kuiVp); }</script>
 <script type="text/html" id="kui-topright">
   <span class="state" data-bind="text: stateLabel(), css: stateClass()"></span>
   <div class="pop">
@@ -30,7 +32,7 @@ try { if (window.localStorage.getItem("kobra_ui.classic") !== "1") document.docu
   <div class="knob" data-bind="attr: { 'data-key': key }, css: { 'is-changed': changed(), 'is-off': !!$root.tuneBlock(), 'is-drag': dragging(), 'is-saved': flash() }">
     <span class="kname"><span data-bind="text: label"></span><small data-bind="text: cmdName, attr: { title: title }"></small></span>
     <div class="kctl">
-      <div class="ktrack" data-bind="event: { pointerdown: $root.tuneDown }">
+      <div class="ktrack" data-bind="event: { pointerdown: $root.tuneDown }, css: { 'is-ro': fixed }, attr: { title: fixed ? 'Changes with the step buttons only' : null }">
         <span class="krail"></span><span class="kfill" data-bind="style: { transform: fillStyle() }"></span>
         <span class="ktick" data-bind="visible: tickLeft() !== null, style: { left: tickLeft() }, attr: { 'data-l': tickLabel() }"></span>
         <span class="ktick2" title="Saved to printer.cfg; applies after the restart" data-bind="visible: savedLeft() !== null, style: { left: savedLeft() }"></span>
@@ -873,7 +875,7 @@ try { if (window.localStorage.getItem("kobra_ui.classic") !== "1") document.docu
       <h4 id="kui-diff-h"><i class="fa-regular fa-floppy-disk"></i><span>Save to printer.cfg?</span></h4>
       <div class="kdiff" data-bind="visible: tuneDiffLines().length, foreach: tuneDiffLines"><div class="dline" data-bind="text: t, css: c"></div></div>
       <p data-bind="visible: tuneDiffZ()">Z offset: Klipper applies it to the probe (Z_OFFSET_APPLY_PROBE)</p>
-      <p class="kdnote">Klipper restarts after the print, or when you press Restart now. A backup of the old file goes to the config history.</p>
+      <p class="kdnote"><span data-bind="text: isPrinting() || isPaused() ? 'Klipper restarts after the print, or when you press Restart now.' : 'Klipper restarts in a few seconds to load them (heaters and motors switch off).'"></span> A backup of the old file goes to the config history.</p>
       <div class="foot">
         <button class="kb" id="kui-diff-cancel" data-bind="click: tuneSaveCancel"><i class="fa-solid fa-xmark"></i>Cancel</button>
         <button class="kb primary" id="kui-diff-save" data-bind="click: tuneSaveGo"><i class="fa-solid fa-check"></i>Save</button>

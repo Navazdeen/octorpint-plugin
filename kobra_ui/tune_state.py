@@ -21,6 +21,8 @@ class TuneState:
         self.wizards = {}           # wizard token -> time its flag lapses (not persisted: heartbeats renew it within 60 s)
         self.pending_gen = 0        # bumped by each /tune/pending (not persisted)
         self.saved = {}             # key -> value saved to the file, waiting for restart
+        self.last_save_at = None    # epoch of the last tune save (a Klipper start after it means the file is loaded)
+        self.last_pending_at = 0.0  # epoch of the last /tune/pending (not persisted)
         try:
             with open(self.path, encoding="utf-8") as f:
                 data = json.load(f)
@@ -29,6 +31,11 @@ class TuneState:
             self.held = bool(data.get("held"))
             saved = data.get("saved")
             self.saved = saved if isinstance(saved, dict) else {}
+            at = data.get("last_save_at")
+            if isinstance(at, (int, float)) and not isinstance(at, bool):
+                self.last_save_at = float(at)
+            elif self.file_changed:
+                self.last_save_at = time.time()   # a file from before this field: only a Klipper start from now on counts
         except (OSError, ValueError, AttributeError):
             pass
 
@@ -36,7 +43,7 @@ class TuneState:
         tmp = self.path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump({"file_changed": self.file_changed, "pending_ours": self.pending_ours,
-                       "held": self.held, "saved": self.saved}, f)
+                       "held": self.held, "saved": self.saved, "last_save_at": self.last_save_at}, f)
         os.replace(tmp, self.path)
 
     def public(self):

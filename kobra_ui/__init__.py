@@ -87,13 +87,14 @@ class KlippyWatcher(threading.Thread):
         self.status = {}
         self.connected = False
         self.ready_since = None
+        self.started = None  # Klipper's start time from klippy.log (None = unknown), read once per connection
         self.info = {}
         self.commands = []
 
     def snapshot(self):
         with self._lock:
             return {"connected": self.connected, "status": json.loads(json.dumps(self.status)),
-                    "ready_since": self.ready_since, "info": dict(self.info), "commands": list(self.commands)}
+                    "ready_since": self.ready_since, "started": self.started, "info": dict(self.info), "commands": list(self.commands)}
 
     def run(self):
         while True:
@@ -104,6 +105,7 @@ class KlippyWatcher(threading.Thread):
             with self._lock:
                 self.connected = False
                 self.ready_since = None
+                self.started = None
             self._on_update({"connected": False, "ready_since": None})
             time.sleep(2)
 
@@ -122,7 +124,8 @@ class KlippyWatcher(threading.Thread):
         with self._lock:
             self.status = status
             self.connected = True
-            self.ready_since = _klippy_started() or time.time()
+            self.started = _klippy_started()
+            self.ready_since = self.started or time.time()
             self.info = {"version": info.get("software_version", ""), "hostname": info.get("hostname", ""),
                          "mcu": constants.get("MCU", ""),
                          "mcu_version": (mcu.get("status", {}).get("mcu", {}) or {}).get("mcu_version", "")}
@@ -650,6 +653,27 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
             self._push_tune({"restarted": action})
             return True
 
+    def _clear_stale_flags(self, s, now):
+        """Drop pending_ours / file_changed that a restart from elsewhere already took care of. Returns True if any."""
+        snap = self._watcher.snapshot() if self._watcher else {}
+        with self._tune_lock:  # times and flags read under the lock: a save or /tune/pending landing now is never cleared
+            if not (self._tune.pending_ours or self._tune.file_changed):
+                return False
+            clear_pending, clear_file = tuning.stale_flags(s, now, self._tune.last_pending_at, self._tune.last_save_at,
+                                                           snap.get("started"))
+            if not (clear_pending or clear_file):
+                return False
+            if clear_pending:
+                self._tune.pending_ours = False
+            if clear_file:
+                self._tune.file_changed = False
+                self._tune.saved = {}
+            self._tune.save()
+        self._logger.info("kobra_ui restart queue: Klipper restarted elsewhere; cleared%s%s",
+                          " pending_ours" if clear_pending else "", " file_changed" if clear_file else "")
+        self._push_tune()
+        return True
+
     def _restart_queue(self):
         """Every 2 s: abort a paper test left open, else SAVE_CONFIG / RESTART when it is safe.
 
@@ -674,6 +698,8 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
                     ok, error = self._klippy_script("ABORT\nTURN_OFF_HEATERS", QUEUE_TIMEOUT)
                     self._push_tune({"error": "Paper test left open for 10 minutes: probe aborted and heaters off"
                                      if ok else "Paper test left open for 10 minutes and the abort failed: %s" % error})
+                    continue
+                if self._clear_stale_flags(s, now):
                     continue
                 action = tuning.restart_action(s)
                 if action != "none" and now >= self._queue_backoff:
@@ -734,6 +760,7 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
                 return flask.jsonify({"saved": False, "diff": ""})
             self._write_printer_cfg(new)
             self._tune.file_changed = True
+            self._tune.last_save_at = time.time()
             self._tune.saved.update({k: float(v) for k, v in changes.items()})
             self._tune.save()
         self._push_tune()
@@ -746,7 +773,8 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
         body = flask.request.get_json(silent=True)
         action = body.get("action") if isinstance(body, dict) else None
         if action in ("hold", "release"):
-            with self._tune_lock:
+            # hold waits for a restart already in flight, so once it answers no queued action is running
+            with self._queue_action_lock, self._tune_lock:
                 self._tune.held = action == "hold"
                 self._tune.save()
             self._push_tune()
@@ -773,6 +801,8 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
             return flask.make_response(flask.jsonify({"error": "token: 1-40 letters, digits, - or _"}), 400)
         active = bool(body.get("active"))
         with self._tune_lock:
+            if active and tuning.wizard_conflict(self._tune.wizards, body["token"], time.time()):
+                return flask.make_response(flask.jsonify({"error": WIZARD_ELSEWHERE}), 409)
             self._tune.wizards, newly = tuning.wizard_set(self._tune.wizards, body["token"], active, time.time())
             if newly:
                 self._probe_reset = True  # this wizard was just opened (its 60 s repeats don't count)
@@ -787,6 +817,7 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
         with self._tune_lock:
             self._tune.pending_ours = True
             self._tune.pending_gen += 1
+            self._tune.last_pending_at = time.time()
             self._tune.save()
         self._push_tune()
         return flask.jsonify({"pending_ours": True})
@@ -860,6 +891,10 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
 
     def get_template_configs(self):
         return [{"type": "generic", "template": "kobra_ui_app.jinja2", "custom_bindings": True}]
+
+
+WIZARD_ELSEWHERE = ("A calibration is open on another screen. Finish or cancel it there; "
+                    "one left open on a closed screen lapses within 10 minutes.")
 
 
 def _klippy_started():
@@ -950,7 +985,7 @@ def _history(name):
 
 
 __plugin_name__ = "Kobra UI"
-__plugin_version__ = "2.9.16"
+__plugin_version__ = "2.9.18"
 __plugin_description__ = "Full-screen console for the Kobra 2 Neo on OctoPrint + Klipper"
 __plugin_pythoncompat__ = ">=3.9,<4"
 __plugin_implementation__ = KobraUiPlugin()

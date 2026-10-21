@@ -83,7 +83,14 @@ window.KobraWizards = function (self, h) {
     self.wiz = ko.observable(null);          // {id, step, data, phase}
     self.wizError = ko.observable("");
     var gen = 0, opening = false, lostMsg = "", openedAt = 0, unconfirmed = null;
-    var printing = ko.pureComputed(function () { return self.isPrinting() || self.isPaused(); });
+    // Klipper's own print state counts too (a print started from another client, a pause OctoPrint hasn't reported)
+    function kPrinting() {
+        var st = self.kstat(), ps = ((st.print_stats || {}).state) || "";
+        return ps === "printing" || ps === "paused" || !!((st.pause_resume || {}).is_paused);
+    }
+    var printing = ko.pureComputed(function () { return self.isPrinting() || self.isPaused() || kPrinting(); });
+    // a calibration may start / take its next physical step: OctoPrint idle, Klipper ready and not printing
+    function canWiz() { return self.canMachine() && self.klipperReady() && !kPrinting(); }
     function newToken() { return "w" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10); }
     function cur() { var w = self.wiz(); return w && REG[w.id] ? { w: w, def: REG[w.id], st: REG[w.id].steps[w.step] } : null; }
     function setWiz(patch) { var w = self.wiz(); if (w) self.wiz($.extend({}, w, patch)); }
@@ -93,7 +100,7 @@ window.KobraWizards = function (self, h) {
     function persist() {
         var w = self.wiz();
         try {
-            if (w) sessionStorage.setItem(STORE, JSON.stringify({ id: w.id, step: w.step, data: w.data, phase: w.phase, token: w.token }));
+            if (w) sessionStorage.setItem(STORE, JSON.stringify({ id: w.id, step: w.step, data: w.data, phase: w.phase, token: w.token, released: !!w.released }));
             else sessionStorage.removeItem(STORE);
         } catch (e) { /* private mode: the wizard still works, it just can't be resumed after a reload */ }
     }
@@ -104,32 +111,45 @@ window.KobraWizards = function (self, h) {
     function beat(active, token) { return OctoPrint.postJson("plugin/" + PLUGIN + "/tune/wizard", { active: active, token: token }); }
     function startBeat() {
         clearInterval(beatTimer);
-        beatTimer = setInterval(function () { var w = self.wiz(); if (w) beat(true, w.token); else clearInterval(beatTimer); }, BEAT_MS);
+        beatTimer = setInterval(function () { var w = self.wiz(); if (w && !w.released) beat(true, w.token); else clearInterval(beatTimer); }, BEAT_MS);
+    }
+    // the last step only reports (no run): the printer is the user's again, so the flag goes now, not when the card is
+    // closed; an open "done" card must not keep the restart that applies the result from happening
+    function finalStep(def, i) { return i === def.steps.length - 1 && !def.steps[i].run; }
+    function release() {
+        var w = self.wiz(); if (!w || w.released) return;
+        clearInterval(beatTimer); beatTimer = null;
+        self.wiz($.extend({}, w, { released: true }));
+        beat(false, w.token);
     }
     function close() {
         var w = self.wiz();
         gen++; clearInterval(beatTimer); beatTimer = null; unconfirmed = null;
         self.wiz(null); self.wizError(""); lostMsg = "";
         if (self.tuneSaveWizardAbort) self.tuneSaveWizardAbort();   // a save dialog this wizard opened must not outlive it
-        if (w) beat(false, w.token);
+        if (w && !w.released) beat(false, w.token);
     }
     // a print owns the heaters: close without sending anything and say so
     function closeLeavingHeaters(why) { if (!self.wiz()) return; close(); self.toast("Calibration closed", "info", why); }
     printing.subscribe(function (p) { if (p && self.wiz()) closeLeavingHeaters("A print started, so the heaters were left alone."); });
 
     function blockReason() {
-        if (self.canMachine()) return "";
+        if (canWiz()) return "";
         if (!self.isConnected()) return "The printer isn't connected. Calibrations start once it is.";
         if (!self.klipperReady()) return "Klipper is " + self.klipperState() + ". Calibrations start once it is ready.";
-        if (self.isPrinting()) return "Not while a print is running. Calibrations start once the printer is idle.";
-        if (self.isPaused()) return "Not while a print is paused. Calibrations start once the printer is idle.";
+        var ps = ((self.kstat().print_stats || {}).state) || "";
+        if (self.isPaused() || ps === "paused" || (self.kstat().pause_resume || {}).is_paused) return "Not while a print is paused. Calibrations start once the printer is idle.";
+        if (self.isPrinting() || ps === "printing") return "Not while a print is running. Calibrations start once the printer is idle.";
         return "The printer is busy.";
     }
-    self.wizBlock = ko.pureComputed(function () { return self.wiz() ? "" : blockReason(); });   // Calibrate list
+    // the plugin's flag is on while no wizard is open here: another screen has one open
+    var ELSEWHERE = "A calibration is open on another screen. Finish or cancel it there; one left open on a closed screen lapses within 10 minutes.";
+    function elsewhere() { return !self.wiz() && !opening && !!(self.tuneState && self.tuneState().wizard); }
+    self.wizBlock = ko.pureComputed(function () { return self.wiz() ? "" : blockReason() || (elsewhere() ? ELSEWHERE : ""); });   // Calibrate list
     function stepHold(c) { return c && c.st.hold && ["armed", "resume"].indexOf(c.w.phase) >= 0 ? c.st.hold(c.w.data) || "" : ""; }
     self.wizStepHold = ko.pureComputed(function () { return stepHold(cur()); });
     self.wizHold = ko.pureComputed(function () { var w = self.wiz(); return w && w.phase !== "lost" ? blockReason() || self.wizStepHold() : ""; });   // step card
-    self.wizCanStart = ko.pureComputed(function () { return !self.wiz() && self.canMachine(); });
+    self.wizCanStart = ko.pureComputed(function () { return !self.wiz() && canWiz() && !elsewhere(); });
 
     /* ------------------------------ flow ------------------------------ */
     function slideIn() {
@@ -141,19 +161,20 @@ window.KobraWizards = function (self, h) {
 
     self.wizStart = function (id) {
         var def = REG[id];
-        if (!def || self.wiz() || opening || !self.canMachine()) return;
+        if (!def || self.wiz() || opening || !canWiz()) return;
+        if (elsewhere()) { self.toast("Calibration not started", "bad", ELSEWHERE); return; }
         var data = def.init ? def.init() : {}, first = def.steps[0];
         if (first.physical) self.confirm(first.ask || first.title + "?", val(first.physical, data), first.act || "Start", false, function () { open(id, data, true); });
         else open(id, data, false);
     };
     function open(id, data, runFirst) {
-        if (self.wiz() || opening || !self.canMachine()) return;
+        if (self.wiz() || opening || !canWiz()) return;
         opening = true;
         var token = newToken();
         beat(true, token).done(function () {
             opening = false;
             if (self.wiz()) return;
-            if (!self.canMachine()) { beat(false, token); return; }   // a print started while the request was out
+            if (!canWiz()) { beat(false, token); return; }   // a print started while the request was out
             gen++; self.wizError(""); lostMsg = ""; openedAt = Date.now(); unconfirmed = null;
             var st = REG[id].steps[0];
             self.wiz({ id: id, step: 0, data: data, phase: entryPhase(st), token: token });
@@ -163,7 +184,8 @@ window.KobraWizards = function (self, h) {
             if (runFirst) execRun();
         }).fail(function (x) {
             opening = false;
-            self.toast("Couldn't start the calibration", "bad", x && x.status === 403 ? "You need the Control permission to calibrate the printer." : "No answer from OctoPrint. Try again.");
+            self.toast("Couldn't start the calibration", "bad", x && x.status === 403 ? "You need the Control permission to calibrate the printer."
+                : x && x.status === 409 ? ((x.responseJSON && x.responseJSON.error) || ELSEWHERE) : "No answer from OctoPrint. Try again.");
         });
     }
     function execRun() {
@@ -191,6 +213,7 @@ window.KobraWizards = function (self, h) {
         self.wizError("");
         unconfirmed = null;
         self.wiz($.extend({}, c.w, { step: next, phase: entryPhase(c.def.steps[next]) }));
+        if (finalStep(c.def, next)) release();
     }
     // a waiting step moves on by itself once its condition holds (temperature reached, probe open)
     var readyNow = ko.pureComputed(function () {
@@ -210,15 +233,15 @@ window.KobraWizards = function (self, h) {
         var ph = c.w.phase, st = c.st, g = gen, idx = c.w.step;
         if (ph === "lost") { self.wizCancel(); return; }
         if (ph === "armed") {
-            if (!self.canMachine() || stepHold(c)) return;
+            if (!canWiz() || stepHold(c)) return;
             self.confirm(st.ask || st.title + "?", val(st.physical, c.w.data), st.act || "Start", false, function () {
-                var n = self.wiz(); if (g === gen && n && n.step === idx && n.phase === "armed" && self.canMachine() && !stepHold(cur())) execRun();
+                var n = self.wiz(); if (g === gen && n && n.step === idx && n.phase === "armed" && canWiz() && !stepHold(cur())) execRun();
             });
             return;
         }
         if (ph !== "idle") return;
         if (st.valid && !st.valid(c.w.data)) return;
-        if (st.run && !self.canMachine()) return;
+        if (st.run && !canWiz()) return;
         if (st.run) execRun(); else advance();
     };
     self.wizCancel = function () {
@@ -248,7 +271,7 @@ window.KobraWizards = function (self, h) {
         close();
     };
     self.wizContinue = function () {
-        var c = cur(); if (!c || c.w.phase !== "resume" || !self.canMachine() || stepHold(c)) return;
+        var c = cur(); if (!c || c.w.phase !== "resume" || !canWiz() || stepHold(c)) return;
         // a physical step is offered again (its command may not have reached the printer); if its result is already there, move on
         if (c.st.physical && c.st.ready && c.st.ready(c.w.data)) { setWiz({ phase: "wait" }); return; }
         if (c.st.resumeReady && c.st.resumeReady(c.w.data)) { setWiz({ phase: "idle" }); advance(); return; }
@@ -301,9 +324,9 @@ window.KobraWizards = function (self, h) {
         var c = cur(); if (!c) return false;
         var p = c.w.phase;
         if (p === "lost") return true;
-        if (p === "armed") return self.canMachine() && !stepHold(c);
+        if (p === "armed") return canWiz() && !stepHold(c);
         if (p !== "idle") return false;
-        if (c.st.run && !self.canMachine()) return false;
+        if (c.st.run && !canWiz()) return false;
         return !c.st.valid || !!c.st.valid(c.w.data);
     });
     self.wizCancelShown = ko.pureComputed(function () {
@@ -313,7 +336,7 @@ window.KobraWizards = function (self, h) {
         var c = cur(); if (!c) return "Cancel";
         return c.w.phase === "busy" && c.st.busyCancel ? c.st.busyCancel.label : val(c.st.cancelLabel, c.w.data) || "Cancel";
     });
-    self.wizContinueOk = ko.pureComputed(function () { return self.canMachine() && !self.wizStepHold(); });
+    self.wizContinueOk = ko.pureComputed(function () { return canWiz() && !self.wizStepHold(); });
     // after a reload, while the printer is still busy with the step (hold), the resume card offers the step's busyCancel
     self.wizResumeStop = ko.pureComputed(function () { var c = cur(); return c && c.w.phase === "resume" && c.st.busyCancel && stepHold(c) ? c.st.busyCancel.label : ""; });
     self.wizResumeStopRun = function () {
@@ -331,15 +354,26 @@ window.KobraWizards = function (self, h) {
         return ["idle", "armed"].indexOf(c.w.phase) >= 0 && !!c.st.cancelDanger && !!c.st.cancelDanger(c.w.data);
     });
 
-    // heater rows for any heating step: data.nozzle / data.bed are the targets the wizard set
-    function heatRow(label, actual, key) {
+    /* ------------------------------ helpers shared by the wizards ------------------------------ */
+    // heater rows for any heating step: data[key] is the target the wizard set; actual() the temperature, shown with dec decimals
+    function heatRow(label, actual, key, dec) {
         return {
             label: label,
-            frac: ko.pureComputed(function () { var w = self.wiz(), t = w && w.data ? Number(w.data[key]) : 0; return t > 0 ? Math.max(0, Math.min(1, actual() / t)).toFixed(4) : "0"; }),
-            text: ko.pureComputed(function () { var w = self.wiz(), t = w && w.data ? w.data[key] : null; return deg(actual()).replace(" °C", "") + " / " + deg(t); })
+            frac: ko.pureComputed(function () { var w = self.wiz(), t = w && w.data ? Number(w.data[key]) : 0, a = Number(actual()); return t > 0 && isFinite(a) ? Math.max(0, Math.min(1, a / t)).toFixed(4) : "0"; }),
+            text: ko.pureComputed(function () { var w = self.wiz(), a = Number(actual()); return (isFinite(a) ? a.toFixed(dec) : "—") + " / " + deg(w && w.data ? w.data[key] : 0); })
         };
     }
-    self.wizHeat = [heatRow("Nozzle", self.toolActual, "nozzle"), heatRow("Bed", self.bedActual, "bed")];
+    self.wizHeat = [heatRow("Nozzle", self.toolActual, "nozzle", 0), heatRow("Bed", self.bedActual, "bed", 0)];
+    self.wizHeatNoz = [heatRow("Nozzle", function () { return exr().temperature; }, "nozzle", 1)];
+    // Klipper's G-code queue is held by a long command (PID_CALIBRATE, an extrusion with M400): "Printing" in idle_timeout
+    function queueBusy() { return ((self.kstat().idle_timeout || {}).state) === "Printing"; }
+    // the heater targets a step set were cleared or changed elsewhere (FIRMWARE_RESTART, a console command). targets: [[read(), want, tolerance]];
+    // 10 s grace after the heating command for the first report
+    function targetsLost(d, targets, msg) {
+        self.kstat(); self.toolActual(); self.bedActual(); self.now();   // re-check as reports arrive
+        if (!d.sentAt || Date.now() - d.sentAt < 10000) return null;
+        return targets.every(function (t) { var v = Number(t[0]()); return isNaN(v) || Math.abs(v - t[1]) <= t[2]; }) ? null : msg;
+    }
 
     /* ------------------------------ Z offset (paper test) ------------------------------ */
     function mp() { return self.kstat().manual_probe || null; }
@@ -404,10 +438,8 @@ window.KobraWizards = function (self, h) {
                 lostTitle: "Heating stopped",
                 // targets cleared or changed elsewhere (FIRMWARE_RESTART, a console command); 10 s grace for OctoPrint to report them
                 lost: function (d) {
-                    self.toolActual(); self.bedActual(); self.now();   // re-check as temperatures arrive
-                    if (!d.sentAt || Date.now() - d.sentAt < 10000) return null;
-                    if (near(self.toolTarget(), d.nozzle) && near(self.bedTarget(), d.bed)) return null;
-                    return "The heater targets were turned off or changed outside this calibration (a Klipper restart, or a command from somewhere else). Nothing was saved.";
+                    return targetsLost(d, [[self.toolTarget, d.nozzle, 2], [self.bedTarget, d.bed, 2]],
+                        "The heater targets were turned off or changed outside this calibration (a Klipper restart, or a command from somewhere else). Nothing was saved.");
                 },
                 status: function (d) { return "Waiting until both are within 2 °C of target. " + heatText(d) + "."; }
             },
@@ -478,9 +510,8 @@ window.KobraWizards = function (self, h) {
     // Klipper may still be busy with a PID_CALIBRATE: its G-code queue is held ("Printing" in idle_timeout), or this
     // wizard run sent its PID command without seeing it end (no reply, or a reload since) and the heater still has a
     // target (PID_CALIBRATE holds it until it is done). A heater preheated by hand doesn't block a fresh start.
-    function pidQueueBusy() { return ((self.kstat().idle_timeout || {}).state) === "Printing"; }
     function pidHeaterBusy(d) { return !!(d && d.sent) && Number((self.kstat()[d.heater] || {}).target) > 0; }
-    function pidBusy(d) { return pidQueueBusy() || pidHeaterBusy(d); }
+    function pidBusy(d) { return queueBusy() || pidHeaterBusy(d); }
     // sent through OctoPrint without a reply, no new values yet and Klipper still busy: only an emergency stop helps
     function pidStillRunning(d) { return !!d.unconfirmed && !pidFresh(d) && pidBusy(d); }
     function estopConfirm(stillBusy, stop, text, doneTitle) {
@@ -618,7 +649,7 @@ window.KobraWizards = function (self, h) {
                     d.temp = t; d.old = pidOld(d.heater); d.before = JSON.stringify(pidNew(d.heater));
                     d.unconfirmed = false; d.sampling = true; d.sent = true; pidSamples([]);
                     self.gcode(r.macro + " TEMP=" + t, function (ok, info) {
-                        if (info && info.fallback) {   // d.sent stays: it may still be running   // sent through OctoPrint: the result shows once Klipper reports it
+                        if (info && info.fallback) {   // sent through OctoPrint: the result shows once Klipper reports it; d.sent stays (it may still be running)
                             d.unconfirmed = true;
                             self.toast("No reply from Klipper for " + r.macro, "bad", "It went out through OctoPrint. The new values show here once Klipper reports them.");
                             done(true, info); return;
@@ -633,7 +664,7 @@ window.KobraWizards = function (self, h) {
                 // a run from before a reload (or from the console) still holds Klipper: don't queue a second one behind it
                 hold: function (d) {
                     if (pidHeaterBusy(d)) return "Klipper may still be tuning — wait for the heater to switch off, or use Emergency stop.";
-                    return pidQueueBusy() ? "Klipper is still busy with a command (perhaps tuning the " + pidOf(d).name + "). Wait until it finishes, or use Emergency stop." : null;
+                    return queueBusy() ? "Klipper is still busy with a command (perhaps tuning the " + pidOf(d).name + "). Wait until it finishes, or use Emergency stop." : null;
                 },
                 resumeText: function (d) {
                     return "The page reloaded while the " + pidOf(d).name + " was being tuned. If Klipper has finished, Continue shows the new values. While it is still tuning, Continue waits; an emergency stop is the only way to halt it.";
@@ -692,7 +723,6 @@ window.KobraWizards = function (self, h) {
         var e = exr(), t = Number(e.target), a = Number(e.temperature);
         return t > 0 && Math.abs(t - d.nozzle) <= 1 && isFinite(a) && Math.abs(a - t) <= 5;
     }
-    function rotQueueBusy() { return ((self.kstat().idle_timeout || {}).state) === "Printing"; }
     function rotHotWhy(d) {
         var e = exr(), t = Number(e.target), a = Number(e.temperature);
         if (!(t > 0)) return "The nozzle heater is off. Close this and start again.";
@@ -718,25 +748,17 @@ window.KobraWizards = function (self, h) {
     });
     function rotData() { var w = self.wiz(); return w && w.id === "rotation" ? w.data : null; }
     // the extrusion is still running (Klipper's queue is busy): no measuring or saving yet
-    self.wizRotWait = ko.pureComputed(function () { var d = rotData(); return d && !d.unconfirmed && rotQueueBusy() ? "Extruding — wait for it to finish" : ""; });
+    self.wizRotWait = ko.pureComputed(function () { var d = rotData(); return d && !d.unconfirmed && queueBusy() ? "Extruding — wait for it to finish" : ""; });
     self.wizRotUnknown = ko.pureComputed(function () { var d = rotData(); return !!d && !!d.unconfirmed; });
     self.wizRotErr = ko.pureComputed(function () { var d = rotData(); return d ? self.wizRotWait() || rotCalc(d).msg || "" : ""; });
     self.wizRotRows = ko.pureComputed(function () {
         var d = rotData(), c = d ? rotCalc(d) : null; if (!c || !c.ok) return [];
         return [{ k: "Extruded", v: rotNum(c.actual) + " mm", n: false }, { k: "Old rotation_distance", v: rotNum(c.old), n: false }, { k: "New rotation_distance", v: rotNum(c.neu), n: true }];
     });
-    self.wizHeatNoz = [{
-        label: "Nozzle",
-        frac: ko.pureComputed(function () { var w = self.wiz(), t = w && w.data ? Number(w.data.nozzle) : 0, a = Number(exr().temperature); return t > 0 && isFinite(a) ? Math.max(0, Math.min(1, a / t)).toFixed(4) : "0"; }),
-        text: ko.pureComputed(function () { var w = self.wiz(), a = Number(exr().temperature); return (isFinite(a) ? a.toFixed(1) : "—") + " / " + deg(w && w.data ? w.data.nozzle : 0); })
-    }];
     // the heater was turned off or changed elsewhere (10 s grace for the first status after the M104)
     function rotLost(d) {
-        self.kstat(); self.now();
-        if (!d.sentAt || Date.now() - d.sentAt < 10000) return null;
-        var t = Number(exr().target);
-        if (isNaN(t) || Math.abs(t - d.nozzle) <= 1) return null;
-        return "The nozzle heater was turned off or changed outside this calibration (a Klipper restart, or a command from somewhere else). Nothing was changed.";
+        return targetsLost(d, [[function () { return exr().target; }, d.nozzle, 1]],
+            "The nozzle heater was turned off or changed outside this calibration (a Klipper restart, or a command from somewhere else). Nothing was changed.");
     }
     function rotEstop() {
         return { label: "Emergency stop…", run: function (dd, ctl) {
@@ -753,8 +775,9 @@ window.KobraWizards = function (self, h) {
             var t = parseFloat(ps.variable_filament_temp), old = rotOld(null);
             return { nozzle: t > 0 ? t : 220, old: old > 0 ? old : null, remText: "" };
         },
-        // the heater is only ours once the M104 went out; Cancel while the filament is moving is the emergency stop
-        cleanup: function (d) { return d.sentAt ? "TURN_OFF_HEATERS" : ""; },
+        // the heater is only ours once the M104 went out; once the extrusion went out (its M83), M82 puts the extruder back to
+        // absolute mode. Cancel while the filament is moving is the emergency stop
+        cleanup: function (d) { return (d.sent ? "M82\n" : "") + (d.sentAt ? "TURN_OFF_HEATERS" : ""); },
         steps: [
             {
                 key: "heat", title: "Heat the nozzle", act: "Heat up", ask: "Heat the nozzle?", view: "heatnoz", waitLabel: "Heating…",
@@ -788,15 +811,15 @@ window.KobraWizards = function (self, h) {
                 busyCancel: rotEstop(),
                 // a run from before a reload may still be moving the filament: don't queue a second one behind it
                 hold: function (d) {
-                    if (d.sent) return rotQueueBusy() ? "Klipper is still busy, perhaps extruding. Wait until it finishes, or use Emergency stop." : null;
-                    if (rotQueueBusy()) return "Klipper is busy with another command. Wait until it finishes.";
+                    if (d.sent) return queueBusy() ? "Klipper is still busy, perhaps extruding. Wait until it finishes, or use Emergency stop." : null;
+                    if (queueBusy()) return "Klipper is busy with another command. Wait until it finishes.";
                     return rotHot(d) ? null : rotHotWhy(d);
                 },
                 resumeText: function (d) {
                     return d.sent ? "The page reloaded while the filament was being extruded. If Klipper has finished, Continue goes on to measuring; while it is still extruding, Continue waits and Emergency stop is the only way to halt it."
                         : "The page reloaded before the filament was extruded. Continue offers the extrusion again.";
                 },
-                resumeReady: function (d) { return !!d.sent && !rotQueueBusy(); }
+                resumeReady: function (d) { return !!d.sent && !queueBusy(); }
             },
             {
                 key: "measure", view: "rotmeasure", act: "Save", busyLabel: "Saving…",
@@ -805,14 +828,14 @@ window.KobraWizards = function (self, h) {
                     return d.unconfirmed ? "The extrusion command went out without a reply from Klipper, so this page can't tell whether it ran. Nothing is saved from an unknown result. Check the console; to measure, close this (the heater goes off) and run the calibration again."
                         : "Measure from the extruder inlet up to your mark, in millimetres. The rest of the 120 mm went in. The new value is worked out from it and shown before anything is saved.";
                 },
-                valid: function (d) { return rotCalc(d).ok && !rotQueueBusy(); },
+                valid: function (d) { return rotCalc(d).ok && !queueBusy(); },
                 run: function (d, done) {
                     var c = rotCalc(d);
-                    if (rotQueueBusy()) { done(false, "Extruding — wait for it to finish"); return; }
+                    if (queueBusy()) { done(false, "Extruding — wait for it to finish"); return; }
                     if (!c.ok) { done(false, c.msg || "Enter the length left first."); return; }
                     self.tuneSaveWizard({ rotation_distance: c.neu }, "rotation", function (ok, msg) {
                         if (!ok) { done(false, msg); return; }
-                        if (!printing()) self.gcode("TURN_OFF_HEATERS", null, null);
+                        if (!printing()) self.gcode("M82\nTURN_OFF_HEATERS", null, null);   // the extrusion's M83 undone, heater off
                         if (msg && msg.saved === false) d.same = true;
                         done(true);
                     });
@@ -839,8 +862,10 @@ window.KobraWizards = function (self, h) {
                 return;
             }
             gen++; openedAt = Date.now();
-            self.wiz({ id: s.id, step: s.step, data: s.data || {}, phase: "resume", token: tok });
-            startBeat();   // the last call from before the reload is under a minute old
+            var done = !!s.released || finalStep(REG[s.id], s.step);
+            self.wiz({ id: s.id, step: s.step, data: s.data || {}, phase: "resume", token: tok, released: done });
+            if (done) { if (!s.released) beat(false, tok); }   // only the report is left: the flag stays off
+            else startBeat();   // the last call from before the reload is under a minute old
             if (self.route() !== "tune") self.toast("A calibration was interrupted", "info", REG[s.id].title + ": continue it or abort it on the Tune screen.",
                 { label: "Open Tune", fn: function () { self.go("tune"); } });
         } else if (s && !self.wiz()) { try { sessionStorage.removeItem(STORE); } catch (e) { /* ignore */ } }

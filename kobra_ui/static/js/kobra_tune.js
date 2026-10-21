@@ -5,6 +5,9 @@ window.KobraTune = function (self, h) {
     "use strict";
     var PLUGIN = h.PLUGIN;
     var PRINT_KEYS = ["speed", "flow", "zoff"];
+    // the Z offset moves the nozzle under a running print: it changes by its step buttons only (0.01 / 0.05 mm), never by
+    // a tap or drag on the track or Home/End, and no single change bigger than its largest step is ever sent
+    var ZOFF_MAX_STEP = 0.05;
 
     function decimals(x) { var s = String(x), i = s.indexOf("."); return i < 0 ? 0 : s.length - i - 1; }
     function round(v, d) { var f = Math.pow(10, d); return Math.round(v * f) / f; }
@@ -45,7 +48,8 @@ window.KobraTune = function (self, h) {
         function frac(v) { return v === null ? 0 : (clamp(v) - kn.min) / (kn.max - kn.min); }
         var r = {
             key: kn.key, label: kn.label, cmd: kn.cmd, save: kn.save, min: kn.min, max: kn.max, steps: kn.steps, unit: kn.unit,
-            cmdName: name, dec: dec, unitStep: step,
+            cmdName: name, dec: dec, unitStep: step, bigStep: Math.max.apply(Math, kn.steps),
+            fixed: kn.key === "zoff",   // read-only track: the step buttons (and arrow keys, one step each) only
             dragging: ko.observable(false)
         };
         r.flash = ko.observable(false);
@@ -108,6 +112,11 @@ window.KobraTune = function (self, h) {
                 var from = expected(); if (from === null) from = 0;
                 var d = round(v - from, 3);
                 if (Math.abs(d) < 1e-9) { r.value(v); return; }
+                if (Math.abs(d) > ZOFF_MAX_STEP + 1e-9) {   // defence in depth: nothing in this view asks for more
+                    r.value(r.live());
+                    self.toast("Z offset not changed", "bad", "It moves " + plain(ZOFF_MAX_STEP) + " mm at a time at most. Use the step buttons.");
+                    return;
+                }
                 text = kn.cmd.replace("{d}", plain(d)) + (self.homedZ() ? " MOVE=1" : "");
                 zTarget = round(from + d, 6); zOut++;
                 r.value(v);
@@ -188,7 +197,7 @@ window.KobraTune = function (self, h) {
     // pointer: the thumb follows 1:1 while dragging; the command goes out on release
     self.tuneDown = function (r, e) {
         var ev = e.originalEvent || e;
-        if (self.tuneBlock() || (ev.button !== undefined && ev.button > 0)) return true;
+        if (r.fixed || self.tuneBlock() || (ev.button !== undefined && ev.button > 0)) return true;
         var track = e.currentTarget || ev.currentTarget, rect = track.getBoundingClientRect();
         var onThumb = !!(ev.target && ev.target.closest && ev.target.closest(".kthumb")), moved = false;
         function at(x) { return r.valueAt((x - rect.left) / rect.width); }
@@ -215,9 +224,16 @@ window.KobraTune = function (self, h) {
         return false;
     };
     // arrows and Page keys move the value; Home and End jump to the ends. One command per gesture, sent on key up.
+    // The Z offset: an arrow is one small step, a Page key one big step, each sent at once; held keys don't repeat; Home/End do nothing.
     self.tuneKey = function (r, e) {
         if (self.tuneBlock()) return true;
-        var big = Math.max.apply(Math, r.steps), k = e.key;
+        var big = r.bigStep, k = e.key;
+        if (r.fixed) {
+            var zd = { ArrowRight: r.unitStep, ArrowUp: r.unitStep, ArrowLeft: -r.unitStep, ArrowDown: -r.unitStep, PageUp: big, PageDown: -big }[k];
+            if (zd === undefined && k !== "Home" && k !== "End") return true;
+            if (zd !== undefined && !(e.originalEvent || e).repeat) r.stepBy(zd);
+            return false;
+        }
         var d = { ArrowRight: r.unitStep, ArrowUp: r.unitStep, ArrowLeft: -r.unitStep, ArrowDown: -r.unitStep, PageUp: big, PageDown: -big }[k];
         if (d !== undefined) r.kbdMove(null, d);
         else if (k === "Home") r.kbdMove(r.min, 0);
@@ -302,26 +318,47 @@ window.KobraTune = function (self, h) {
     self.tuneSaveGo = function () {
         var job = saveJob; self.tuneDiffOpen(false); saveJob = null;
         if (!job) return;
-        function probeStep() {
-            if (!job.probe) return;
-            self.gcode("Z_OFFSET_APPLY_PROBE", function (ok) {
-                if (!ok) return;
-                OctoPrint.postJson("plugin/" + PLUGIN + "/tune/pending", {}).done(function () { flashRows(job.probeRows); })
-                    .fail(function (x) { self.toast("Couldn't note the Z offset as waiting", "bad", failText(x, "Klipper has it; use Restart now when the printer is idle.")); });
-            }, null);
+        // printer.cfg; after(ok) once it is answered
+        function saveFile(after) {
+            if (!Object.keys(job.file).length) { after(true); return; }
+            self.tuneDiffBusy(true);
+            OctoPrint.postJson("plugin/" + PLUGIN + "/tune/save", job.wizard ? { changes: job.file, wizard: job.wizard } : { changes: job.file }).done(function (r) {
+                self.toast(r && r.saved === false ? "printer.cfg already has these values" : "Saved to printer.cfg", r && r.saved === false ? "info" : "good", "They apply after the next Klipper restart.");
+                flashRows(job.fileRows);
+                if (job.done) job.done(true, r);
+                after(true);
+            }).fail(function (x) {
+                var why = settingsFail(x, "No answer from OctoPrint. Try again.");
+                self.toast("Couldn't save to printer.cfg", "bad", why);
+                if (job.done) job.done(false, "Couldn't save to printer.cfg: " + why);
+                after(false);
+            }).always(function () { self.tuneDiffBusy(false); });
         }
-        if (!Object.keys(job.file).length) { probeStep(); return; }
+        if (!job.probe) { saveFile(function () {}); return; }
+        // Z offset: Klipper takes it (Z_OFFSET_APPLY_PROBE) and it is noted as ours (/tune/pending) BEFORE printer.cfg changes:
+        // a file save lets the restart queue restart Klipper, and a babystep not yet applied would be lost with it. The queue is
+        // held for the whole sequence (unless the user holds it already); the hold answers only once no restart is in flight.
+        var heldBefore = !!self.tuneState().held;
+        function queue(action) { return heldBefore ? $.Deferred().resolve().promise() : OctoPrint.postJson("plugin/" + PLUGIN + "/tune/queue", { action: action }); }
+        function release() {
+            queue("release").fail(function (x) { self.toast("The restart is still on hold", "bad", settingsFail(x, "Press Release on the restart chip.")); });
+        }
         self.tuneDiffBusy(true);
-        OctoPrint.postJson("plugin/" + PLUGIN + "/tune/save", job.wizard ? { changes: job.file, wizard: job.wizard } : { changes: job.file }).done(function (r) {
-            self.toast(r && r.saved === false ? "printer.cfg already has these values" : "Saved to printer.cfg", r && r.saved === false ? "info" : "good", "They apply after the next Klipper restart.");
-            flashRows(job.fileRows); probeStep();
-            if (job.done) job.done(true, r);
+        queue("hold").done(function () {
+            self.gcode("Z_OFFSET_APPLY_PROBE", function (ok) {
+                if (!ok) {
+                    self.tuneDiffBusy(false); release();
+                    if (Object.keys(job.file).length) self.toast("printer.cfg was not changed", "bad", "Klipper didn't take the Z offset, so nothing was saved. Try again.");
+                    return;
+                }
+                OctoPrint.postJson("plugin/" + PLUGIN + "/tune/pending", {}).done(function () { flashRows(job.probeRows); })
+                    .fail(function (x) { self.toast("Couldn't note the Z offset as waiting", "bad", failText(x, "Klipper has it; use Restart now when the printer is idle.")); })
+                    .always(function () { saveFile(release); });
+            }, null);
         }).fail(function (x) {
-            var why = settingsFail(x, "No answer from OctoPrint. Try again.");
-            self.toast("Couldn't save to printer.cfg", "bad", why);
-            if (job.done) job.done(false, "Couldn't save to printer.cfg: " + why);
-        })
-            .always(function () { self.tuneDiffBusy(false); });
+            self.tuneDiffBusy(false);
+            self.toast("Nothing was saved", "bad", settingsFail(x, "Couldn't hold the restart queue (no answer from OctoPrint). Try again."));
+        });
     };
 
     self.tuneChip = ko.pureComputed(function () {
@@ -338,7 +375,9 @@ window.KobraTune = function (self, h) {
         });
     };
     self.tuneHold = function () { self.tuneQueue(self.tuneState().held ? "release" : "hold"); };
-    self.tuneRestartNow = function () { self.tuneQueue("now"); };
+    self.tuneRestartNow = function () {
+        self.confirm("Restart Klipper now?", "Klipper restarts to load the saved changes. The heaters and motors switch off.", "Restart now", true, function () { self.tuneQueue("now"); });
+    };
 
     /* ------------------------------ wiring ------------------------------ */
     var baseMessage = self.onDataUpdaterPluginMessage;

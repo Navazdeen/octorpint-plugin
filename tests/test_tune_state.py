@@ -27,3 +27,15 @@ def test_wizard_tokens_not_persisted(tmp_path):
     s = TuneState(str(tmp_path)); s.wizards = {"a": 9e18}; s.save()
     assert s.public()["wizard"] is True
     assert TuneState(str(tmp_path)).wizards == {}
+
+
+def test_last_save_at_persisted(tmp_path):
+    s = TuneState(str(tmp_path)); s.file_changed = True; s.last_save_at = 1234.5; s.save()
+    assert TuneState(str(tmp_path)).last_save_at == 1234.5
+
+
+def test_old_state_file_with_file_changed_gets_a_conservative_save_time(tmp_path):
+    (tmp_path / "tune_state.json").write_text('{"file_changed": true, "saved": {"pa": 0.04}}')
+    import time
+    t0 = time.time()
+    assert TuneState(str(tmp_path)).last_save_at >= t0   # only a Klipper start after now clears it
