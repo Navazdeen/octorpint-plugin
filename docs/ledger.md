@@ -77,3 +77,23 @@ Klipper is deployed while a print is running.
 | D9 | INCIDENT during testing: a palette test sent PURGE_FILAMENT LENGTH=5x to the printer (homed, heated to 210 C, purged at the tower). Heater turned off right after. Tests now run behind a network safety net that blocks every command except RESPOND and server-rejected calls | fixed |
 
 Verification: `tools/shot/verify.js` + `probe8.js` (U1, U3–U12 pass; print-only states simulated in the browser only).
+
+## Live tuning (2026-10-21, branch live-tuning)
+
+| # | Item | Status |
+|---|---|---|
+| L1 | Tune API: knob table in Python (`tuning.KNOBS`) sent via `GET /tune/state`; `POST /tune/save` edits only the live line in the named `printer.cfg` section (never the `#*#` block) | deployed + verified (pytest 85/85, tune.js) |
+| L2 | Restart queue: `SAVE_CONFIG`/`RESTART` once idle, only for changes made here; hold / release / now; state survives an OctoPrint restart | deployed + verified (pytest, tune.js) |
+| L3 | Tune view: sliders for live values (sent on release only), Klipper pushes follow the row, Printer-screen Tune card | deployed + verified (tune.js) |
+| L4 | Save / revert / restart chip | deployed + verified (tune.js) |
+| L5 | Wizard frame + Z offset paper test | deployed + verified (tune.js, commands held by the safety net); on-printer paper test pending: with the user |
+| L6 | PID wizard (inline SVG graph, no chart library) | deployed + verified (tune.js, commands held by the safety net); on-printer PID run pending: with the user |
+| L7 | Rotation distance wizard | deployed + verified (tune.js) |
+| L8 | Review fix: restart blocked during an OctoPrint-streamed pause | deployed + verified (pytest) |
+| L9 | Review fix: wizard cleanup never touches a running print | deployed + verified (tune.js) |
+| L10 | Review fix: per-tab wizard token, so one tab cannot clear another's wizard flag | deployed + verified (tune.js) |
+| L11 | Review fix: PID never queued twice | deployed + verified (tune.js) |
+| L12 | Review fix: extrusion waits for `M400` before the measured length is taken | deployed + verified (tune.js) |
+| L13 | Phone layout at 390x844: `?kui=tune`, open Z offset wizard, Printer-screen Tune card: no horizontal scroll | verified (scrollWidth 390; shots/t10-phone-*.png) |
+
+Verification: pytest 85 passed; `tools/shot/tune.js` 108 PASS / 0 FAIL and `deck.js` 65 PASS / 0 FAIL, both ending "nothing physical was attempted". `verify.js` was not run: it predates the safety net, clicks a gallery image (selects a file on the printer) and sends commands unguarded.
