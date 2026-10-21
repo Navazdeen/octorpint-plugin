@@ -6,12 +6,18 @@
  *   drill   = {holes: [{x, y, d}]}
  *   opts    = {tip, overlap, passes, fill: "hatch"|"rings", holeMin, mirror, rotate: 0|90|180|270, plate: [w, h], sort?}
  *   outline = optional outline Layer; copper outside the board is clipped away (warning "outside")
- * Plan = {strokes: [{pass, kind: "pad"|"trace"|"outline"|"fill", pts, thin?}], warnings: [{code, at, value, text}],
+ * Plan = {strokes: [{pass, kind: "pad"|"trace"|"outline"|"fill", pts, feature, narrow?, warn?}],
+ *         warnings: [{code: "gap"|"thin"|"plate"|"outside"|"ring"|"neck", at, value, text}],
+ *         warningGroups: [{code, value (rounded to 0.05 mm), count, at (first occurrence)}],
  *         stats: {thinnest, narrowestGap, penDownMm, counts: {traces, pads, pours, holes}}, bounds: [0, 0, w, h],
- *         copper: [poly]}
- * Everything in the plan is mirrored (x -> -x), then rotated counter-clockwise, then moved so the board's bounding box
- * starts at (0, 0). A dot is a zero-length stroke (two equal points). "thin" marks strokes of features narrower than the
- * pen: they run on the feature's centre and are the only strokes that may reach closer than r to the copper edge.
+ *         copper: [poly], frame: {mirror, rotate, shift: [x, y]}}
+ * Everything in the plan is mirrored (x -> -x), then rotated counter-clockwise, then moved by -shift so the board's
+ * bounding box starts at (0, 0); toPlate(frame, [x, y]) maps a Gerber point the same way. A dot is a zero-length stroke
+ * (two equal points). feature = index of the layer feature the stroke belongs to. narrow: the feature is narrower than the
+ * pen (by design the ink is wider than the copper; the stroke runs on the feature's middle). warn: the feature has a
+ * warning shown to the user (narrower than tip - 0.05 mm).
+ * Holes leave an open drill-guide dot of diameter holeMin whatever the drill size (spec §3 rule 4 as amended): strokes
+ * keep holeMin/2 + r from the hole centre; a drilled pad with no room for one ring gets a "ring" warning.
  */
 (function (root, factory) {
     "use strict";
@@ -30,6 +36,8 @@
     var COPPER_SAG = 0.002;  // mm: round pads' copper is a polygon around the circle with this chord error
     var RING_ARC = 0.25;     // Clipper units: arc tolerance of inward offsets
     var EPS = 1e-9;
+    var WTOL = 0.05;         // mm: widths within this of the tip are drawn with one stroke and not warned
+    var TRACE_IN = 0.003;    // mm: wide-trace strokes sit this much inside the trace buffer they are clipped to
     var DEFAULTS = { tip: 0.4, overlap: 0.25, passes: 2, fill: "hatch", holeMin: 0.6, mirror: false, rotate: 0, plate: [70, 100], sort: true };
     var GROUPS = ["pad", "trace", "outline", "fill"];
 
@@ -98,14 +106,89 @@
         c.Execute(type, out, CL.PolyFillType.pftNonZero, CL.PolyFillType.pftNonZero);
         return out;
     }
-    // open polylines (mm) clipped by closed paths (Clipper units) -> polylines (mm)
+    // Open polylines are clipped here rather than with Clipper: clipper-lib 6.4.2 can loop forever on repeated points
+    // and reverses a horizontal first edge of an open path. Region = closed paths (Clipper units), non-zero fill.
+    function Region(paths) {
+        var edges = [], box = [Infinity, Infinity, -Infinity, -Infinity];
+        paths.forEach(function (p) {
+            for (var i = 0; i < p.length; i++) {
+                var a = p[i], b = p[(i + 1) % p.length];
+                if (a.X === b.X && a.Y === b.Y) continue;
+                edges.push([a.X / SCALE, a.Y / SCALE, b.X / SCALE, b.Y / SCALE]);
+            }
+        });
+        edges.forEach(function (e) { bboxOf([[e[0], e[1]], [e[2], e[3]]], 0, box); });
+        var span = edges.length ? Math.max(box[2] - box[0], box[3] - box[1], 1e-3) : 1;
+        this.cell = Math.max(0.05, span / Math.max(1, Math.sqrt(edges.length)));
+        this.edges = edges; this.box = box; this.grid = new Grid(this.cell); this.rows = new Map(); this.stamp = 0;
+        this.seen = new Uint32Array(edges.length);
+        var self = this;
+        edges.forEach(function (e, i) {
+            self.grid.add([Math.min(e[0], e[2]), Math.min(e[1], e[3]), Math.max(e[0], e[2]), Math.max(e[1], e[3])], i);
+            for (var r = Math.floor(Math.min(e[1], e[3]) / self.cell); r <= Math.floor(Math.max(e[1], e[3]) / self.cell); r++) {
+                var l = self.rows.get(r); if (!l) self.rows.set(r, l = []); l.push(i);
+            }
+        });
+    }
+    Region.prototype.inside = function (x, y) {
+        if (x < this.box[0] || x > this.box[2] || y < this.box[1] || y > this.box[3]) return false;
+        var l = this.rows.get(Math.floor(y / this.cell)) || [], w = 0, E = this.edges;
+        for (var k = 0; k < l.length; k++) {
+            var e = E[l[k]], c = (e[2] - e[0]) * (y - e[1]) - (x - e[0]) * (e[3] - e[1]);
+            if (e[1] <= y) { if (e[3] > y && c > 0) w++; } else if (e[3] <= y && c < 0) w--;
+        }
+        return w !== 0;
+    };
+    Region.prototype.crossings = function (a, b, ts) {     // parameters t in (0, 1) where a-b crosses an edge
+        var self = this, dx = b[0] - a[0], dy = b[1] - a[1];
+        if (!boxesTouch([Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])], this.box)) return;
+        var stamp = ++this.stamp, c = this.cell;
+        // walk the cells along the segment's bbox only when it is short; long segments use the rows they cross
+        var cand = Math.abs(dx) + Math.abs(dy) < 8 * c ? this.grid.query([Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])])
+            : this.cellsAlong(a, b);
+        cand.forEach(function (i) {
+            if (self.seen[i] === stamp) return;
+            self.seen[i] = stamp;
+            var e = self.edges[i], ex = e[2] - e[0], ey = e[3] - e[1], den = dx * ey - dy * ex;
+            if (Math.abs(den) < 1e-18) return;
+            var t = ((e[0] - a[0]) * ey - (e[1] - a[1]) * ex) / den, u = ((e[0] - a[0]) * dy - (e[1] - a[1]) * dx) / den;
+            if (t > 0 && t < 1 && u >= 0 && u <= 1) ts.push(t);
+        });
+    };
+    Region.prototype.cellsAlong = function (a, b) {
+        var c = this.cell, n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / c) + 1, out = [], map = this.grid.map, grid = this.grid;
+        for (var k = 0; k <= n; k++) {
+            var x = a[0] + (b[0] - a[0]) * k / n, y = a[1] + (b[1] - a[1]) * k / n, gx = Math.floor(x / c), gy = Math.floor(y / c);
+            for (var i = -1; i <= 1; i++) for (var j = -1; j <= 1; j++) { var l = map.get(grid.key(gx + i, gy + j)); if (l) out.push.apply(out, l); }
+        }
+        return out;
+    };
+    var regionCache = new WeakMap();
+    function regionOf(paths) { var r = regionCache.get(paths); if (!r) regionCache.set(paths, r = new Region(paths)); return r; }
+
+    // open polylines (mm) clipped by closed paths (Clipper units): ctIntersection keeps the inside, ctDifference the outside
     function clipLines(lines, clip, type) {
-        var c = new CL.Clipper(), tree = new CL.PolyTree(), any = false;
-        lines.forEach(function (l) { var q = toCOpen(l); if (q.length >= 2) { c.AddPath(q, CL.PolyType.ptSubject, false); any = true; } });
-        if (!any) return [];
-        if (clip.length) c.AddPaths(clip, CL.PolyType.ptClip, true);
-        c.Execute(type, tree, CL.PolyFillType.pftNonZero, CL.PolyFillType.pftNonZero);
-        return CL.Clipper.OpenPathsFromPolyTree(tree).map(fromC).filter(function (l) { return l.length >= 2; });
+        var reg = regionOf(clip), keepIn = type === CL.ClipType.ctIntersection, out = [];
+        lines.forEach(function (pts) {
+            var cur = null;
+            for (var i = 1; i < pts.length; i++) {
+                var a = pts[i - 1], b = pts[i];
+                if (dist(a, b) < 1e-9) continue;
+                var ts = [0, 1];
+                reg.crossings(a, b, ts);
+                ts.sort(function (x, y) { return x - y; });
+                for (var k = 1; k < ts.length; k++) {
+                    var t0 = ts[k - 1], t1 = ts[k];
+                    if (t1 - t0 < 1e-12) continue;
+                    var tm = (t0 + t1) / 2;
+                    if (reg.inside(a[0] + (b[0] - a[0]) * tm, a[1] + (b[1] - a[1]) * tm) !== keepIn) { cur = null; continue; }
+                    var p0 = [a[0] + (b[0] - a[0]) * t0, a[1] + (b[1] - a[1]) * t0], p1 = [a[0] + (b[0] - a[0]) * t1, a[1] + (b[1] - a[1]) * t1];
+                    if (cur && dist(cur[cur.length - 1], p0) < 1e-9) cur.push(p1);
+                    else { cur = [p0, p1]; out.push(cur); }
+                }
+            }
+        });
+        return out.filter(function (l) { return length(l) > 1e-6; });
     }
     function area(paths) { var a = 0; paths.forEach(function (p) { a += CL.Clipper.Area(p); }); return a / (SCALE * SCALE); }
     function inside(paths, pt) {     // non-zero membership; on the edge counts as inside
@@ -153,6 +236,31 @@
     }
     function tPoly(T, poly, mirror) { var o = poly.map(T); if (mirror) o.reverse(); return o; }
 
+    // true minimum width of a polygon (rotating calipers on its convex hull) and its long axis:
+    // {w, u: unit long axis, n: unit normal, along: [min, max] on u, across: [min, max] on n}
+    function caliper(poly) {
+        var pts = poly.slice().sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; }), lo = [], hi = [];
+        function cr(o, a, b) { return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]); }
+        pts.forEach(function (p) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], p) <= 0) lo.pop(); lo.push(p); });
+        for (var i = pts.length - 1; i >= 0; i--) { var p = pts[i]; while (hi.length >= 2 && cr(hi[hi.length - 2], hi[hi.length - 1], p) <= 0) hi.pop(); hi.push(p); }
+        var hull = lo.slice(0, -1).concat(hi.slice(0, -1)), best = null;
+        function span(u) {
+            var n = [-u[1], u[0]], a = [Infinity, -Infinity], c = [Infinity, -Infinity];
+            hull.forEach(function (q) {
+                var t = q[0] * u[0] + q[1] * u[1], v = q[0] * n[0] + q[1] * n[1];
+                if (t < a[0]) a[0] = t; if (t > a[1]) a[1] = t; if (v < c[0]) c[0] = v; if (v > c[1]) c[1] = v;
+            });
+            return { w: c[1] - c[0], u: u, n: n, along: a, across: c };
+        }
+        for (var j = 0; j < hull.length; j++) {
+            var a = hull[j], b = hull[(j + 1) % hull.length], l = dist(a, b);
+            if (l < 1e-9) continue;
+            var sp = span([(b[0] - a[0]) / l, (b[1] - a[1]) / l]);
+            if (!best || sp.w < best.w - 1e-12) best = sp;
+        }
+        return best || span([1, 0]);
+    }
+
     // Layer features -> internal records in the plate frame (before the final shift)
     function records(features, T, mirror, hairlines) {   // hairlines: keep zero-width traces (outline layers)
         var out = [];
@@ -164,9 +272,9 @@
                 if (path.length === 1) out.push({ kind: "pad", fid: i, from: "trace", round: true, center: path[0], D: f.width, w: f.width, poly: null });
                 else out.push({ kind: "trace", fid: i, w: f.width || 0, path: path });
             } else if (f.kind === "pad") {
-                var poly = tPoly(T, f.poly, mirror), bb = bboxOf(poly);
+                var poly = tPoly(T, f.poly, mirror);
                 out.push({ kind: "pad", fid: i, round: !!f.round, center: T(f.center), D: f.round ? f.size[0] : 0, poly: poly, hole: f.hole || 0,
-                    dims: [bb[2] - bb[0], bb[3] - bb[1]] });
+                    cal: caliper(poly) });
             } else if (f.kind === "region") {
                 out.push({ kind: "region", fid: i, outer: tPoly(T, f.outer, mirror), holes: (f.holes || []).map(function (h) { return tPoly(T, h, mirror); }) });
             }
@@ -207,15 +315,22 @@
         // stroke the lines, keep the outer edge of every closed loop, then come back to the centreline
         var sol = new CL.Paths();
         co.Execute(sol, wmax / 2 * SCALE);
-        var tree = bool(CL.ClipType.ctUnion, sol, null, true), loops = [];
-        tree.Childs().forEach(function (n) {
-            var closed = n.Childs().some(function (h) { return Math.abs(CL.Clipper.Area(h.Contour())) / (SCALE * SCALE) > 1; });
-            if (closed) loops.push(n.Contour());
-        });
-        var filled = loops.length ? offset(loops, -wmax / 2) : [];
+        // closed loops nest: the board, cutouts inside it, islands inside a cutout, ... (even depth adds, odd removes)
+        var tree = bool(CL.ClipType.ctUnion, sol, null, true), add = [], cut = [];
+        (function walk(nodes, depth) {
+            nodes.forEach(function (n) {
+                if (n.IsHole()) { walk(n.Childs(), depth); return; }
+                var closed = n.Childs().some(function (h) { return Math.abs(CL.Clipper.Area(h.Contour())) / (SCALE * SCALE) > 1; });
+                if (closed) (depth % 2 ? cut : add).push(n.Contour());
+                n.Childs().forEach(function (h) { walk(h.Childs(), closed ? depth + 1 : depth); });
+            });
+        })(tree.Childs(), 0);
+        var filled = add.length ? offset(add, -wmax / 2) : [];
         if (fills.length) filled = bool(CL.ClipType.ctUnion, filled.concat(fills), null);
+        var outer = filled;
+        if (cut.length && filled.length) filled = bool(CL.ClipType.ctDifference, filled, offset(cut, -wmax / 2));
         if (!filled.length) return null;
-        return { paths: filled, box: box };
+        return { paths: filled, outer: outer, box: box };
     }
 
     /* ------------------------------ per-feature strokes ------------------------------ */
@@ -255,9 +370,9 @@
     }
 
     function traceStrokes(rec, P) {
-        var w = rec.w, path = rec.path, thin = w < P.tip - EPS;
-        var L = w / 2 - P.r - NU;
-        if (w <= P.tip + EPS || L <= 0) return [{ kind: "trace", pts: path.map(function (p) { return p.slice(); }), thin: thin }];
+        var w = rec.w, path = rec.path, narrow = w < P.tip - EPS;
+        var L = w / 2 - P.r - TRACE_IN;
+        if (w <= P.tip + WTOL + EPS || L <= 0) return [{ kind: "trace", pts: path.map(function (p) { return p.slice(); }), narrow: narrow }];
         var n = Math.ceil((w - P.tip) / P.s - EPS) + 1, out = [];
         var open = !same(path[0], path[path.length - 1]);
         var d0 = [path[1][0] - path[0][0], path[1][1] - path[0][1]], l0 = Math.hypot(d0[0], d0[1]);
@@ -269,9 +384,13 @@
                 pts.unshift([pts[0][0] - e * d0[0] / l0, pts[0][1] - e * d0[1] / l0]);
                 pts.push([pts[pts.length - 1][0] + e * d1[0] / l1, pts[pts.length - 1][1] + e * d1[1] / l1]);
             }
-            out.push({ kind: "trace", pts: pts, thin: false });
+            out.push(pts);
         }
-        return out;
+        // inner mitres at short zig-zags can overshoot: clip every line to the trace's own buffer (copper - r)
+        var co = new CL.ClipperOffset(2, RING_ARC), buf = new CL.Paths();
+        co.AddPath(toCOpen(path), CL.JoinType.jtRound, CL.EndType.etOpenRound);
+        co.Execute(buf, (w / 2 - P.r - NU) * SCALE);
+        return clipLines(out, buf, CL.ClipType.ctIntersection).map(function (l) { return { kind: "trace", pts: l, narrow: false }; });
     }
 
     // inward rings of a shape (Clipper paths) at depth d0, d0 + s, ...; up to max rings; when the shape runs out before
@@ -295,32 +414,32 @@
         for (var i = 0; i < 10; i++) { var mid = (lo + hi) / 2; if (offset(paths, -mid).length) lo = mid; else hi = mid; }
         return lo;
     }
-    function ringStrokes(ringPaths, kind, thin) {
-        return ringPaths.map(function (p) { return { kind: kind, pts: closeRing(fromC(p)), thin: !!thin }; });
+    function ringStrokes(ringPaths, kind, narrow) {
+        return ringPaths.map(function (p) { return { kind: kind, pts: closeRing(fromC(p)), narrow: !!narrow }; });
     }
 
     function padStrokes(rec, P, holeR) {
         if (rec.round) {
             var R = rec.D / 2, c = rec.center;
-            if (rec.D <= 1.5 * P.tip + EPS) return [{ kind: "pad", pts: [c.slice(), c.slice()], thin: rec.D < P.tip - EPS }];
+            if (rec.D <= 1.5 * P.tip + EPS) return [{ kind: "pad", pts: [c.slice(), c.slice()], narrow: rec.D < P.tip - EPS }];
             var b = R - P.r - NU, a = holeR > 0 ? holeR - HOLE_TOL / 1.5 : P.r;
-            if (b < a) return holeR > 0 ? [] : [{ kind: "pad", pts: closeRing(circle(c, b)), thin: false }];
+            if (b < a) return holeR > 0 ? [] : [{ kind: "pad", pts: closeRing(circle(c, b)), narrow: false }];
             var d = b - a, n = d < 0.01 ? 1 : Math.ceil(d / P.s - EPS) + 1, out = [];
             for (var k = 0; k < n; k++) {
                 var rho = n === 1 ? b : b - d * k / (n - 1);
-                out.push({ kind: "pad", pts: rho < 1e-4 ? [c.slice(), c.slice()] : closeRing(circle(c, rho)), thin: false });
+                out.push({ kind: "pad", pts: rho < 1e-4 ? [c.slice(), c.slice()] : closeRing(circle(c, rho)), narrow: false });
             }
             return out;
         }
-        var poly = [toC(rec.poly)], w = rec.dims[0], h = rec.dims[1], mn = Math.min(w, h);
-        if (mn <= 1.5 * P.tip + EPS) {
-            var bb = bboxOf(rec.poly), cx = (bb[0] + bb[2]) / 2, cy = (bb[1] + bb[3]) / 2;
-            var line = w >= h ? [[bb[0] - 1, cy], [bb[2] + 1, cy]] : [[cx, bb[1] - 1], [cx, bb[3] + 1]];
+        var poly = [toC(rec.poly)], cal = rec.cal, mn = cal.w;
+        if (mn <= 1.5 * P.tip + EPS) {            // one stroke along the long axis, through the middle of the short one
+            var u = cal.u, nn = cal.n, t = (cal.across[0] + cal.across[1]) / 2;
+            function at(v) { return [u[0] * v + nn[0] * t, u[1] * v + nn[1] * t]; }
+            var line = [at(cal.along[0] - 1), at(cal.along[1] + 1)];
             var inner = offset(poly, -(P.r + NU)), got = inner.length ? clipLines([line], inner, CL.ClipType.ctIntersection) : [];
-            if (got.length) return got.map(function (l) { return { kind: "pad", pts: l, thin: false }; });
-            var half = Math.max(0, (Math.max(w, h) - mn) / 2);
-            var pts = w >= h ? [[cx - half, cy], [cx + half, cy]] : [[cx, cy - half], [cx, cy + half]];
-            return [{ kind: "pad", pts: pts, thin: mn < P.tip - EPS }];
+            if (got.length) return got.map(function (l) { return { kind: "pad", pts: l, narrow: false }; });
+            var mid = (cal.along[0] + cal.along[1]) / 2, half = Math.max(0, (cal.along[1] - cal.along[0] - mn) / 2);
+            return [{ kind: "pad", pts: [at(mid - half), at(mid + half)], narrow: true }];
         }
         return ringStrokes(rings(poly, P.r + NU, Infinity, P).rings.reduce(function (a, r) { return a.concat(r); }, []), "pad");
     }
@@ -332,14 +451,31 @@
         if (!first.length) {                     // narrower than the pen: one loop around its middle
             var D = maxDepth(paths, P.r + NU);
             var core = offset(paths, -Math.max(0, D - 0.002));
-            return { strokes: ringStrokes(core, "outline", 2 * D < P.tip - EPS), hatch: null, width: 2 * D };
+            return { strokes: ringStrokes(core, "outline", true), hatch: null, width: 2 * D, necks: [] };
         }
         var hatchMode = P.fill !== "rings";
         var rr = rings(paths, P.r + NU, hatchMode ? 2 : Infinity, P), out = [];
         rr.rings.forEach(function (ring, i) { out = out.concat(ringStrokes(ring, i < 2 ? "outline" : "fill")); });
         var hatch = null;
         if (hatchMode && rr.rings.length === 2 && rr.depth > P.r + NU) hatch = rr.rings[1];
-        return { strokes: out, hatch: hatch, width: null };
+        return { strokes: out, hatch: hatch, width: null, necks: necks(first) };
+    }
+    // the pour shrunk by r fell apart: a neck narrower than the pen is left without ink between the pieces.
+    // -> [{at, d}] one per piece beyond the first (nearest pieces first, as a spanning tree)
+    function necks(shrunk) {
+        var pieces = shrunk.filter(function (p) { return CL.Clipper.Orientation(p); }).map(fromC);
+        if (pieces.length < 2) return [];
+        var edges = [];
+        for (var i = 0; i < pieces.length; i++) for (var j = i + 1; j < pieces.length; j++) {
+            var best = [Infinity];
+            pieces[i].forEach(function (a) { pieces[j].forEach(function (b) { var d = dist(a, b); if (d < best[0]) best = [d, a, b]; }); });
+            edges.push({ i: i, j: j, d: best[0], at: [(best[1][0] + best[2][0]) / 2, (best[1][1] + best[2][1]) / 2] });
+        }
+        edges.sort(function (a, b) { return a.d - b.d; });
+        var group = pieces.map(function (_, i) { return i; }), out = [];
+        function root(i) { while (group[i] !== i) i = group[i]; return i; }
+        edges.forEach(function (e) { var a = root(e.i), b = root(e.j); if (a !== b) { group[a] = b; out.push(e); } });
+        return out;
     }
 
     function hatchLines(clip, angleDeg, phase, P) {
@@ -354,7 +490,7 @@
             var t = k * P.s + phase;
             lines.push([[t * n[0] + (umin - 1) * u[0], t * n[1] + (umin - 1) * u[1]], [t * n[0] + (umax + 1) * u[0], t * n[1] + (umax + 1) * u[1]]]);
         }
-        return clipLines(lines, clip, CL.ClipType.ctIntersection).map(function (l) { return { kind: "fill", pts: l, thin: false }; });
+        return clipLines(lines, clip, CL.ClipType.ctIntersection).map(function (l) { return { kind: "fill", pts: l, narrow: false }; });
     }
 
     /* ------------------------------ gaps between separate copper ------------------------------ */
@@ -490,10 +626,11 @@
                     pts = pts.slice(bi, m).concat(pts.slice(0, bi + 1));
                 } else if (hit.v !== 0) pts = pts.slice().reverse();
                 var gap = dist(cur, pts[0]);
-                if (prev && gap < P.s - 1e-6 && prev.thin === s.thin && (prev.fid === s.fid || gap < 0.001) && !hitsHole(cur, pts[0], holeGrid)) {
+                if (prev && gap < P.s - 1e-6 && prev.narrow === s.narrow && (prev.fid === s.fid || (gap < 0.001 && !s.narrow)) &&
+                    !hitsHole(cur, pts[0], holeGrid)) {
                     prev.pts = prev.pts.concat(same(cur, pts[0]) ? pts.slice(1) : pts);
                 } else {
-                    prev = { pass: s.pass, kind: s.kind, pts: pts.slice(), thin: s.thin, fid: s.fid };
+                    prev = { pass: s.pass, kind: s.kind, pts: pts.slice(), narrow: s.narrow, fid: s.fid };
                     out.push(prev);
                 }
                 cur = pts[pts.length - 1];
@@ -580,19 +717,22 @@
         var holes = [];
         var src = drill && drill.holes && drill.holes.length ? drill.holes.map(function (h) { return { c: T([h.x, h.y]), d: h.d }; })
             : recs.filter(function (r) { return r.kind === "pad" && r.hole > 0; }).map(function (r) { return { c: r.center, d: r.hole }; });
-        src.forEach(function (h) {
-            var R = Math.max(h.d, P.holeMin) / 2 + P.r;
+        src.forEach(function (h) {          // a drill-guide dot of holeMin stays open whatever the drill size
+            var R = P.holeMin / 2 + P.r;
             holes.push({ c: h.c, R: R, cut: R - HOLE_TOL, poly: toC(circle(h.c, R - HOLE_TOL, true)) });
         });
         var holeGrid = new Grid(5);
         holes.forEach(function (h) { holeGrid.add(bboxOf([h.c], h.R), h); });
-        var holesOnBoard = board ? holes.filter(function (h) { return inside(board.paths, h.c); }).length : holes.length;
+        var holesOnBoard = board ? holes.filter(function (h) { return inside(board.outer, h.c); }).length : holes.length;   // holes in cutouts count too
         /* strokes per feature (the same in every pass, except the hatch) */
-        var thinnest = null;
+        var thinnest = null, warned = new Set();
         function noteWidth(r, w, at, what) {
             if (thinnest === null || w < thinnest) thinnest = w;
-            if (w < P.tip - EPS) warnings.push({ code: "thin", at: at, value: Math.round(w * 1000) / 1000,
-                text: what + " is " + fmtVs(w, P.tip) + " mm wide, narrower than the " + fmt(P.tip) + " mm pen" });
+            if (w < P.tip - WTOL - EPS) {
+                warned.add(r.fid);
+                warnings.push({ code: "thin", at: at, value: Math.round(w * 1000) / 1000,
+                    text: what + " is " + fmtVs(w, P.tip) + " mm wide, narrower than the " + fmt(P.tip) + " mm pen" });
+            }
         }
         kept.forEach(function (r) {
             if (r.kind === "trace") {
@@ -602,13 +742,18 @@
             } else if (r.kind === "pad") {
                 var hr = 0;
                 holeGrid.query(bboxOf([r.center], 0.05)).forEach(function (h) { if (dist(h.c, r.center) < 0.05) hr = Math.max(hr, h.R); });
-                noteWidth(r, r.round ? r.D : Math.min(r.dims[0], r.dims[1]), r.center.slice(), r.from === "trace" ? "Trace" : "Pad");
+                noteWidth(r, r.round ? r.D : r.cal.w, r.center.slice(), r.from === "trace" ? "Trace" : "Pad");
+                r.hr = hr;
                 r.strokes = padStrokes(r, P, hr);
                 if (r.from === "trace") r.strokes.forEach(function (st) { st.kind = "trace"; });   // a zero-length trace is drawn like a round pad
             } else {
                 var rs = regionStrokes(r, P);
                 if (rs.width !== null) { var bb = bboxOf(r.outer); noteWidth(r, rs.width, [(bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2], "Copper area"); }
                 r.strokes = rs.strokes; r.hatch = rs.hatch;
+                rs.necks.forEach(function (n) {
+                    warnings.push({ code: "neck", at: n.at, value: Math.round(n.d * 1000) / 1000,
+                        text: "Copper narrows below the " + fmt(P.tip) + " mm pen here and is left without ink; the copper may etch through" });
+                });
             }
         });
         /* holes and the board edge: clip the strokes that reach them (rule 4, outline ruling) */
@@ -634,8 +779,8 @@
                 var hs = near.filter(function (h) { return reaches(s.pts, h); });
                 if (!hs.length && !r.edge) { out.push(s); return; }
                 hs.forEach(function (h) { hit.add(h); });
-                var g = s.kind + (s.thin ? "/thin" : "");
-                (groups[g] = groups[g] || { kind: s.kind, thin: s.thin, lines: [] }).lines.push(s.pts);
+                var g = s.kind + (s.narrow ? "/narrow" : "");
+                (groups[g] = groups[g] || { kind: s.kind, narrow: s.narrow, lines: [] }).lines.push(s.pts);
             });
             var keys = Object.keys(groups);
             if (!keys.length) return out;
@@ -644,18 +789,25 @@
             else { type = CL.ClipType.ctDifference; clip = polys; }
             keys.forEach(function (g) {
                 var G = groups[g];
-                clipLines(G.lines, clip, type).forEach(function (l) { out.push({ kind: G.kind, pts: l, thin: G.thin }); });
+                clipLines(G.lines, clip, type).forEach(function (l) { out.push({ kind: G.kind, pts: l, narrow: G.narrow }); });
             });
             return out;
         }
         var all = [];
-        kept.forEach(function (r) { r.strokes = cutStrokes(r, r.strokes); });
+        kept.forEach(function (r) {
+            r.strokes = cutStrokes(r, r.strokes);
+            if (r.kind === "pad" && r.hr > 0 && !r.strokes.length) {     // no room for one ring between the dot and the edge
+                var ring = (r.round ? r.D : r.cal.w) / 2 - P.holeMin / 2;
+                warnings.push({ code: "ring", at: r.center.slice(), value: Math.round(Math.max(0, ring) * 1000) / 1000,
+                    text: "Annular ring too small for the pen: " + fmt(Math.max(0, ring)) + " mm around the drill guide, the pen needs " + fmt(P.tip) + " mm" });
+            }
+        });
         for (var pass = 1; pass <= P.passes; pass++) {
             var angle = pass % 2 ? 45 : 135, phase = pass > 2 ? P.s / 2 : 0;
             kept.forEach(function (r) {
-                r.strokes.forEach(function (s) { all.push({ pass: pass, kind: s.kind, pts: s.pts, thin: s.thin, fid: r.fid }); });
+                r.strokes.forEach(function (s) { all.push({ pass: pass, kind: s.kind, pts: s.pts, narrow: !!s.narrow, fid: r.fid }); });
                 if (r.hatch) cutStrokes(r, hatchLines(r.hatch, angle, phase, P)).forEach(function (s) {
-                    all.push({ pass: pass, kind: "fill", pts: s.pts, thin: false, fid: r.fid });
+                    all.push({ pass: pass, kind: "fill", pts: s.pts, narrow: false, fid: r.fid });
                 });
             });
         }
@@ -686,16 +838,24 @@
         var ordered = P.sort === false ? all : order(all, P, holes.length ? holeGrid : null, [sx, sy]);
         var penDown = 0;
         var strokes = ordered.map(function (s) {
-            var o = { pass: s.pass, kind: s.kind, pts: s.pts.map(sh) };
-            if (s.thin) o.thin = true;
+            var o = { pass: s.pass, kind: s.kind, pts: s.pts.map(sh), feature: s.fid };
+            if (s.narrow) o.narrow = true;
+            if (warned.has(s.fid)) o.warn = true;
             penDown += length(s.pts);
             return o;
         });
         warnings.forEach(function (w) { if (w.code !== "plate") w.at = sh(w.at); });
+        var groups = new Map(), warningGroups = [];
+        warnings.forEach(function (w) {
+            var v = Math.round(w.value / 0.05) * 0.05, key = w.code + "|" + v.toFixed(2), g = groups.get(key);
+            if (!g) { groups.set(key, g = { code: w.code, value: Math.round(v * 100) / 100, count: 0, at: w.at.slice() }); warningGroups.push(g); }
+            g.count++;
+        });
 
         return {
             strokes: strokes,
             warnings: warnings,
+            warningGroups: warningGroups,
             stats: {
                 thinnest: thinnest,
                 narrowestGap: narrowest,
@@ -709,8 +869,12 @@
             },
             bounds: [0, 0, W, H],
             copper: CL.Clipper.PolyTreeToPaths(copperTree).map(function (p) { return fromC(p).map(sh); }),
+            frame: { mirror: mirror, rotate: P.rotate, shift: [sx, sy] },
         };
     }
 
-    return { plan: plan, travel: travel, length: length, DEFAULTS: DEFAULTS };
+    // a Gerber point (mm) in a plan's coordinates
+    function toPlate(frame, p) { var q = transformer(!!frame.mirror, frame.rotate)(p); return [q[0] - frame.shift[0], q[1] - frame.shift[1]]; }
+
+    return { plan: plan, travel: travel, length: length, toPlate: toPlate, DEFAULTS: DEFAULTS };
 });
