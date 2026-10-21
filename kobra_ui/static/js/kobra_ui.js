@@ -295,13 +295,15 @@ $(function () {
             if (run.after) run.after(false);
         };
         self.newRunId = function () { return "r" + (++runSeq) + "-" + Date.now().toString(36); };
-        self.gcode = function (cmd) {
-            var id = self.newRunId(), run = self.runFeedback(id, cmd);
+        // after(ok) runs once Klipper has answered (ok false: it refused the command); on the OctoPrint fallback right away
+        self.gcode = function (cmd, after) {
+            var id = self.newRunId(), run = self.runFeedback(id, cmd, after);
             OctoPrint.simpleApiCommand(PLUGIN, "run", { script: cmd, id: id }).fail(function () {
                 // no socket path (Klipper's API socket missing): send through OctoPrint, without a completion signal
                 delete runs[id]; setBusy(run.btn, false);
                 OctoPrint.control.sendGcode(cmd);
                 if (run.toast) self.toastSet(run.toast, "Sent " + cmd.split(/\s/)[0], "info", "Watch the console for the result.");
+                if (after) after(true);
             });
         };
         function finishRun(r) {
@@ -741,7 +743,7 @@ $(function () {
         /* ====================== routing ============================= */
         self.route = ko.observable("printer");
         // OctoPrint owns location.hash for its tabs, so the app routes on ?kui=<view>[&cfg=<file>]
-        var ROUTES = ["printer", "macros", "files", "mesh", "klipper", "editor"];
+        var ROUTES = ["printer", "macros", "tune", "files", "mesh", "klipper", "editor"];
         function readUrl() {
             var q = new URLSearchParams(window.location.search);
             var r = q.get("kui");
@@ -784,7 +786,7 @@ $(function () {
             self.showTop(false);
             if (r === "mesh") setTimeout(function () { self.drawMesh3d(true); }, 50);
             if (r === "klipper" || r === "editor") self.refreshExtras();
-            document.title = { printer: "Kobra 2 Neo", files: "Files", mesh: "Bed mesh", klipper: "Klipper", editor: self.edName() }[r] + " · OctoPrint";
+            document.title = { printer: "Kobra 2 Neo", macros: "Macros", tune: "Tune", files: "Files", mesh: "Bed mesh", klipper: "Klipper", editor: self.edName() }[r] + " · OctoPrint";
         });
 
         /* ====================== files =============================== */
@@ -1850,6 +1852,8 @@ $(function () {
         };
         // macro deck, quick macros and the Ctrl+K palette live in kobra_deck.js
         if (window.KobraDeck) window.KobraDeck(self, { PLUGIN: PLUGIN, store: store, esc: esc, num: num, k: k, schedulePack: schedulePack });
+        // live tuning sliders live in kobra_tune.js
+        if (window.KobraTune) window.KobraTune(self, { PLUGIN: PLUGIN, store: store, esc: esc, num: num, k: k, schedulePack: schedulePack });
     }
 
     OCTOPRINT_VIEWMODELS.push({

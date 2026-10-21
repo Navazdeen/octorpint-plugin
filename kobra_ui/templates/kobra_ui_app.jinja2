@@ -26,12 +26,30 @@ try { if (window.localStorage.getItem("kobra_ui.classic") !== "1") document.docu
   <button class="estop" aria-label="Emergency stop: halts the printer immediately" data-bind="click: emergencyStop"><i class="fa-solid fa-hand"></i><span class="lbl">Emergency stop</span></button>
 </script>
 
+<script type="text/html" id="kui-knob">
+  <div class="knob" data-bind="attr: { 'data-key': key }, css: { 'is-changed': changed(), 'is-off': !!$root.tuneBlock(), 'is-drag': dragging() }">
+    <span class="kname"><span data-bind="text: label"></span><small data-bind="text: cmdName, attr: { title: title }"></small></span>
+    <div class="kctl">
+      <div class="ktrack" data-bind="event: { pointerdown: $root.tuneDown }">
+        <span class="krail"></span><span class="kfill" data-bind="style: { transform: fillStyle() }"></span>
+        <span class="ktick" data-bind="visible: tickLeft() !== null, style: { left: tickLeft() }, attr: { 'data-l': tickLabel() }"></span>
+        <span class="kmove"><span class="kpos" data-bind="style: { transform: thumbStyle() }"><span class="kthumb" role="slider" data-bind="visible: value() !== null, attr: { 'aria-label': label, 'aria-valuemin': min, 'aria-valuemax': max, 'aria-valuenow': value(), 'aria-valuetext': valueAria(), 'aria-disabled': $root.tuneBlock() ? 'true' : null, tabindex: $root.tuneBlock() ? -1 : 0 }, event: { keydown: $root.tuneKey }"></span></span></span>
+      </div>
+      <div class="ksteps" data-bind="foreach: stepButtons">
+        <button type="button" data-bind="text: label, attr: { 'data-d': d, 'aria-label': aria }, enable: !$root.tuneBlock(), click: function () { $root.tuneStep($parent, $data) }"></button>
+      </div>
+    </div>
+    <span class="kval num" data-bind="text: valueText()"></span>
+  </div>
+</script>
+
 <div id="kui">
   <div class="app">
     <nav class="rail" aria-label="Main">
       <div class="mark" aria-hidden="true">K2</div>
       <a href="?kui=printer" data-bind="click: nav, attr: { 'aria-current': route() === 'printer' ? 'page' : null }"><i class="fa-solid fa-print"></i>Printer</a>
       <a href="?kui=macros" data-bind="click: nav, attr: { 'aria-current': route() === 'macros' ? 'page' : null }"><i class="fa-solid fa-table-cells-large"></i>Macros</a>
+      <a href="?kui=tune" data-bind="click: nav, attr: { 'aria-current': route() === 'tune' ? 'page' : null }"><i class="fa-solid fa-sliders"></i>Tune</a>
       <a href="?kui=files" data-bind="click: nav, attr: { 'aria-current': route() === 'files' ? 'page' : null }"><i class="fa-regular fa-folder-open"></i>Files</a>
       <a href="?kui=mesh" data-bind="click: nav, attr: { 'aria-current': route() === 'mesh' ? 'page' : null }"><i class="fa-solid fa-chart-area"></i>Mesh</a>
       <a href="?kui=klipper" data-bind="click: nav, attr: { 'aria-current': (route() === 'klipper' || route() === 'editor') ? 'page' : null }"><i class="fa-solid fa-microchip"></i>Klipper</a>
@@ -170,6 +188,12 @@ try { if (window.localStorage.getItem("kobra_ui.classic") !== "1") document.docu
               </div>
               <div class="armed" data-bind="visible: armedText()"><i class="fa-regular fa-bell"></i><span data-bind="html: armedText()"></span><button class="iconbtn sm" aria-label="Clear the armed pause" data-bind="click: clearPauseLayer"><i class="fa-solid fa-xmark"></i></button></div>
             </div>
+          </section>
+
+          <section class="card" id="kui-tunecard" aria-labelledby="kui-h-tunecard" data-bind="visible: tuneCardVisible()">
+            <h2 id="kui-h-tunecard">Tune <a class="aside" href="?kui=tune" data-bind="click: nav">More</a></h2>
+            <p class="kblock" data-bind="visible: tuneBlock(), text: tuneBlock() + '. The sliders work again once it is ready.'"></p>
+            <div class="knobs" data-bind="template: { name: 'kui-knob', foreach: tunePrintRows }"></div>
           </section>
 
           <section class="card" id="kui-quick" aria-labelledby="kui-h-quick" data-bind="visible: quickItems().length">
@@ -362,6 +386,27 @@ try { if (window.localStorage.getItem("kobra_ui.classic") !== "1") document.docu
               </div>
               </div>
               <!-- /ko -->
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= TUNE ================= -->
+      <section id="kui-tune" data-bind="visible: route() === 'tune'" aria-labelledby="kui-h1-tune">
+        <header class="top"><h1 id="kui-h1-tune">Tune</h1><span class="finding" data-bind="html: tuneFinding()"></span>
+          <div class="right" data-bind="template: { name: 'kui-topright' }"></div></header>
+        <div class="view">
+          <div class="tunewrap">
+            <section class="card" aria-labelledby="kui-h-live">
+              <h2 id="kui-h-live">Live tuning <span class="aside"><span class="state" data-bind="text: tuneAside(), css: { warn: isPrinting() || isPaused() }"></span></span></h2>
+              <p id="kui-tune-block" class="kblock" data-bind="visible: tuneBlock(), text: tuneBlock() + '. The sliders work again once it is ready.'"></p>
+              <p class="empty" data-bind="visible: !tuneKnobs().length, text: tuneError() || 'Reading the tuning values…'"></p>
+              <div id="kui-tune-knobs" class="knobs" data-bind="template: { name: 'kui-knob', foreach: tuneKnobs }"></div>
+              <p class="note">Changes apply as soon as you let go of a slider or press a step, and last until Klipper restarts. Speed and flow are for the current print only.</p>
+            </section>
+            <section class="card" id="kui-tune-wiz" aria-labelledby="kui-h-cal">
+              <h2 id="kui-h-cal">Calibrate</h2>
+              <p class="empty">Guided calibrations for Z offset, pressure advance, PID and rotation distance will show here.</p>
             </section>
           </div>
         </div>

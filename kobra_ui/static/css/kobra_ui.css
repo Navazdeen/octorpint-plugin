@@ -730,3 +730,49 @@ html.kui-on #offline_overlay .hero-unit p strong, html.kui-on #offline_overlay .
 html.kui-on #offline_overlay .hero-unit p:last-child, html.kui-on #reloadui_overlay .hero-unit p:last-child { margin: 0; }
 html.kui-on #offline_overlay .btn, html.kui-on #reloadui_overlay .btn { height: 34px; padding: 0 16px; border-radius: 999px; border: 0; background: #fff; color: #111; font: 500 13px var(--font); text-shadow: none; box-shadow: none; display: inline-flex; align-items: center; gap: 8px; background-image: none; }
 html.kui-on #offline_overlay .btn:hover, html.kui-on #reloadui_overlay .btn:hover { background: #e6e6e8; }
+
+/* ---------- Tune: live sliders (Tune view and the Printer screen's Tune card) ---------- */
+#kui .tunewrap { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: var(--gap); align-items: start; }
+#kui .knob { display: grid; grid-template-columns: 164px minmax(0, 1fr) 92px; gap: 6px 16px; align-items: center; padding: 12px 0; }
+#kui .knob + .knob { border-top: 1px solid var(--rule); }
+#kui .knob .kname { font-size: 13px; min-width: 0; align-self: start; padding-top: 2px; }
+#kui .knob .kname small { display: block; color: var(--muted); font: 11.5px/16px var(--mono); overflow-wrap: anywhere; }
+#kui .knob .kval { text-align: right; font: 500 17px var(--mono); white-space: nowrap; align-self: start; padding-top: 2px; transition: color .2s cubic-bezier(.2,.8,.2,1); }
+#kui .knob.is-changed .kval { color: var(--accent-ink); }
+#kui .knob .kctl { min-width: 0; }
+#kui .ktrack { position: relative; height: 26px; cursor: pointer; touch-action: pan-y; -webkit-user-select: none; user-select: none; margin-bottom: 12px; }
+#kui .ktrack .krail { position: absolute; left: 0; right: 0; top: 12px; height: 2px; background: #2a2930; border-radius: 2px; }
+#kui .ktrack .kfill { position: absolute; left: 0; right: 0; top: 12px; height: 2px; background: var(--accent); border-radius: 2px; transform-origin: 0 50%; transition: transform .18s cubic-bezier(.2,.8,.2,1); }
+#kui .ktrack .ktick { position: absolute; top: 6px; width: 1px; height: 14px; background: #77777e; pointer-events: none; }
+#kui .ktrack .ktick::after { content: attr(data-l); position: absolute; top: 15px; left: 50%; transform: translateX(-50%); font: 10px var(--mono); color: #6b6a72; white-space: nowrap; }
+/* the thumb moves by transform: .kpos spans the track, so translateX(n%) is n% of the track; .kmove clips the overhang */
+#kui .ktrack .kmove { position: absolute; inset: -10px -14px; overflow: hidden; pointer-events: none; }
+#kui .ktrack .kpos { position: absolute; left: 14px; right: 14px; top: 10px; height: 26px; transition: transform .18s cubic-bezier(.2,.8,.2,1); }
+#kui .ktrack .kthumb { position: absolute; left: -8px; top: 5px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 4px rgba(232,121,47,.25); pointer-events: auto; outline: none; }
+#kui .ktrack .kthumb:focus-visible { box-shadow: 0 0 0 4px rgba(232,121,47,.6); }
+#kui .knob.is-drag .kpos, #kui .knob.is-drag .kfill { transition: none; }
+#kui .knob.is-drag .kthumb { box-shadow: 0 0 0 6px rgba(232,121,47,.35); }
+#kui .knob .ksteps { display: flex; flex-wrap: wrap; gap: 6px; }
+#kui .knob .ksteps button { height: 24px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--control); background: none; font: 11px var(--mono); color: #b9bac0; cursor: pointer; touch-action: manipulation; }
+#kui .knob .ksteps button:hover:not(:disabled) { border-color: #55555b; color: var(--text); }
+#kui .knob .ksteps button:disabled { opacity: .45; cursor: default; }
+#kui .knob.is-off .ktrack { cursor: default; }
+#kui .knob.is-off .kthumb { background: #77777e; box-shadow: none; }
+#kui .knob.is-off .kfill { background: #55555b; }
+#kui .kblock { margin: 0 0 6px; padding: 8px 12px; border-radius: 6px; background: var(--pill-negative-bg); color: var(--pill-negative-ink); font-size: 12px; }
+/* narrow places (Printer screen card, phones): name and value on one line, the track below */
+#kui #kui-tunecard .knob { grid-template-columns: minmax(0, 1fr) auto; }
+#kui #kui-tunecard .knob .kctl { grid-column: 1 / -1; grid-row: 2; }
+#kui #kui-tunecard .knob .kval { grid-column: 2; grid-row: 1; }
+#kui #kui-tunecard .knob .kname small { display: inline; margin-left: 8px; }
+@media (max-width: 1100px) { #kui .tunewrap { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 760px) {
+  #kui .knob { grid-template-columns: minmax(0, 1fr) auto; }
+  #kui .knob .kctl { grid-column: 1 / -1; grid-row: 2; }
+  #kui .knob .kval { grid-column: 2; grid-row: 1; }
+  #kui .knob .ksteps button { height: 32px; padding: 0 12px; }
+  #kui .ktrack { height: 34px; }
+  #kui .ktrack .krail, #kui .ktrack .kfill { top: 16px; }
+  #kui .ktrack .ktick { top: 10px; }
+  #kui .ktrack .kpos { top: 14px; }
+}
