@@ -131,12 +131,13 @@ function assertInsideCopperMinusR(plan, r, label, layerIn) {
     assert.deepEqual(bad, [], label + ": stroke points outside copper minus r");
     return { checked, narrow };
 }
-// no stroke (joins included) comes closer than holeMin/2 + r to a hole centre; holes in plan coordinates
-function assertClearOfHoles(plan, holes, label) {
-    const R = 0.6 / 2 + 0.2;
-    plan.strokes.forEach((s) => samples(s, (p) => holes.forEach((h) => {
-        if (Math.abs(p[0] - h[0]) > R || Math.abs(p[1] - h[1]) > R) return;
-        assert.ok(Math.hypot(p[0] - h[0], p[1] - h[1]) >= R - 0.004, label + ": point " + p + " too close to hole at " + h);
+// no stroke (joins included) comes closer than d/2 + r to a drill-guide dot the plan keeps (plan.guides)
+function assertClearOfHoles(plan, label) {
+    plan.guides.forEach((g) => assert.ok(g.d >= 0.2 - 1e-9 && g.d <= 0.6 + 1e-9, label + ": dot " + g.d));
+    plan.strokes.forEach((s) => samples(s, (p) => plan.guides.forEach((g) => {
+        const R = g.d / 2 + 0.2;
+        if (Math.abs(p[0] - g.at[0]) > R || Math.abs(p[1] - g.at[1]) > R) return;
+        assert.ok(Math.hypot(p[0] - g.at[0], p[1] - g.at[1]) >= R - 0.004, label + ": point " + p + " too close to the dot at " + g.at);
     })));
 }
 const kinds = (plan, k) => plan.strokes.filter((s) => s.kind === k);
@@ -190,7 +191,7 @@ test("every stroke inside copper minus r", async (t) => {
             for (const side of ["top", "bottom"]) {
                 const plan = P.plan(bi.layers[side], bi.drill, opts({ passes: 2, mirror: side === "bottom" }), bi.layers.outline);
                 const n = assertInsideCopperMinusR(plan, 0.2, b + " " + side, bi.layers[side]);
-                assertClearOfHoles(plan, bi.drill.holes.map((h) => P.toPlate(plan.frame, [h.x, h.y])), b + " " + side);
+                assertClearOfHoles(plan, b + " " + side);
                 t.diagnostic(b + " " + side + ": " + n.checked + " points checked, " + n.narrow + " narrow strokes");
             }
         });
@@ -250,7 +251,8 @@ test("holes are cut out", async () => {
     const plan = P.plan(layer([roundPad(5, 5, 2.0), trace([[5, 5], [14, 5]], 1.0)]), { holes }, opts({ passes: 2 }));
     // the board's bounding box starts at (4, 4) (the pad), so holes move by (-4, -4)
     // holes leave a drill-guide dot of holeMin (0.6 mm) whatever the drill: no ink within 0.3 + r
-    assertClearOfHoles(plan, holes.map((h) => [h.x - 4, h.y - 4]), "synthetic");
+    assertClearOfHoles(plan, "synthetic");
+    assert.deepEqual(plan.guides.map((g) => [g.at[0], g.at[1], +g.d.toFixed(6)]), [[1, 1, 0.6], [8, 1, 0.6]], "holeMin dots: on the pad, and in the trace");
     const ring = kinds(plan, "pad").some((s) => s.pts.some((p) => Math.abs(Math.hypot(p[0] - 1, p[1] - 1) - 0.5) < 0.01));
     assert.ok(ring, "a pad ring right at the drill guide's edge is kept");
     assert.ok(kinds(plan, "pad").some((s) => s.pts.some((p) => Math.abs(Math.hypot(p[0] - 1, p[1] - 1) - 0.8) < 0.01)), "and the outer ring");
@@ -259,14 +261,27 @@ test("holes are cut out", async () => {
     const pl = P.plan(imp.layers.top, imp.drill, opts(), imp.layers.outline);
     assert.equal(pl.stats.counts.holes, 21);
     // the 555 outline starts at (0, 0), so plan and drill coordinates agree
-    assertClearOfHoles(pl, imp.drill.holes.map((h) => [h.x, h.y]), "555");
+    assertClearOfHoles(pl, "555");
+    assert.equal(pl.guides.length + pl.stats.noGuide, 21);
     const padIdx = imp.layers.top.features.map((f, i) => (f.kind === "pad" && f.size[0] >= 1.6 ? i : -1)).filter((i) => i >= 0);
     padIdx.forEach((i) => assert.ok(pl.strokes.some((s) => s.feature === i), "1.6 mm pad " + i + " has strokes"));
-    // a pad whose ring can't hold the pen is warned, not dropped silently
+    // the dot shrinks so one ring fits: 1.0 mm pad, 0.5 mm drill -> dot 2 (0.5 - 0.4) = 0.2 mm, ring at 0.3
     const small = P.plan(layer([roundPad(5, 5, 1.0)]), { holes: [{ x: 5, y: 5, d: 0.5 }] }, opts());
-    assert.equal(small.strokes.length, 0);
-    const rw = small.warnings.filter((w) => w.code === "ring");
-    assert.equal(rw.length, 1); near(rw[0].value, 0.2, 1e-9); near(rw[0].at[0], 0.5, 1e-6);
+    near(small.guides[0].d, 0.2, 1e-9);
+    assert.ok(small.strokes.length > 0); assertClearOfHoles(small, "1.0 pad");
+    assert.equal(small.warnings.length, 0);
+    // under 0.2 mm the pad is drawn solid, no dot, no warning
+    const solid = P.plan(layer([roundPad(5, 5, 0.9)]), { holes: [{ x: 5, y: 5, d: 0.5 }] }, opts());
+    assert.equal(solid.guides.length, 0); assert.equal(solid.stats.noGuide, 1); assert.equal(solid.warnings.length, 0);
+    assert.ok(solid.strokes.some((s) => s.pts.some((p) => Math.hypot(p[0] - 0.45, p[1] - 0.45) < 0.21)), "solid to the middle");
+    // a square pad: the inscribed radius is the distance to the nearest edge
+    const sq = P.plan(layer([rectPad(5, 5, 1.2, 1.6)]), { holes: [{ x: 5, y: 5, d: 0.8 }] }, opts());
+    near(sq.guides[0].d, 2 * (0.6 - 0.4), 1e-9);
+    assert.ok(sq.strokes.length > 0); assertClearOfHoles(sq, "1.2 x 1.6 pad");
+    // a drilled pad narrower than the pen gets the ring warning
+    const tiny = P.plan(layer([roundPad(5, 5, 0.35)]), { holes: [{ x: 5, y: 5, d: 0.2 }] }, opts());
+    const rw = tiny.warnings.filter((w) => w.code === "ring");
+    assert.equal(rw.length, 1); near(rw[0].value, 0.35, 1e-9);
     assert.match(rw[0].text, /Annular ring too small for the pen/);
 });
 
@@ -450,27 +465,31 @@ test("copper inside an outline cutout is left out", () => {
     half.strokes.forEach((s) => s.pts.forEach((p) => assert.ok(p[0] <= 8 - 0.2 + 0.002, "outside the cutout: " + p)));
 });
 
-test("every drilled pad on the sample boards has a stroke or a ring warning", { skip: !HAVE_BOARDS && "samples/boards missing" }, async (t) => {
+test("every drilled pad on the sample boards at least as wide as the pen has strokes", { skip: !HAVE_BOARDS && "samples/boards missing" }, async (t) => {
     for (const b of fs.readdirSync(BOARDS_DIR)) {
         await t.test(b, async () => {
             const bi = await loadBoard(b);
             for (const side of ["top", "bottom"]) {
                 const plan = P.plan(bi.layers[side], bi.drill, opts({ passes: 1, mirror: side === "bottom" }), bi.layers.outline);
+                assertClearOfHoles(plan, b + " " + side);
                 const drawn = new Set(plan.strokes.map((s) => s.feature));
                 const rings = plan.warnings.filter((w) => w.code === "ring").map((w) => w.at);
                 const [W, H] = [plan.bounds[2], plan.bounds[3]];
-                let drilled = 0, withStrokes = 0, warned = 0;
+                const c = { drilled: 0, dot: 0, solid: 0, ring: 0 };
                 bi.layers[side].features.forEach((f, i) => {
                     if (f.kind !== "pad" || !bi.drill.holes.some((h) => Math.hypot(h.x - f.center[0], h.y - f.center[1]) < 0.05)) return;
-                    const c = P.toPlate(plan.frame, f.center);
-                    if (c[0] < 0 || c[1] < 0 || c[0] > W || c[1] > H) return;          // off the board
-                    drilled++;
-                    if (drawn.has(i)) { withStrokes++; return; }
-                    const w = rings.some((a) => Math.hypot(a[0] - c[0], a[1] - c[1]) < 1e-6);
-                    if (w) warned++;
-                    assert.ok(w, b + " " + side + ": drilled pad " + i + " (" + f.size.map((v) => v.toFixed(2)).join(" x ") + ") has no stroke and no ring warning");
+                    const at = P.toPlate(plan.frame, f.center);
+                    if (at[0] < 0 || at[1] < 0 || at[0] > W || at[1] > H) return;          // off the board
+                    c.drilled++;
+                    const xs = f.poly.map((q) => q[0]), ys = f.poly.map((q) => q[1]);
+                    const wide = Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) >= 0.4;
+                    if (rings.some((a) => Math.hypot(a[0] - at[0], a[1] - at[1]) < 1e-6)) c.ring++;
+                    else if (plan.guides.some((g) => Math.hypot(g.at[0] - at[0], g.at[1] - at[1]) < 0.05)) c.dot++;
+                    else c.solid++;
+                    if (wide) assert.ok(drawn.has(i), b + " " + side + ": drilled pad " + i + " (" + f.size.map((v) => v.toFixed(2)).join(" x ") + ") has no stroke");
                 });
-                t.diagnostic(b + " " + side + ": drilled pads " + drilled + ", with strokes " + withStrokes + ", ring warnings " + warned);
+                t.diagnostic(b + " " + side + ": drilled pads " + c.drilled + ": with a dot " + c.dot + ", solid " + c.solid + " (stats.noGuide " +
+                    plan.stats.noGuide + "), ring-warned " + c.ring + "; neck warnings " + plan.warnings.filter((w) => w.code === "neck").length);
             }
         });
     }

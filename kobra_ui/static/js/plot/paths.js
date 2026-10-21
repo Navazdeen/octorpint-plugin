@@ -9,15 +9,17 @@
  * Plan = {strokes: [{pass, kind: "pad"|"trace"|"outline"|"fill", pts, feature, narrow?, warn?}],
  *         warnings: [{code: "gap"|"thin"|"plate"|"outside"|"ring"|"neck", at, value, text}],
  *         warningGroups: [{code, value (rounded to 0.05 mm), count, at (first occurrence)}],
- *         stats: {thinnest, narrowestGap, penDownMm, counts: {traces, pads, pours, holes}}, bounds: [0, 0, w, h],
+ *         guides: [{at, d}] (drill-guide dots left open),
+ *         stats: {thinnest, narrowestGap, penDownMm, noGuide, counts: {traces, pads, pours, holes}}, bounds: [0, 0, w, h],
  *         copper: [poly], frame: {mirror, rotate, shift: [x, y]}}
  * Everything in the plan is mirrored (x -> -x), then rotated counter-clockwise, then moved by -shift so the board's
  * bounding box starts at (0, 0); toPlate(frame, [x, y]) maps a Gerber point the same way. A dot is a zero-length stroke
  * (two equal points). feature = index of the layer feature the stroke belongs to. narrow: the feature is narrower than the
  * pen (by design the ink is wider than the copper; the stroke runs on the feature's middle). warn: the feature has a
  * warning shown to the user (narrower than tip - 0.05 mm).
- * Holes leave an open drill-guide dot of diameter holeMin whatever the drill size (spec §3 rule 4 as amended): strokes
- * keep holeMin/2 + r from the hole centre; a drilled pad with no room for one ring gets a "ring" warning.
+ * Holes leave an open drill-guide dot (spec §3 rule 4 as amended): d = min(holeMin, 2 (R_in - 2r)) with R_in the pad's
+ * inscribed radius around the hole, so one ring always fits; strokes keep d/2 + r from the hole centre. Under 0.2 mm the
+ * pad is drawn solid (stats.noGuide). A drilled pad narrower than the pen gets a "ring" warning.
  */
 (function (root, factory) {
     "use strict";
@@ -199,6 +201,15 @@
             if (r === 1) w += CL.Clipper.Orientation(paths[i]) ? 1 : -1;
         }
         return w > 0;
+    }
+
+    function pointInPolyMm(p, poly) {
+        var w = false;
+        for (var i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+            var a = poly[i], b = poly[j];
+            if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) w = !w;
+        }
+        return w;
     }
 
     /* ------------------------------ uniform grid ------------------------------ */
@@ -458,12 +469,12 @@
         rr.rings.forEach(function (ring, i) { out = out.concat(ringStrokes(ring, i < 2 ? "outline" : "fill")); });
         var hatch = null;
         if (hatchMode && rr.rings.length === 2 && rr.depth > P.r + NU) hatch = rr.rings[1];
-        return { strokes: out, hatch: hatch, width: null, necks: necks(first) };
+        return { strokes: out, hatch: hatch, width: null, necks: necks(first, P) };
     }
     // the pour shrunk by r fell apart: a neck narrower than the pen is left without ink between the pieces.
     // -> [{at, d}] one per piece beyond the first (nearest pieces first, as a spanning tree)
-    function necks(shrunk) {
-        var pieces = shrunk.filter(function (p) { return CL.Clipper.Orientation(p); }).map(fromC);
+    function necks(shrunk, P) {        // slivers (area < tip²) don't count as pieces
+        var pieces = shrunk.filter(function (p) { return CL.Clipper.Orientation(p) && CL.Clipper.Area(p) / (SCALE * SCALE) >= P.tip * P.tip; }).map(fromC);
         if (pieces.length < 2) return [];
         var edges = [];
         for (var i = 0; i < pieces.length; i++) for (var j = i + 1; j < pieces.length; j++) {
@@ -717,13 +728,32 @@
         var holes = [];
         var src = drill && drill.holes && drill.holes.length ? drill.holes.map(function (h) { return { c: T([h.x, h.y]), d: h.d }; })
             : recs.filter(function (r) { return r.kind === "pad" && r.hole > 0; }).map(function (r) { return { c: r.center, d: r.hole }; });
-        src.forEach(function (h) {          // a drill-guide dot of holeMin stays open whatever the drill size
-            var R = P.holeMin / 2 + P.r;
+        // a drill-guide dot stays open: holeMin wide, or smaller so one ring still fits around it in the pad
+        // (dot = min(holeMin, 2 (R_in - 2r)), R_in = pad's inscribed radius around the hole); under 0.2 mm the pad is solid
+        var padGrid = new Grid(2), guides = [], noGuide = 0;
+        kept.forEach(function (r) { if (r.kind === "pad") padGrid.add(r.round ? bboxOf([r.center], r.D / 2) : bboxOf(r.poly), r); });
+        src.forEach(function (h) {
+            // the hole's own pad (centred on it) decides; else the widest pad it lies in
+            var rin = -1, own = -1;
+            padGrid.query(bboxOf([h.c], 0)).forEach(function (r) {
+                var v;
+                if (r.round) v = r.D / 2 - dist(h.c, r.center);
+                else if (pointInPolyMm(h.c, r.poly)) v = Math.min.apply(null, r.poly.map(function (a, i) { var b = r.poly[(i + 1) % r.poly.length]; return ptSeg(h.c[0], h.c[1], a[0], a[1], b[0], b[1]); }));
+                else return;
+                if (v <= 0) return;
+                rin = Math.max(rin, v); r.drilled = true;
+                if (dist(h.c, r.center) < 0.05) own = Math.max(own, v);
+            });
+            if (own > 0) rin = own;
+            var dot = rin < 0 ? P.holeMin : Math.min(P.holeMin, 2 * (rin - 2 * P.r));
+            if (dot < 0.2 - EPS) { noGuide++; return; }
+            var R = dot / 2 + P.r;
+            guides.push({ at: h.c, d: dot });
             holes.push({ c: h.c, R: R, cut: R - HOLE_TOL, poly: toC(circle(h.c, R - HOLE_TOL, true)) });
         });
         var holeGrid = new Grid(5);
         holes.forEach(function (h) { holeGrid.add(bboxOf([h.c], h.R), h); });
-        var holesOnBoard = board ? holes.filter(function (h) { return inside(board.outer, h.c); }).length : holes.length;   // holes in cutouts count too
+        var holesOnBoard = board ? src.filter(function (h) { return inside(board.outer, h.c); }).length : src.length;   // holes in cutouts count too
         /* strokes per feature (the same in every pass, except the hatch) */
         var thinnest = null, warned = new Set();
         function noteWidth(r, w, at, what) {
@@ -796,10 +826,10 @@
         var all = [];
         kept.forEach(function (r) {
             r.strokes = cutStrokes(r, r.strokes);
-            if (r.kind === "pad" && r.hr > 0 && !r.strokes.length) {     // no room for one ring between the dot and the edge
-                var ring = (r.round ? r.D : r.cal.w) / 2 - P.holeMin / 2;
-                warnings.push({ code: "ring", at: r.center.slice(), value: Math.round(Math.max(0, ring) * 1000) / 1000,
-                    text: "Annular ring too small for the pen: " + fmt(Math.max(0, ring)) + " mm around the drill guide, the pen needs " + fmt(P.tip) + " mm" });
+            var pw = r.kind === "pad" ? (r.round ? r.D : r.cal.w) : 0;
+            if (r.kind === "pad" && r.drilled && (pw < P.tip - EPS || !r.strokes.length)) {   // the pad can't hold the pen around a hole
+                warnings.push({ code: "ring", at: r.center.slice(), value: Math.round(pw * 1000) / 1000,
+                    text: "Annular ring too small for the pen: the pad is " + fmtVs(pw, P.tip) + " mm wide, the pen " + fmt(P.tip) + " mm" });
             }
         });
         for (var pass = 1; pass <= P.passes; pass++) {
@@ -856,10 +886,12 @@
             strokes: strokes,
             warnings: warnings,
             warningGroups: warningGroups,
+            guides: guides.map(function (g) { return { at: sh(g.at), d: g.d }; }),
             stats: {
                 thinnest: thinnest,
                 narrowestGap: narrowest,
                 penDownMm: penDown,
+                noGuide: noGuide,
                 counts: {
                     traces: kept.filter(function (r) { return r.kind === "trace" || r.from === "trace"; }).length,
                     pads: kept.filter(function (r) { return r.kind === "pad" && r.from !== "trace"; }).length,
