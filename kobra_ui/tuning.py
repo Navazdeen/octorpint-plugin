@@ -96,3 +96,33 @@ def rotation_distance(old, remaining, marked=120, requested=100):
     if abs(actual - requested) > 20:
         raise ValueError(f"extruded {actual:g} mm, expected about {requested:g} mm")
     return round(old * actual / requested, 3)
+
+
+def probe_timed_out(active_since, now, limit=600):
+    """True when a manual probe (paper test) has been open for `limit` seconds."""
+    return active_since is not None and now - active_since >= limit
+
+
+def queue_state(status, tune, now):
+    """The `s` dict for restart_action, from Klipper's status and a TuneState."""
+    g = lambda obj, key: ((status.get(obj) or {}).get(key))
+    return {"klippy": g("webhooks", "state") or "unknown", "print_state": g("print_stats", "state") or "",
+            "idle_state": g("idle_timeout", "state") or "", "wizard": wizard_active(tune.wizard_until, now),
+            "probing": bool(g("manual_probe", "is_active")), "held": tune.held,
+            "file_changed": tune.file_changed, "pending": bool(g("configfile", "save_config_pending")),
+            "pending_ours": tune.pending_ours}
+
+
+def blocked_reason(s):
+    """Plain-words reason the queue cannot act now (ignoring `held`), or None when it can."""
+    if s["klippy"] != "ready":
+        return "Klipper is not ready"
+    if s["print_state"] in ("printing", "paused") or s["idle_state"] == "Printing":
+        return "The printer is printing"
+    if s["wizard"]:
+        return "A calibration wizard is open"
+    if s["probing"]:
+        return "A paper test is in progress"
+    if restart_action(dict(s, held=False)) == "none":
+        return "Nothing is waiting for a restart"
+    return None

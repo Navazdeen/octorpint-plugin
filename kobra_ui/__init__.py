@@ -35,6 +35,8 @@ _LAYER_CACHE = {}
 SAVE_CONFIG_MARK = "#*#"
 MAX_CONFIG_BYTES = 1024 * 1024
 CONSOLE_LINES = 300
+QUEUE_TIMEOUT = 30  # restart / probe-abort scripts from the queue thread
+QUEUE_BACKOFF = 60  # seconds before the queue retries after a failed action
 RUN_TIMEOUT = 30 * 60  # longest a button command may run (heat soak + mesh fits easily)
 
 SUBSCRIBE_OBJECTS = {
@@ -303,7 +305,9 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
         self._macros_lock = threading.Lock()
         self._deck = None
         self._tune = None
-        self._tune_lock = threading.Lock()
+        self._tune_lock = threading.RLock()  # guards every read and write of self._tune
+        self._queue_action_lock = threading.Lock()  # one restart/save action at a time
+        self._queue_backoff = 0.0
 
     # --- startup ----------------------------------------------------------
     def on_after_startup(self):
@@ -311,6 +315,7 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
         self._tune = TuneState(self.get_plugin_data_folder())
         self._watcher = KlippyWatcher(self._logger, self._push_klipper)
         self._watcher.start()
+        threading.Thread(target=self._restart_queue, daemon=True, name="kobra_ui-restart").start()
         threading.Thread(target=self._console_flusher, daemon=True, name="kobra_ui-console").start()
         threading.Thread(target=self._usage_flusher, daemon=True, name="kobra_ui-usage").start()
 
@@ -597,7 +602,64 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
 
     # --- live tuning --------------------------------------------------------------
     def _push_tune(self, extra=None):
-        self._plugin_manager.send_plugin_message(self._identifier, {"tune": dict(self._tune.public(), **(extra or {}))})
+        with self._tune_lock:
+            state = self._tune.public()
+        self._plugin_manager.send_plugin_message(self._identifier, {"tune": dict(state, **(extra or {}))})
+
+    def _queue_snapshot(self):
+        snap = self._watcher.snapshot() if self._watcher else {"status": {}}
+        with self._tune_lock:
+            return tuning.queue_state(snap.get("status", {}), self._tune, time.time())
+
+    def _run_queue_action(self, action):
+        """SAVE_CONFIG or RESTART now; on success clear what the Tune view caused. Returns ok."""
+        with self._queue_action_lock:
+            with self._tune_lock:
+                before = dict(self._tune.saved)
+            ok, error = self._klippy_script("SAVE_CONFIG" if action == "save_config" else "RESTART", QUEUE_TIMEOUT)
+            if not ok:
+                self._logger.warning("kobra_ui restart queue: %s failed: %s", action, error)
+                self._queue_backoff = time.time() + QUEUE_BACKOFF
+                self._push_tune({"error": error})
+                return False
+            with self._tune_lock:
+                # a /tune/save that landed while we waited is not in this restart: keep it
+                for k, v in before.items():
+                    if self._tune.saved.get(k) == v:
+                        del self._tune.saved[k]
+                self._tune.file_changed = bool(self._tune.saved)
+                self._tune.pending_ours = False
+                self._tune.save()
+            self._push_tune({"restarted": action})
+            return True
+
+    def _restart_queue(self):
+        """Every 2 s: abort a paper test left open, else SAVE_CONFIG / RESTART when it is safe.
+
+        After a failed action the same pass is not retried for QUEUE_BACKOFF seconds."""
+        probe_since = None
+        while True:
+            time.sleep(2)
+            try:
+                if not self._tune:
+                    continue
+                s = self._queue_snapshot()
+                now = time.time()
+                if not s["probing"]:
+                    probe_since = None
+                elif probe_since is None:
+                    probe_since = now
+                elif tuning.probe_timed_out(probe_since, now):
+                    probe_since = None
+                    ok, error = self._klippy_script("ABORT\nTURN_OFF_HEATERS", QUEUE_TIMEOUT)
+                    self._push_tune({"error": "Paper test left open for 10 minutes: probe aborted and heaters off"
+                                     if ok else "Paper test left open for 10 minutes and the abort failed: %s" % error})
+                    continue
+                action = tuning.restart_action(s)
+                if action != "none" and now >= self._queue_backoff:
+                    self._run_queue_action(action)
+            except Exception:
+                self._logger.exception("kobra_ui restart queue pass failed")
 
     def _tune_edit(self, changes, wizard):
         """(old, new, diff) for a change set against printer.cfg; ValueError when refused."""
@@ -617,7 +679,9 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
     def tune_state(self):
         if not Permissions.CONTROL.can():
             flask.abort(403)
-        return flask.jsonify({"knobs": tuning.KNOBS, "rotation": tuning.ROTATION, "state": self._tune.public()})
+        with self._tune_lock:
+            state = self._tune.public()
+        return flask.jsonify({"knobs": tuning.KNOBS, "rotation": tuning.ROTATION, "state": state})
 
     @octoprint.plugin.BlueprintPlugin.route("/tune/preview", methods=["GET"])
     def tune_preview(self):
@@ -634,7 +698,9 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
     def tune_save(self):
         if not Permissions.SETTINGS.can():
             flask.abort(403)
-        body = flask.request.get_json(silent=True) or {}
+        body = flask.request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return flask.make_response(flask.jsonify({"error": "Send a JSON object like {\"changes\": {...}}"}), 400)
         snap = self._watcher.snapshot() if self._watcher else {"status": {}}
         if (snap.get("status", {}).get("webhooks") or {}).get("state") != "ready":
             return flask.make_response(flask.jsonify({"error": "Klipper is not ready. Wait for it to finish starting, then save again."}), 409)
@@ -648,10 +714,56 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
                 return flask.jsonify({"saved": False, "diff": ""})
             self._write_printer_cfg(new)
             self._tune.file_changed = True
-            self._tune.saved.update(changes)
+            self._tune.saved.update({k: float(v) for k, v in changes.items()})
             self._tune.save()
         self._push_tune()
         return flask.jsonify({"saved": True, "diff": diff})
+
+    @octoprint.plugin.BlueprintPlugin.route("/tune/queue", methods=["POST"])
+    def tune_queue(self):
+        if not Permissions.SETTINGS.can():
+            flask.abort(403)
+        body = flask.request.get_json(silent=True)
+        action = body.get("action") if isinstance(body, dict) else None
+        if action in ("hold", "release"):
+            with self._tune_lock:
+                self._tune.held = action == "hold"
+                self._tune.save()
+            self._push_tune()
+            return flask.jsonify({"held": action == "hold"})
+        if action != "now":
+            return flask.make_response(flask.jsonify({"error": "action must be hold, release or now"}), 400)
+        s = dict(self._queue_snapshot(), held=False)
+        reason = tuning.blocked_reason(s)
+        if reason:
+            return flask.make_response(flask.jsonify({"error": reason}), 409)
+        todo = tuning.restart_action(s)
+        with self._tune_lock:
+            self._tune.held = False
+            self._tune.save()
+        threading.Thread(target=self._run_queue_action, args=(todo,), daemon=True, name="kobra_ui-restart-now").start()
+        return flask.jsonify({"action": todo})
+
+    @octoprint.plugin.BlueprintPlugin.route("/tune/wizard", methods=["POST"])
+    def tune_wizard(self):
+        if not Permissions.CONTROL.can():
+            flask.abort(403)
+        body = flask.request.get_json(silent=True)
+        active = bool(body.get("active")) if isinstance(body, dict) else False
+        with self._tune_lock:
+            self._tune.wizard_until = time.time() + 600 if active else 0.0
+        self._push_tune()
+        return flask.jsonify({"wizard": active})
+
+    @octoprint.plugin.BlueprintPlugin.route("/tune/pending", methods=["POST"])
+    def tune_pending(self):
+        if not Permissions.CONTROL.can():
+            flask.abort(403)
+        with self._tune_lock:
+            self._tune.pending_ours = True
+            self._tune.save()
+        self._push_tune()
+        return flask.jsonify({"pending_ours": True})
 
     @octoprint.plugin.BlueprintPlugin.route("/config/<name>/history", methods=["GET"])
     def config_history(self, name):
@@ -812,7 +924,7 @@ def _history(name):
 
 
 __plugin_name__ = "Kobra UI"
-__plugin_version__ = "2.9.0"
+__plugin_version__ = "2.9.1"
 __plugin_description__ = "Full-screen console for the Kobra 2 Neo on OctoPrint + Klipper"
 __plugin_pythoncompat__ = ">=3.9,<4"
 __plugin_implementation__ = KobraUiPlugin()

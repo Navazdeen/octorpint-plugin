@@ -1,6 +1,6 @@
 import pytest
 
-from tuning import KNOBS, check_changes, format_value, restart_action, rotation_distance, wizard_active
+from tuning import KNOBS, blocked_reason, probe_timed_out, queue_state, check_changes, format_value, restart_action, rotation_distance, wizard_active
 
 
 def test_format_value():
@@ -52,3 +52,31 @@ def test_knobs_match_spec():
     assert list(k) == ["speed", "flow", "pa", "pa_smooth", "accel", "scv", "zoff"]
     assert (k["accel"]["min"], k["accel"]["max"], k["accel"]["steps"]) == (100, 20000, [500, 1000])
     assert k["scv"]["default"] == 5 and k["pa_smooth"]["default"] == 0.04 and k["speed"]["save"] is None
+
+
+def test_probe_timeout():
+    assert not probe_timed_out(None, 5000) and not probe_timed_out(1000, 1599) and probe_timed_out(1000, 1600)
+
+
+class _T:
+    file_changed = True
+    pending_ours = False
+    held = True
+    wizard_until = 0.0
+
+
+def test_queue_state_and_reason():
+    st = {"webhooks": {"state": "ready"}, "print_stats": {"state": "standby"},
+          "idle_timeout": {"state": "Idle"}, "configfile": {"save_config_pending": True},
+          "manual_probe": {"is_active": False}}
+    s = queue_state(st, _T, 100.0)
+    assert s == {"klippy": "ready", "print_state": "standby", "idle_state": "Idle", "wizard": False,
+                 "probing": False, "held": True, "file_changed": True, "pending": True, "pending_ours": False}
+    assert restart_action(s) == "none" and restart_action(dict(s, held=False)) == "save_config"
+    assert blocked_reason(dict(s, held=False)) is None
+    assert blocked_reason(dict(s, print_state="printing")) == "The printer is printing"
+    assert blocked_reason(dict(s, klippy="startup")) == "Klipper is not ready"
+    assert blocked_reason(dict(s, wizard=True)) == "A calibration wizard is open"
+    assert blocked_reason(dict(s, probing=True)) == "A paper test is in progress"
+    assert blocked_reason(dict(s, file_changed=False, pending=False)) == "Nothing is waiting for a restart"
+    assert queue_state({}, _T, 100.0)["klippy"] != "ready"

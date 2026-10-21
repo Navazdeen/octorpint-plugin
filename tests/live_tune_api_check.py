@@ -1,4 +1,4 @@
-"""Task 3 checks against the live plugin: /tune/state and /tune/preview. Read-only: never calls /tune/save."""
+"""Task 3 checks against the live plugin: /tune/state and /tune/preview. Never saves anything (the only /tune/save call sends a list body, refused with 400)."""
 import json
 import sys
 import urllib.error
@@ -37,5 +37,29 @@ ok("preview pa -> diff with +pressure_advance: 0.041", code == 200 and "+pressur
 for ch in ({"pid_kp": 1}, {"speed": 100}, {"pa": 5}):
     code, r = preview(ch)
     ok("preview %s -> 400" % ch, code == 400 and "error" in r, (code, r))
+# Task 4: queue. Run only when idle and nothing pending (checked first).
+code, r = call("GET", "/plugin/kobra_ui/tune/state")
+st = r.get("state", {})
+if st.get("file_changed") or st.get("pending_ours"):
+    print("ABORT: something is pending, not calling queue/now:", st)
+    sys.exit(2)
+code, r = call("POST", "/plugin/kobra_ui/tune/queue", {"action": "now"})
+ok("queue now -> 409 with reason", code == 409 and r.get("error") in ("Nothing is waiting for a restart", "Klipper is not ready", "The printer is printing"), (code, r))
+code, r = call("POST", "/plugin/kobra_ui/tune/queue", {"action": "hold"})
+ok("queue hold -> 200", code == 200, (code, r))
+code, r = call("GET", "/plugin/kobra_ui/tune/state")
+ok("state shows held", r.get("state", {}).get("held") is True, r.get("state"))
+code, r = call("POST", "/plugin/kobra_ui/tune/queue", {"action": "release"})
+ok("queue release -> 200", code == 200, (code, r))
+code, r = call("GET", "/plugin/kobra_ui/tune/state")
+ok("state shows released", r.get("state", {}).get("held") is False, r.get("state"))
+code, r = call("POST", "/plugin/kobra_ui/tune/queue", {"action": "bogus"})
+ok("queue bogus -> 400", code == 400, (code, r))
+code, r = call("POST", "/plugin/kobra_ui/tune/wizard", {"active": True})
+ok("wizard on -> state wizard true", code == 200 and call("GET", "/plugin/kobra_ui/tune/state")[1]["state"]["wizard"] is True, (code, r))
+code, r = call("POST", "/plugin/kobra_ui/tune/wizard", {"active": False})
+ok("wizard off -> state wizard false", code == 200 and call("GET", "/plugin/kobra_ui/tune/state")[1]["state"]["wizard"] is False, (code, r))
+code, r = call("POST", "/plugin/kobra_ui/tune/save", ["x"])
+ok("save with list body -> 400", code == 400, (code, r))
 print("\n".join(R))
 sys.exit(0 if all(x.startswith("PASS") for x in R) else 1)
