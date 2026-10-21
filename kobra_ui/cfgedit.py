@@ -14,6 +14,11 @@ _AUTO_SECTION = re.compile(r"^#\*#\s*\[([^\]]+)\]")
 _SAVE_MARK = "#*#"
 
 
+def _is_continuation(line):
+    """An indented line that carries on a multi-line value (not blank, not a comment)."""
+    return line[:1] in (" ", "\t") and line.strip() != "" and not line.lstrip().startswith(("#", ";"))
+
+
 def _split(text):
     """(editable lines, SAVE_CONFIG lines), both keeping their line endings."""
     lines = text.splitlines(True)
@@ -78,14 +83,14 @@ def set_options(text, changes):
                     last = i
                     if m.group(1) == option:
                         found = i
-                elif line[:1] in (" ", "\t") and line.strip() and last is not None:
+                elif _is_continuation(line) and last is not None:
                     last = i
             if found is not None:
                 m = _OPTION.match(lines[found])
                 lines[found] = _replace_value(lines[found], m.group(2), value)
                 # drop continuation lines of the old value
                 j = found + 1
-                while j < end and lines[j][:1] in (" ", "\t") and lines[j].strip():
+                while j < end and _is_continuation(lines[j]):
                     del lines[j]
                     end -= 1
             elif (section, option) in saved:

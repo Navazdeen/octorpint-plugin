@@ -51,3 +51,23 @@ def test_idempotent():
 def test_unified_diff_names_file():
     d = unified_diff("a: 1\n", "a: 2\n")
     assert d.startswith("--- printer.cfg") and "-a: 1" in d and "+a: 2" in d
+
+
+def test_indented_comment_under_replaced_option_survives():
+    out = set_options("[extruder]\npressure_advance: 0.04\n  # was 0.03, see notes\n", {"extruder": {"pressure_advance": "0.05"}})
+    assert out == "[extruder]\npressure_advance: 0.05\n  # was 0.03, see notes\n"
+
+
+def test_multiline_continuation_of_replaced_option_is_dropped():
+    out = set_options("[s]\na: 1\n  2\n  3\nb: 4\n", {"s": {"a": "9"}})
+    assert out == "[s]\na: 9\nb: 4\n"
+
+
+def test_insert_goes_after_continuation_not_indented_comment():
+    out = set_options("[s]\na: 1\n  2\n  # note\n\n", {"s": {"c": "5"}})
+    assert out == "[s]\na: 1\n  2\nc: 5\n  # note\n\n"
+
+
+def test_newline_in_value_raises():
+    with pytest.raises(ValueError):
+        set_options("[s]\na: 1\n", {"s": {"a": "1\nb: 2"}})
