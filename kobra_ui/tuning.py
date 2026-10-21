@@ -1,0 +1,98 @@
+"""Live-tuning knobs, save checks and the restart decision.
+
+Pure functions only (no OctoPrint, no I/O). KNOBS is sent to the browser as
+JSON, so it holds lists and plain numbers only.
+"""
+
+import math
+
+KNOBS = [
+    {"key": "speed", "label": "Speed", "cmd": "M220 S{v}", "min": 10, "max": 300, "steps": [5, 10],
+     "unit": "%", "live": ["gcode_move", "speed_factor"], "scale": 100, "index": None,
+     "section": None, "option": None, "default": 100, "save": None},
+    {"key": "flow", "label": "Flow", "cmd": "M221 S{v}", "min": 50, "max": 150, "steps": [1, 2],
+     "unit": "%", "live": ["gcode_move", "extrude_factor"], "scale": 100, "index": None,
+     "section": None, "option": None, "default": 100, "save": None},
+    {"key": "pa", "label": "Pressure advance", "cmd": "SET_PRESSURE_ADVANCE ADVANCE={v}",
+     "min": 0, "max": 1, "steps": [0.001, 0.005], "unit": "",
+     "live": ["extruder", "pressure_advance"], "scale": 1, "index": None,
+     "section": "extruder", "option": "pressure_advance", "default": None, "save": "file"},
+    {"key": "pa_smooth", "label": "Smooth time", "cmd": "SET_PRESSURE_ADVANCE SMOOTH_TIME={v}",
+     "min": 0, "max": 0.2, "steps": [0.005], "unit": "s",
+     "live": ["extruder", "smooth_time"], "scale": 1, "index": None,
+     "section": "extruder", "option": "pressure_advance_smooth_time", "default": 0.04, "save": "file"},
+    {"key": "accel", "label": "Acceleration", "cmd": "SET_VELOCITY_LIMIT ACCEL={v}",
+     "min": 100, "max": 20000, "steps": [500, 1000], "unit": "mm/s²",
+     "live": ["toolhead", "max_accel"], "scale": 1, "index": None,
+     "section": "printer", "option": "max_accel", "default": None, "save": "file"},
+    {"key": "scv", "label": "Square corner velocity",
+     "cmd": "SET_VELOCITY_LIMIT SQUARE_CORNER_VELOCITY={v}",
+     "min": 1, "max": 20, "steps": [0.5, 1], "unit": "mm/s",
+     "live": ["toolhead", "square_corner_velocity"], "scale": 1, "index": None,
+     "section": "printer", "option": "square_corner_velocity", "default": 5, "save": "file"},
+    {"key": "zoff", "label": "Z offset (babystep)", "cmd": "SET_GCODE_OFFSET Z_ADJUST={d}",
+     "min": -2, "max": 2, "steps": [0.01, 0.05], "unit": "mm",
+     "live": ["gcode_move", "homing_origin"], "scale": 1, "index": 2,
+     "section": None, "option": None, "default": 0, "save": "probe"},
+]
+
+ROTATION = {"key": "rotation_distance", "section": "extruder", "option": "rotation_distance",
+            "min": 1, "max": 50}
+
+
+def format_value(v):
+    """Round to 6 decimals, no trailing zeros, no exponent."""
+    s = f"{round(float(v), 6):.6f}".rstrip("0").rstrip(".")
+    return "0" if s in ("", "-0") else s
+
+
+def check_changes(changes, wizard=None):
+    """Validate {key: value}; return {section: {option: text}} for cfgedit.set_options."""
+    if not changes:
+        raise ValueError("no changes given")
+    by_key = {k["key"]: k for k in KNOBS}
+    out = {}
+    for key, raw in changes.items():
+        if key == ROTATION["key"]:
+            if wizard != "rotation":
+                raise ValueError(f"{key}: only saved from the rotation wizard")
+            knob = ROTATION
+        elif key in by_key:
+            knob = by_key[key]
+            if knob["save"] != "file":
+                raise ValueError(f"{key}: not saved to the config file")
+        else:
+            raise ValueError(f"{key}: unknown setting")
+        if isinstance(raw, bool):
+            raise ValueError(f"{key}: not a number")
+        try:
+            v = float(raw)
+        except (TypeError, ValueError):
+            raise ValueError(f"{key}: not a number") from None
+        if not math.isfinite(v) or not knob["min"] <= v <= knob["max"]:
+            raise ValueError(f"{key}: must be between {knob['min']} and {knob['max']}")
+        out.setdefault(knob["section"], {})[knob["option"]] = format_value(v)
+    return out
+
+
+def wizard_active(until, now):
+    return now <= until
+
+
+def restart_action(s):
+    """'none' | 'save_config' | 'restart' for the background queue."""
+    if (s["klippy"] != "ready" or s["print_state"] in ("printing", "paused")
+            or s["idle_state"] == "Printing" or s["wizard"] or s["probing"] or s["held"]):
+        return "none"
+    if s["pending"]:
+        # SAVE_CONFIG keeps foreign pending items; RESTART would drop them.
+        return "save_config" if (s["pending_ours"] or s["file_changed"]) else "none"
+    return "restart" if s["file_changed"] else "none"
+
+
+def rotation_distance(old, remaining, marked=120, requested=100):
+    """New rotation_distance from the filament left after a `requested` mm extrusion."""
+    actual = marked - remaining
+    if abs(actual - requested) > 20:
+        raise ValueError(f"extruded {actual:g} mm, expected about {requested:g} mm")
+    return round(old * actual / requested, 3)
