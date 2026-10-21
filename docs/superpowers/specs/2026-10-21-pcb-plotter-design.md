@@ -157,10 +157,39 @@ pen settings get/set, pen mounted set/clear.
 
 ## 6. Motion and icons
 
-Font Awesome only. Status animations: pen icon "writes" while drawing, Set origin crosshair pulses on the current
-step, warning badge fades, live pen ring pulses on the preview. Hover: rail nudge, rotate spin, upload lift, Draw
-pen wiggle, E-stop shake, gear quarter-turn, drop-zone zip bounce. Done checks pop in. Transform/opacity only; enter
-`cubic-bezier(.2,.8,.2,1)`; reduced motion → ≤ 80 ms fades.
+The published reference (link at the top) is the target: the Plot tab must match it in layout, spacing, type, colours,
+icons and motion. Checked by side-by-side screenshots at 1600×900, 1366×768, 900×1100 and 390×844.
+
+Font Awesome only, never text or unicode glyphs. Status animations: pen icon "writes" while drawing, Set origin
+crosshair pulses on the current step, warning badge fades, live pen ring pulses on the preview, "Pen mounted" nib hops.
+Hover: rail nudge, rotate spin, upload lift, Draw pen wiggle, E-stop shake, gear quarter-turn, drop-zone zip bounce,
+rename pen scribble, jog arrows nudge. Done checks pop in. Transform/opacity only; enter `cubic-bezier(.2,.8,.2,1)`;
+reduced motion → ≤ 80 ms fades.
+
+### 6.1 The same icon motion across the whole app
+
+The current views (Printer, Macros, Tune, Files, Mesh, Klipper, console, toasts, dialogs) have static icons. As part
+of this project they get the same icon motion vocabulary, so the app and the Plot tab feel like one product:
+
+| role | motion | applies to |
+|---|---|---|
+| rail entries | nudge up on hover | all rail links |
+| emergency stop | hand shakes twice on hover | top bar E-stop |
+| rotate / refresh / restart | one spin on hover | refresh, restart Klipper/firmware, rotate |
+| upload / load | lift, repeating while hovered | file upload, load Gerber, config load |
+| settings | gear quarter-turn on hover | every gear button |
+| edit / rename | pen scribble on hover | rename, edit buttons |
+| jog arrows | nudge in their direction on hover | Printer jog pad, Plot jog pad |
+| primary action icon | role-specific (print: nozzle bob, draw: pen wiggle) on hover | Print, Draw, Run macro |
+| completed step / success toast | check pops in once | wizards, setup steps, toasts |
+| warning badge | slow fade while the warning stands | warnings, "Changes waiting for a restart" chip |
+| live/active state | gentle pulse (beat or ring) | current wizard step, live webcam dot, pen position |
+| running job | role icon animates (pen writes, nozzle bobs) | Printer screen while printing, Plot while drawing |
+
+Rules: one shared stylesheet block of named keyframes (`kui-nudge`, `kui-spin`, `kui-lift`, `kui-shake`, `kui-gear`,
+`kui-write`, `kui-pop`, `kui-ring`, `kui-fade`), applied by role classes rather than per element; hover motion only
+on devices that hover (`@media (hover: hover)`); never on disabled controls; status motion stops when the status
+clears. Icons are OctoPrint's bundled Font Awesome font icons (`<i class="fa-...">`), animated as inline-blocks.
 
 ## 7. Errors and edge cases
 
@@ -184,6 +213,8 @@ pen wiggle, E-stop shake, gear quarter-turn, drop-zone zip bounce. Done checks p
 | `tests/test_plot_store.py` | pytest |
 | `tests/plot/*.test.js` + fixtures | Node tests for paths and G-code |
 | `tools/shot/plot.js` (+ `tests/live_plot.js`) | Playwright behind the safety net |
+| `kobra_ui/static/css/kobra_ui.css`, existing templates/JS | app-wide icon motion (§6.1): shared keyframes + role classes on existing icons |
+| `~/kobra-printer/samples/` (outside the repo) | sample Gerbers, incl. third-party boards whose licences forbid redistribution |
 
 ## 9. Testing
 
@@ -195,4 +226,9 @@ pen wiggle, E-stop shake, gear quarter-turn, drop-zone zip bounce. Done checks p
 - Playwright (safety net: every non-GET faked except `RESPOND`; `SDCARD_PRINT_FILE` and pen-guard writes faked):
   library upload (zip) + match dialog, rename, notes, duplicate, delete confirm, revisions compare, workbench steps,
   settings drawer, draw disabled reasons, one-screen layout at 1366×768 (no page scroll), phone layout.
+- App-wide motion (§6.1): every role in the table has its animation on hover/state in each view, none on disabled
+  controls, ≤ 80 ms fades under reduced motion; existing deck.js / tune.js suites still pass.
+- Sample boards: a synthetic set in the repo, plus third-party EasyEDA exports kept in `~/kobra-printer/samples/`
+  (e.g. the ESP32-S3 RetroGo handheld from oshwhub, CC BY-NC-SA 4.0: a fine-pitch stress test for the gap warnings,
+  not expected to draw cleanly).
 - On the printer with the user: pen calibration, frame, one small test board.
