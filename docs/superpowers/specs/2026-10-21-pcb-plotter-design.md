@@ -104,8 +104,11 @@ Rules (pen radius r = tip / 2, spacing s = tip × (1 − overlap)):
 2. **Pad** (flash): an outline ring at r inside the edge, then rings inward every s until filled. A pad ≤ 1.5 × tip is
    one short stroke along its long axis (round: a dot).
 3. **Region / pour:** two outline rings, then hatch at s (45°; pass 2 at 135°) or rings (setting).
-4. **Holes** (drill file; else flashes whose aperture has a hole): a circle of max(drill, 0.6 mm) + r is cut out of all
-   strokes.
+4. **Holes** (drill file; else flashes whose aperture has a hole): an open drill-guide dot of diameter "holes left open"
+   (0.6 mm default) is kept free of ink — strokes are cut at holeMin/2 + r from the hole centre, whatever the drill size.
+   The annulus around it gets rings like any pad (the drill removes the rest). When not even one ring fits, the pad is
+   warned "annular ring too small for the pen". (Amended 2026-10-21: cutting at the full drill size left most
+   through-hole pads on real boards with no ink at all.)
 5. **Pass 2** repeats 1–3 with hatch crossing at 90°.
 6. **Ordering:** pads, traces, then fills; within each, greedy nearest-next with stroke reversal; strokes whose ends are
    closer than s are joined without lifting.
