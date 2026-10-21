@@ -228,7 +228,13 @@ clears. Icons are OctoPrint's bundled Font Awesome font icons (`<i class="fa-...
   settings drawer, draw disabled reasons, one-screen layout at 1366×768 (no page scroll), phone layout.
 - App-wide motion (§6.1): every role in the table has its animation on hover/state in each view, none on disabled
   controls, ≤ 80 ms fades under reduced motion; existing deck.js / tune.js suites still pass.
-- Sample boards: a synthetic set in the repo, plus third-party EasyEDA exports kept in `~/kobra-printer/samples/`
-  (e.g. the ESP32-S3 RetroGo handheld from oshwhub, CC BY-NC-SA 4.0: a fine-pitch stress test for the gap warnings,
-  not expected to draw cleanly).
+- Sample boards (in `~/kobra-printer/samples/`, outside the repo, see its README):
+  - `primitives/`: tracespace's single-feature Gerbers with reference SVGs (strokes, arc strokes, pads incl. holes,
+    regions, macros, step-repeat, drill), MIT. Parser and path-rule unit tests.
+  - `boards/`: real two-layer boards with their own licences (8bit-mixtape GPL-2.0, usbvil GPL-3.0, arduino-uno and
+    bus-pirate CC BY-SA, clockblock, mchck). End-to-end tests: import, warnings, stroke containment, timing.
+  - In the repo: a small synthetic 555 astable board written in EasyEDA's format (`Gerber_PCB_555.zip` with
+    `Gerber_TopLayer.GTL`, `Gerber_BottomLayer.GBL`, `Gerber_BoardOutlineLayer.GKO`, `Drill_PTH_Through.DRL`, EasyEDA
+    `G04` header with project name) — tests zip import, layer detection, revision matching; MIT, ours.
+  - Optional: the user's own EasyEDA exports dropped into `samples/`.
 - On the printer with the user: pen calibration, frame, one small test board.
