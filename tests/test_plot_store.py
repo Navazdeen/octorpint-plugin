@@ -113,3 +113,54 @@ def test_list_summary(tmp_path):
     row = s.list()[0]
     assert row["drawn_count"] == 2 and row["last_result"] == "bridged" and row["last_drawn"] == 200
     assert row["size_mm"] == [30, 40] and row["layers"] == ["top"] and row["name"] == "A"
+
+
+def _only(tmp_path, names):
+    assert sorted(os.listdir(tmp_path)) == sorted(names)
+
+
+def test_bad_file_names_leave_nothing_behind(tmp_path):
+    s = PlotStore(str(tmp_path))
+    did = s.create("A", "a.zip")
+    for bad in ("a\x00b.gtl", "x" * 300, "a\nb"):
+        with pytest.raises((ValueError, OSError)):
+            s.add_revision(did, {"ok.gtl": b"1", bad: b"2"}, {})
+    assert os.listdir(tmp_path / did) == ["design.json"]
+    assert s.add_revision(did, {"new.gtl": b"3"}, {}) == 1
+    assert sorted(os.listdir(tmp_path / did / "r1")) == ["meta.json", "new.gtl"]
+
+
+def test_failed_save_rolls_back_revision(tmp_path, monkeypatch):
+    s = PlotStore(str(tmp_path))
+    did = s.create("A", "a.zip")
+    monkeypatch.setattr(s, "_save", lambda d: (_ for _ in ()).throw(OSError("disk")))
+    with pytest.raises(OSError):
+        s.add_revision(did, {"a.gtl": b"1"}, {})
+    assert os.listdir(tmp_path / did) == ["design.json"]
+
+
+def test_failing_duplicate_leaves_no_design(tmp_path, monkeypatch):
+    import shutil
+    s = PlotStore(str(tmp_path))
+    did = s.create("A", "a.zip")
+    s.add_revision(did, {"a.gtl": b"1"}, {})
+    monkeypatch.setattr(shutil, "copytree", lambda *a, **k: (_ for _ in ()).throw(OSError("disk")))
+    with pytest.raises(OSError):
+        s.duplicate(did)
+    _only(tmp_path, [did])
+
+
+def test_history_and_image_validation(tmp_path):
+    s = PlotStore(str(tmp_path))
+    did = s.create("A", "a.zip")
+    s.add_revision(did, {"a.gtl": b"1"}, {})
+    with pytest.raises(ValueError):
+        s.save_image(did, "r1/preview.png", b"0" * (2 * 1024 * 1024 + 1))
+    with pytest.raises(ValueError):
+        s.add_history(did, {"revision": 1, "note": "n" * 2001})
+    for k in ("created", "seconds", "pen_mm"):
+        with pytest.raises(ValueError):
+            s.add_history(did, {"revision": 1, k: "soon"})
+    with pytest.raises(ValueError):
+        s.save_image(did, "r1/preview.png\n", b"")
+    s.add_history(did, {"revision": 1, "seconds": 12.5, "pen_mm": 3})

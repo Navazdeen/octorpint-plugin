@@ -1,4 +1,6 @@
-"""Plot library: <root>/<design-id>/design.json, rN/ per revision, history/ images. Pure Python, no OctoPrint."""
+"""Plot library: <root>/<design-id>/design.json, rN/ per revision, history/ images. Pure Python, no OctoPrint.
+
+Keep one PlotStore per root (the per-instance RLock serialises requests)."""
 
 import copy
 import json
@@ -12,12 +14,14 @@ import time
 
 NAME_MAX = 80
 NOTES_MAX = 2000
+IMAGE_MAX = 2 * 1024 * 1024
+FILENAME_MAX = 255
 FILES_MAX = 20
 REVISION_BYTES_MAX = 20 * 1024 * 1024
 RESULTS = ("clean", "touched", "bridged", "pinholes", "stopped")
 RESERVED = ("meta.json", "preview.png")
-ID_RE = re.compile(r"^[a-z0-9-]{1,40}-[a-z0-9]{4}$")
-IMAGE_RE = re.compile(r"^(r[0-9]+/preview|history/[a-z0-9]+)\.png$")
+ID_RE = re.compile(r"^[a-z0-9-]{1,40}-[a-z0-9]{4}\Z")
+IMAGE_RE = re.compile(r"^(r[0-9]+/preview|history/[a-z0-9]+)\.png\Z")
 
 
 class InUse(Exception):
@@ -95,9 +99,16 @@ class PlotStore:
         folder = os.path.dirname(path)
         os.makedirs(folder, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=folder, prefix=".tmp-")
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-        os.replace(tmp, path)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+            os.replace(tmp, path)
+        except BaseException:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            raise
 
     def _load(self, did):
         path = os.path.join(self._dir(did), "design.json")
@@ -187,14 +198,23 @@ class PlotStore:
     def duplicate(self, did):
         with self.lock:
             src = self._load(did)
-            new = self.create(("%s copy" % src["name"])[:NAME_MAX], src.get("original", ""))
-            d = self._load(new)
-            d["notes"] = src.get("notes", "")
-            d["settings"] = copy.deepcopy(src.get("settings", {}))
-            d["revisions"] = copy.deepcopy(src["revisions"])
-            for r in d["revisions"]:
-                shutil.copytree(os.path.join(self._dir(did), "r%d" % r["n"]), os.path.join(self._dir(new), "r%d" % r["n"]))
-            self._save(d)
+            name = ("%s copy" % src["name"])[:NAME_MAX]
+            while True:
+                new = "%s-%s" % (_slug(name), secrets.token_hex(2))
+                if not os.path.exists(os.path.join(self.root, new)):
+                    break
+            os.makedirs(self.root, exist_ok=True)
+            tmp = tempfile.mkdtemp(dir=self.root, prefix=".tmp-dup-")
+            try:
+                d = copy.deepcopy(src)
+                d.update({"id": new, "name": name, "created": time.time(), "history": []})
+                for r in d["revisions"]:
+                    shutil.copytree(os.path.join(self._dir(did), "r%d" % r["n"]), os.path.join(tmp, "r%d" % r["n"]))
+                self._atomic(os.path.join(tmp, "design.json"), json.dumps(d, indent=1, sort_keys=True).encode())
+                os.replace(tmp, os.path.join(self.root, new))
+            except BaseException:
+                shutil.rmtree(tmp, ignore_errors=True)
+                raise
             return new
 
     def delete(self, did):
@@ -203,31 +223,48 @@ class PlotStore:
             shutil.rmtree(self._dir(did))
 
     # --- revisions -----------------------------------------------------------
+    @staticmethod
+    def _clean_filename(name):
+        base = re.split(r"[\\/]", str(name))[-1]
+        if (not base or base.startswith(".") or base in RESERVED or re.search(r"[\x00-\x1f\x7f]", base)
+                or len(base.encode("utf-8", "surrogatepass")) > FILENAME_MAX):
+            raise ValueError("Can't store a file named '%s'." % str(name)[:60].encode("ascii", "replace").decode())
+        return base
+
     def add_revision(self, did, files, meta):
         if not files or len(files) > FILES_MAX:
             raise ValueError("A revision holds 1 to %d files." % FILES_MAX)
         clean = {}
         for name, data in files.items():
-            base = re.split(r"[\\/]", str(name))[-1]
-            if not base or base.startswith(".") or base in RESERVED:
-                raise ValueError("Can't store a file named '%s'." % name)
-            clean[base] = bytes(data)
+            clean[self._clean_filename(name)] = bytes(data)
         if len(clean) != len(files):
             raise ValueError("Two files have the same name.")
         if sum(len(v) for v in clean.values()) > REVISION_BYTES_MAX:
             raise ValueError("A revision can be up to 20 MB.")
         meta = dict(meta or {})
+        json.dumps(meta)
         with self.lock:
             d = self._load(did)
             n = max([r["n"] for r in d["revisions"]] + [0]) + 1
-            folder = os.path.join(self._dir(did), "r%d" % n)
-            for name, data in clean.items():
-                self._atomic(os.path.join(folder, name), data)
-            self._atomic(os.path.join(folder, "meta.json"), json.dumps(meta, indent=1, sort_keys=True).encode())
-            d["revisions"].append({"n": n, "project": meta.get("project"), "generated": meta.get("generated"),
-                                   "size_mm": meta.get("size_mm"), "layers": meta.get("layers", []),
-                                   "files": sorted(clean), "created": time.time()})
-            self._save(d)
+            base = self._dir(did)
+            final = os.path.join(base, "r%d" % n)
+            tmp = tempfile.mkdtemp(dir=base, prefix=".tmp-rev-")
+            try:
+                for name, data in clean.items():
+                    with open(os.path.join(tmp, name), "wb") as f:
+                        f.write(data)
+                with open(os.path.join(tmp, "meta.json"), "wb") as f:
+                    f.write(json.dumps(meta, indent=1, sort_keys=True).encode())
+                shutil.rmtree(final, ignore_errors=True)  # stale folder from an old crash
+                os.replace(tmp, final)
+                d["revisions"].append({"n": n, "project": meta.get("project"), "generated": meta.get("generated"),
+                                       "size_mm": meta.get("size_mm"), "layers": meta.get("layers", []),
+                                       "files": sorted(clean), "created": time.time()})
+                self._save(d)
+            except BaseException:
+                shutil.rmtree(tmp, ignore_errors=True)
+                shutil.rmtree(final, ignore_errors=True)
+                raise
             return n
 
     def delete_revision(self, did, n):
@@ -245,6 +282,8 @@ class PlotStore:
     def save_image(self, did, rel, png):
         if not isinstance(rel, str) or not IMAGE_RE.match(rel):
             raise ValueError("Images go in rN/preview.png or history/<id>.png.")
+        if len(png) > IMAGE_MAX:
+            raise ValueError("Images can be up to 2 MB.")
         with self.lock:
             d = self._load(did)
             if rel.startswith("history/"):
@@ -260,6 +299,12 @@ class PlotStore:
             d = self._load(did)
             if entry.get("revision") not in [r["n"] for r in d["revisions"]]:
                 raise ValueError("That revision doesn't exist.")
+            for k in ("created", "seconds", "pen_mm"):
+                v = entry.get(k)
+                if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float))):
+                    raise ValueError("%s must be a number." % k)
+            if len(str(entry.get("note") or "")) > NOTES_MAX:
+                raise ValueError("Notes can be up to %d characters." % NOTES_MAX)
             if entry.get("result") is not None and entry["result"] not in RESULTS:
                 raise ValueError("Result must be one of %s." % ", ".join(RESULTS))
             hid = secrets.token_hex(4)
