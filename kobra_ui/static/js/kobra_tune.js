@@ -290,6 +290,11 @@ window.KobraTune = function (self, h) {
                 done(false, "Couldn't preview the change: " + why);
             });
     };
+    // the wizard that opened the dialog is gone: close it without a verdict
+    self.tuneSaveWizardAbort = function () {
+        if (!saveJob || !saveJob.wizard) return;
+        saveJob = null; self.tuneDiffOpen(false);
+    };
     self.tuneSaveCancel = function () {
         var job = saveJob; self.tuneDiffOpen(false); saveJob = null;
         if (job && job.done) job.done(false, "Not saved. Press Save to review the change again, or cancel.");

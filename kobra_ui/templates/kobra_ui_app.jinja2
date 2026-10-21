@@ -92,7 +92,7 @@ try { if (window.localStorage.getItem("kobra_ui.classic") !== "1") document.docu
   <div class="wpick">
     <!-- ko ifnot: wizRotUnknown() -->
     <label class="wtemp" for="kui-rot-rem"><span class="wl">Left</span>
-      <input id="kui-rot-rem" class="num" type="number" inputmode="decimal" step="0.1" min="0" max="120" data-bind="textInput: wizRotText, attr: { 'aria-invalid': wizRotErr() ? 'true' : 'false' }">
+      <input id="kui-rot-rem" class="num" type="text" inputmode="decimal" autocomplete="off" data-bind="textInput: wizRotText, enable: !wizRotWait(), attr: { 'aria-invalid': wizRotErr() ? 'true' : 'false' }">
       <span class="wu">mm</span></label>
     <p class="kblock" id="kui-rot-err" role="alert" data-bind="visible: wizRotErr(), text: wizRotErr()"></p>
     <table class="wtable wrot" id="kui-rot-table" data-bind="visible: wizRotRows().length">

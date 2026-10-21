@@ -1,7 +1,7 @@
 // Tune view checks (Tasks 5 to 8) against the deployed plugin. Harmless only: every live command is intercepted by the
 // safety net below and never reaches the printer; Klipper and print state are simulated in the browser.
 const { chromium } = require("playwright"); const fs = require("fs");
-const R = []; const ONLY = process.argv[2] || "all"; const BLOCKED = []; let FORCE_RUN_FAIL = false; let FORCE_403 = false; let FORCE_RUN_500 = false;
+const R = []; const ONLY = process.argv[2] || "all"; const BLOCKED = []; let FORCE_RUN_FAIL = false; let FORCE_403 = false; let FORCE_RUN_500 = false; let FORCE_UNCHANGED = false;
 function ok(n, p, d) { R.push((p ? "PASS " : "FAIL ") + n + (d !== undefined ? " - " + (typeof d === "string" ? d : JSON.stringify(d)).slice(0, +process.env.DET || 220) : "")); }
 const VM = "ko.dataFor(document.getElementById('kui'))";
 const SHOTS = "/home/navaz/kobra-printer/shots/";
@@ -29,7 +29,7 @@ async function open(b, w, h, route, opts) {
       return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ accepted: true, id: body.id || "" }) });
     }
     if (FORCE_403 && /\/tune\/(save|queue)$/.test(req.url())) return route.fulfill({ status: 403, contentType: "text/html", body: "Forbidden" });
-    if (/\/tune\/save$/.test(req.url())) return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ saved: true, diff: "" }) });
+    if (/\/tune\/save$/.test(req.url())) return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ saved: !FORCE_UNCHANGED, diff: "" }) });
     if (body.command === "run") return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ accepted: true, id: body.id || "" }) });
     return route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
   });
@@ -923,7 +923,7 @@ const runs = list => list.filter(x => /"command":"run"/.test(x)).map(x => { try 
     const extB = takeBlocked(), busy9 = await rotCard(p);
     await p.screenshot({ path: SHOTS + "tune-t9-4-extruding.png" });
     ok("T9 extrude", hot.nextOn && !hot.hold && /100 mm at 1 mm\/s/.test(askX9 || "") && /2 minutes/.test(askX9 || "") && lateB.length === 0 && !lateC.nextOn
-      && runs(extB).join() === "M83\nG1 E100 F60" && busy9.phase === "busy" && !extB.some(x => /M109|TURN_OFF/.test(x)), { hot, askX9, lateB, lateC, extB, busy9: busy9.phase });
+      && runs(extB).join() === "M83\nG1 E100 F60\nM400" && runs(extB)[0].split("\n").pop() === "M400" && busy9.phase === "busy" && !extB.some(x => /M109|TURN_OFF/.test(x)), { hot, askX9, lateB, lateC, extB, busy9: busy9.phase });
     await ack(p, extB); await p.waitForTimeout(600);
 
     // T9 maths: r = 18.7 → actual 101.3, new = old × 101.3 / 100; Save = diff confirm, then /tune/save, heaters off, done
@@ -946,6 +946,42 @@ const runs = list => list.filter(x => /"command":"run"/.test(x)).map(x => { try 
       && done9.step === 4 && /next restart/i.test(done9.text), { diffOpen: (diffOpen || "").slice(0, 200), preSave, saveB, done9: done9.text.slice(0, 160) });
     await p.click("#kui-wiz-next"); await p.waitForTimeout(500);
     ok("T9 done closes", !(await wizOf(p)) && takeBlocked().filter(x => !WIZOFF.test(x)).length === 0);
+
+    // T9 the run's answer comes as soon as the move is queued: the measure step stays locked while Klipper's queue is busy
+    await fakeIdle(p); await kx(p, 28, 0); await p.waitForTimeout(300); takeBlocked();
+    await toExtrude(p, T9); await p.click("#kui-wiz-next"); await p.waitForTimeout(250); await yes(p); await p.waitForTimeout(500);
+    const bsent = takeBlocked();
+    await p.evaluate(`${VM}.applyKlipper({ delta: { idle_timeout: { state: "Printing" } } })`);
+    await ack(p, bsent); await p.waitForTimeout(600);
+    const bl = await rotCard(p), blIn = await p.evaluate(() => document.getElementById("kui-rot-rem").disabled);
+    await p.screenshot({ path: SHOTS + "tune-t9-9-wait.png" });
+    await p.evaluate(`${VM}.wizNext()`); await p.waitForTimeout(300);
+    const blB = takeBlocked();
+    await p.evaluate(`${VM}.applyKlipper({ delta: { idle_timeout: { state: "Ready" } } })`); await p.waitForTimeout(400);
+    const bl2 = await p.evaluate(() => document.getElementById("kui-rot-rem").disabled);
+    await setRem(p, "18.7"); const bl3 = await rotCard(p);
+    ok("T9 measure waits while Klipper is extruding", /\nM400$/.test(runs(bsent).pop() || "") && bl.step === 3 && blIn && !bl.nextOn && /Extruding — wait for it to finish/.test(bl.err) && blB.length === 0 && !bl2 && bl3.nextOn && !bl3.err, { bsent, bl, blIn, blB, bl2, bl3: bl3.nextOn });
+    // a print starting while the save dialog is open closes the wizard and the dialog; Save can't post
+    await p.click("#kui-wiz-next"); await p.waitForTimeout(1500); takeBlocked();
+    const dlgOpen = await p.evaluate(() => getComputedStyle(document.getElementById("kui-tune-diff")).display !== "none");
+    await p.evaluate(`${VM}.flags({ operational: true, printing: true })`); await p.waitForTimeout(500);
+    const dlgGone = await p.evaluate(() => getComputedStyle(document.getElementById("kui-tune-diff")).display === "none");
+    await p.evaluate(`${VM}.tuneSaveGo()`); await p.waitForTimeout(400);
+    const dlgB = takeBlocked();
+    ok("T9 print during the save dialog closes it", dlgOpen && dlgGone && !(await wizOf(p)) && !dlgB.some(x => /tune\/save/.test(x)) && runs(dlgB).length === 0, { dlgOpen, dlgGone, dlgB });
+    await fakeIdle(p); await kx(p, 28, 0); await p.waitForTimeout(300); takeBlocked();
+    // input parsing: "abc" asks for a number, "18,7" works, saved:false says nothing changed
+    await toMeasure(p);
+    await setRem(p, "abc"); const pa = await rotCard(p);
+    await setRem(p, "18,7"); const pc = await rotCard(p);
+    FORCE_UNCHANGED = true;
+    await p.click("#kui-wiz-next"); await p.waitForTimeout(1500); takeBlocked();
+    await p.click("#kui-diff-save"); await p.waitForTimeout(800); FORCE_UNCHANGED = false;
+    const uc = await rotCard(p); takeBlocked();
+    ok("T9 input parsing", pa.err === "Enter the remaining length in mm, for example 18.7" && !pa.nextOn && pc.nextOn && !pc.err && pc.rows.map(r => r.join("|")).join(";").indexOf(NEW9.toFixed(3)) >= 0, { pa: pa.err, pc: pc.err, rows: pc.rows });
+    ok("T9 saved:false says nothing changed", uc.step === 4 && /Already in printer\.cfg — nothing changed/.test(uc.text) && !/Rotation distance saved/.test(uc.text), { text: uc.text });
+    await p.click("#kui-wiz-next"); await p.waitForTimeout(400); takeBlocked();
+    await fakeIdle(p); await kx(p, 28, 0); await p.waitForTimeout(300); takeBlocked();
 
     // T9 refuse: r = 45 → 75 mm extruded → refusal, Save stays disabled, nothing posted; Cancel turns the heater off
     await fakeIdle(p); await kx(p, 28, 0); await p.waitForTimeout(300); takeBlocked();
@@ -1026,6 +1062,7 @@ const runs = list => list.filter(x => /"command":"run"/.test(x)).map(x => { try 
     ok("T9 phone: no page errors", ph9._errs.length === 0, ph9._errs.join(" | "));
     await ph9.context().close();
     await fakeIdle(p); await p.waitForTimeout(200); takeBlocked();
+    await p.evaluate(`(function (v) { if (v._ak9) { v.applyKlipper = v._ak9; delete v._ak9; } })(${VM})`);   // freezeX undone
 
     // the real printer (GET only): cold, idle, and Klipper not restarted by this run
     const real = await p.evaluate(() => Promise.all([fetch(BASEURL + "api/printer", { headers: { "X-Api-Key": UI_API_KEY } }).then(r => r.json()),

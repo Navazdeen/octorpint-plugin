@@ -110,6 +110,7 @@ window.KobraWizards = function (self, h) {
         var w = self.wiz();
         gen++; clearInterval(beatTimer); beatTimer = null; unconfirmed = null;
         self.wiz(null); self.wizError(""); lostMsg = "";
+        if (self.tuneSaveWizardAbort) self.tuneSaveWizardAbort();   // a save dialog this wizard opened must not outlive it
         if (w) beat(false, w.token);
     }
     // a print owns the heaters: close without sending anything and say so
@@ -684,7 +685,7 @@ window.KobraWizards = function (self, h) {
        printer.cfg diff, posts /tune/save for wizard "rotation", then turns the heater off. Nothing is extruded unless the
        nozzle is within 5 degrees of its target, checked again right before the command; a command whose outcome is unknown
        (OctoPrint's fallback) is never saved from. */
-    var ROT_MARK = 120, ROT_REQ = 100, ROT_CMD = "M83\nG1 E100 F60";
+    var ROT_MARK = 120, ROT_REQ = 100, ROT_CMD = "M83\nG1 E100 F60\nM400";   // Klipper answers once a move is queued; M400 makes the answer wait for the move to end
     function exr() { return self.kstat().extruder || {}; }
     function rotOld(d) { var o = Number(d && d.old); if (o > 0) return o; o = Number(((cfgfile().settings || {}).extruder || {}).rotation_distance); return o > 0 ? o : NaN; }
     function rotHot(d) {   // the heater is set to the wizard's temperature and the nozzle is within 5 °C of it
@@ -704,7 +705,8 @@ window.KobraWizards = function (self, h) {
         var s = String(d && d.remText !== undefined && d.remText !== null ? d.remText : "").trim().replace(",", "."), old = rotOld(d);
         if (d && d.unconfirmed) return { ok: false, kind: "unknown", msg: "" };
         if (s === "") return { ok: false, kind: "empty", msg: "" };
-        if (!/^\d{1,3}(\.\d{1,2})?$/.test(s) || Number(s) > ROT_MARK) return { ok: false, kind: "range", msg: "The filament left is 0–" + ROT_MARK + " mm. Enter the length you measured." };
+        if (!/^\d{1,3}(\.\d{1,2})?$/.test(s)) return { ok: false, kind: "parse", msg: "Enter the remaining length in mm, for example 18.7" };
+        if (Number(s) > ROT_MARK) return { ok: false, kind: "range", msg: "The filament left is 0–" + ROT_MARK + " mm. Enter the length you measured." };
         if (!(old > 0)) return { ok: false, kind: "noold", msg: "Klipper hasn't reported the current rotation_distance, so a new one can't be worked out. Close this and try again once Klipper is ready." };
         var left = Number(s), actual = ROT_MARK - left;
         if (Math.abs(actual - ROT_REQ) > 20) return { ok: false, kind: "refused", actual: actual, msg: "Measured " + rotNum(actual) + " mm instead of " + ROT_REQ + "; re-mark and run again." };
@@ -715,8 +717,10 @@ window.KobraWizards = function (self, h) {
         write: function (v) { var w = self.wiz(); if (w && w.id === "rotation" && w.step === 3) patchData({ remText: String(v) }, "rotation"); }
     });
     function rotData() { var w = self.wiz(); return w && w.id === "rotation" ? w.data : null; }
+    // the extrusion is still running (Klipper's queue is busy): no measuring or saving yet
+    self.wizRotWait = ko.pureComputed(function () { var d = rotData(); return d && !d.unconfirmed && rotQueueBusy() ? "Extruding — wait for it to finish" : ""; });
     self.wizRotUnknown = ko.pureComputed(function () { var d = rotData(); return !!d && !!d.unconfirmed; });
-    self.wizRotErr = ko.pureComputed(function () { var d = rotData(); return d ? rotCalc(d).msg || "" : ""; });
+    self.wizRotErr = ko.pureComputed(function () { var d = rotData(); return d ? self.wizRotWait() || rotCalc(d).msg || "" : ""; });
     self.wizRotRows = ko.pureComputed(function () {
         var d = rotData(), c = d ? rotCalc(d) : null; if (!c || !c.ok) return [];
         return [{ k: "Extruded", v: rotNum(c.actual) + " mm", n: false }, { k: "Old rotation_distance", v: rotNum(c.old), n: false }, { k: "New rotation_distance", v: rotNum(c.neu), n: true }];
@@ -801,20 +805,22 @@ window.KobraWizards = function (self, h) {
                     return d.unconfirmed ? "The extrusion command went out without a reply from Klipper, so this page can't tell whether it ran. Nothing is saved from an unknown result. Check the console; to measure, close this (the heater goes off) and run the calibration again."
                         : "Measure from the extruder inlet up to your mark, in millimetres. The rest of the 120 mm went in. The new value is worked out from it and shown before anything is saved.";
                 },
-                valid: function (d) { return rotCalc(d).ok; },
+                valid: function (d) { return rotCalc(d).ok && !rotQueueBusy(); },
                 run: function (d, done) {
                     var c = rotCalc(d);
+                    if (rotQueueBusy()) { done(false, "Extruding — wait for it to finish"); return; }
                     if (!c.ok) { done(false, c.msg || "Enter the length left first."); return; }
                     self.tuneSaveWizard({ rotation_distance: c.neu }, "rotation", function (ok, msg) {
                         if (!ok) { done(false, msg); return; }
                         if (!printing()) self.gcode("TURN_OFF_HEATERS", null, null);
+                        if (msg && msg.saved === false) d.same = true;
                         done(true);
                     });
                 }
             },
             {
-                key: "done", act: "Done", title: "Rotation distance saved",
-                text: "Saved after the next restart (the chip shows when); the extruder uses the new rotation_distance from then on. The heater is off; let the nozzle cool before touching it."
+                key: "done", act: "Done", title: function (d) { return d.same ? "Already in printer.cfg" : "Rotation distance saved"; },
+                text: function (d) { return d.same ? "Already in printer.cfg — nothing changed. The heater is off; let the nozzle cool before touching it." : "Saved after the next restart (the chip shows when); the extruder uses the new rotation_distance from then on. The heater is off; let the nozzle cool before touching it."; }
             }
         ]
     });
