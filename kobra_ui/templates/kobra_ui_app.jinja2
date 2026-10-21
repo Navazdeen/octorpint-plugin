@@ -74,6 +74,36 @@ try { if (window.localStorage.getItem("kobra_ui.classic") !== "1") document.docu
   </div>
 </script>
 
+<script type="text/html" id="kui-wiz-heatnoz">
+  <div class="wheat" data-bind="foreach: wizHeatNoz">
+    <div class="wh"><span class="wl" data-bind="text: label"></span><span class="wm"><i data-bind="style: { transform: 'scaleX(' + frac() + ')' }"></i></span><span class="wv num" data-bind="text: text()"></span></div>
+  </div>
+</script>
+
+<script type="text/html" id="kui-wiz-rotext">
+  <div class="wext" data-bind="css: { go: wizPhase() === 'busy' }">
+    <i class="fa-solid fa-arrow-down-long wflow" aria-hidden="true"></i>
+    <span class="wxm"><i></i></span>
+    <span class="wxv num">100 mm</span>
+  </div>
+</script>
+
+<script type="text/html" id="kui-wiz-rotmeasure">
+  <div class="wpick">
+    <!-- ko ifnot: wizRotUnknown() -->
+    <label class="wtemp" for="kui-rot-rem"><span class="wl">Left</span>
+      <input id="kui-rot-rem" class="num" type="number" inputmode="decimal" step="0.1" min="0" max="120" data-bind="textInput: wizRotText, attr: { 'aria-invalid': wizRotErr() ? 'true' : 'false' }">
+      <span class="wu">mm</span></label>
+    <p class="kblock" id="kui-rot-err" role="alert" data-bind="visible: wizRotErr(), text: wizRotErr()"></p>
+    <table class="wtable wrot" id="kui-rot-table" data-bind="visible: wizRotRows().length">
+      <tbody data-bind="foreach: wizRotRows()">
+        <tr><th scope="row" data-bind="text: k"></th><td class="num" data-bind="text: v, css: { wnew: n }"></td></tr>
+      </tbody>
+    </table>
+    <!-- /ko -->
+  </div>
+</script>
+
 <script type="text/html" id="kui-wiz-pidpick">
   <div class="wpick">
     <div class="wseg" role="radiogroup" aria-label="Heater to tune">

@@ -472,7 +472,7 @@ window.KobraWizards = function (self, h) {
     function pidNew(h) { var it = (cfgfile().save_config_pending_items || {})[h]; return it && it.pid_kp !== undefined ? { kp: it.pid_kp, ki: it.pid_ki, kd: it.pid_kd } : null; }
     // new values that weren't there (or were different) when this run started
     function pidFresh(d) { var n = pidNew(d.heater); return !!n && JSON.stringify(n) !== d.before; }
-    function patchData(patch) { var w = self.wiz(); if (w && w.id === "pid") self.wiz($.extend({}, w, { data: $.extend({}, w.data, patch) })); }
+    function patchData(patch, id) { var w = self.wiz(); if (w && w.id === (id || "pid")) self.wiz($.extend({}, w, { data: $.extend({}, w.data, patch) })); }
 
     // Klipper may still be busy with a PID_CALIBRATE: its G-code queue is held ("Printing" in idle_timeout), or this
     // wizard run sent its PID command without seeing it end (no reply, or a reload since) and the heater still has a
@@ -482,10 +482,10 @@ window.KobraWizards = function (self, h) {
     function pidBusy(d) { return pidQueueBusy() || pidHeaterBusy(d); }
     // sent through OctoPrint without a reply, no new values yet and Klipper still busy: only an emergency stop helps
     function pidStillRunning(d) { return !!d.unconfirmed && !pidFresh(d) && pidBusy(d); }
-    function estopConfirm(stillBusy, stop) {
-        self.confirm("Emergency stop?", "PID tuning can't be stopped with a normal command. An emergency stop halts Klipper at once and turns every heater off; the printer then needs a firmware restart, and the new values are lost.",
+    function estopConfirm(stillBusy, stop, text, doneTitle) {
+        self.confirm("Emergency stop?", text || "PID tuning can't be stopped with a normal command. An emergency stop halts Klipper at once and turns every heater off; the printer then needs a firmware restart, and the new values are lost.",
             "Emergency stop", true, function () {
-                if (!stillBusy()) { self.toast("The tuning had already finished", "info", "Nothing was stopped."); return; }
+                if (!stillBusy()) { self.toast(doneTitle || "The tuning had already finished", "info", "Nothing was stopped."); return; }
                 self.emergencyStop(); stop();
             });
     }
@@ -674,6 +674,147 @@ window.KobraWizards = function (self, h) {
             {
                 key: "done", act: "Done", title: "PID values saved",
                 text: function (d) { return "Saved after the next restart (the chip shows when); the " + pidOf(d).name + " uses the new values from then on."; }
+            }
+        ]
+    });
+
+    /* ------------------------------ extruder rotation distance ------------------------------
+       Heat (M104, the page waits: never M109), mark the filament 120 mm above the inlet, extrude 100 mm (M83, G1 E100 F60),
+       measure what is left, then new = old x (120 - left) / 100 (the same maths as tuning.rotation_distance). Save shows the
+       printer.cfg diff, posts /tune/save for wizard "rotation", then turns the heater off. Nothing is extruded unless the
+       nozzle is within 5 degrees of its target, checked again right before the command; a command whose outcome is unknown
+       (OctoPrint's fallback) is never saved from. */
+    var ROT_MARK = 120, ROT_REQ = 100, ROT_CMD = "M83\nG1 E100 F60";
+    function exr() { return self.kstat().extruder || {}; }
+    function rotOld(d) { var o = Number(d && d.old); if (o > 0) return o; o = Number(((cfgfile().settings || {}).extruder || {}).rotation_distance); return o > 0 ? o : NaN; }
+    function rotHot(d) {   // the heater is set to the wizard's temperature and the nozzle is within 5 °C of it
+        var e = exr(), t = Number(e.target), a = Number(e.temperature);
+        return t > 0 && Math.abs(t - d.nozzle) <= 1 && isFinite(a) && Math.abs(a - t) <= 5;
+    }
+    function rotQueueBusy() { return ((self.kstat().idle_timeout || {}).state) === "Printing"; }
+    function rotHotWhy(d) {
+        var e = exr(), t = Number(e.target), a = Number(e.temperature);
+        if (!(t > 0)) return "The nozzle heater is off. Close this and start again.";
+        if (Math.abs(t - d.nozzle) > 1) return "The nozzle target is " + deg(t) + " instead of " + deg(d.nozzle) + " (changed outside this calibration). Close this and start again.";
+        return "The nozzle is at " + deg(a) + ". Extruding needs it within 5 °C of " + deg(t) + ": wait until it has heated up again.";
+    }
+    function rotNum(n) { return String(+Number(n).toFixed(3)); }
+    // the measured length: parsed and checked like tuning.rotation_distance
+    function rotCalc(d) {
+        var s = String(d && d.remText !== undefined && d.remText !== null ? d.remText : "").trim().replace(",", "."), old = rotOld(d);
+        if (d && d.unconfirmed) return { ok: false, kind: "unknown", msg: "" };
+        if (s === "") return { ok: false, kind: "empty", msg: "" };
+        if (!/^\d{1,3}(\.\d{1,2})?$/.test(s) || Number(s) > ROT_MARK) return { ok: false, kind: "range", msg: "The filament left is 0–" + ROT_MARK + " mm. Enter the length you measured." };
+        if (!(old > 0)) return { ok: false, kind: "noold", msg: "Klipper hasn't reported the current rotation_distance, so a new one can't be worked out. Close this and try again once Klipper is ready." };
+        var left = Number(s), actual = ROT_MARK - left;
+        if (Math.abs(actual - ROT_REQ) > 20) return { ok: false, kind: "refused", actual: actual, msg: "Measured " + rotNum(actual) + " mm instead of " + ROT_REQ + "; re-mark and run again." };
+        return { ok: true, actual: actual, old: old, neu: Number((old * actual / ROT_REQ).toFixed(3)) };
+    }
+    self.wizRotText = ko.pureComputed({
+        read: function () { var w = self.wiz(); return w && w.id === "rotation" && w.data.remText !== undefined ? String(w.data.remText) : ""; },
+        write: function (v) { var w = self.wiz(); if (w && w.id === "rotation" && w.step === 3) patchData({ remText: String(v) }, "rotation"); }
+    });
+    function rotData() { var w = self.wiz(); return w && w.id === "rotation" ? w.data : null; }
+    self.wizRotUnknown = ko.pureComputed(function () { var d = rotData(); return !!d && !!d.unconfirmed; });
+    self.wizRotErr = ko.pureComputed(function () { var d = rotData(); return d ? rotCalc(d).msg || "" : ""; });
+    self.wizRotRows = ko.pureComputed(function () {
+        var d = rotData(), c = d ? rotCalc(d) : null; if (!c || !c.ok) return [];
+        return [{ k: "Extruded", v: rotNum(c.actual) + " mm", n: false }, { k: "Old rotation_distance", v: rotNum(c.old), n: false }, { k: "New rotation_distance", v: rotNum(c.neu), n: true }];
+    });
+    self.wizHeatNoz = [{
+        label: "Nozzle",
+        frac: ko.pureComputed(function () { var w = self.wiz(), t = w && w.data ? Number(w.data.nozzle) : 0, a = Number(exr().temperature); return t > 0 && isFinite(a) ? Math.max(0, Math.min(1, a / t)).toFixed(4) : "0"; }),
+        text: ko.pureComputed(function () { var w = self.wiz(), a = Number(exr().temperature); return (isFinite(a) ? a.toFixed(1) : "—") + " / " + deg(w && w.data ? w.data.nozzle : 0); })
+    }];
+    // the heater was turned off or changed elsewhere (10 s grace for the first status after the M104)
+    function rotLost(d) {
+        self.kstat(); self.now();
+        if (!d.sentAt || Date.now() - d.sentAt < 10000) return null;
+        var t = Number(exr().target);
+        if (isNaN(t) || Math.abs(t - d.nozzle) <= 1) return null;
+        return "The nozzle heater was turned off or changed outside this calibration (a Klipper restart, or a command from somewhere else). Nothing was changed.";
+    }
+    function rotEstop() {
+        return { label: "Emergency stop…", run: function (dd, ctl) {
+            estopConfirm(ctl.busy, ctl.close, "The extrusion can't be stopped with a normal command. An emergency stop halts Klipper at once and turns every heater off; the printer then needs a firmware restart.", "The extrusion had already finished");
+        } };
+    }
+
+    self.wizRegister("rotation", {
+        title: "Extruder rotation distance",
+        sub: "Mark 120 mm, extrude 100, measure what's left",
+        lostTitle: "Heating stopped",
+        init: function () {
+            var st = self.kstat(), ps = (((st.configfile || {}).settings || {})["gcode_macro _printer_settings"]) || {};
+            var t = parseFloat(ps.variable_filament_temp), old = rotOld(null);
+            return { nozzle: t > 0 ? t : 220, old: old > 0 ? old : null, remText: "" };
+        },
+        // the heater is only ours once the M104 went out; Cancel while the filament is moving is the emergency stop
+        cleanup: function (d) { return d.sentAt ? "TURN_OFF_HEATERS" : ""; },
+        steps: [
+            {
+                key: "heat", title: "Heat the nozzle", act: "Heat up", ask: "Heat the nozzle?", view: "heatnoz", waitLabel: "Heating…",
+                text: function (d) { return "The nozzle heats to " + deg(d.nozzle) + ", the filament temperature from your printer settings. The next step opens once it is within 5 °C of that."; },
+                physical: function (d) { return "Heats the nozzle to " + deg(d.nozzle) + ". Cancel turns it off again."; },
+                run: function (d, done) { d.sentAt = Date.now(); self.gcode("M104 S" + d.nozzle, done, null); },
+                ready: rotHot,
+                lost: rotLost,
+                status: function (d) { return "Waiting until the nozzle is within 5 °C of " + deg(d.nozzle) + "."; }
+            },
+            {
+                key: "mark", title: "Mark the filament 120 mm above the extruder inlet", lostTitle: "Heating stopped",
+                text: "Measure 120 mm up from the top of the extruder inlet and mark the filament there with a pen or a piece of tape. The nozzle stays hot meanwhile: keep your hands clear of it.",
+                lost: rotLost,
+                status: function (d) { return "Nozzle " + (isFinite(Number(exr().temperature)) ? Number(exr().temperature).toFixed(1) : "—") + " / " + deg(d.nozzle); }
+            },
+            {
+                key: "extrude", title: "Extrude 100 mm", act: "Extrude", ask: "Extrude 100 mm?", view: "rotext", busyLabel: "Extruding…",
+                text: "The extruder pushes 100 mm of filament through the hot nozzle. It flows out of the nozzle: keep the way under it clear.",
+                physical: "Extrudes 100 mm at 1 mm/s, about 2 minutes. Filament comes out of the hot nozzle; keep hands clear. Cancel is an emergency stop while it runs.",
+                run: function (d, done) {
+                    if (!rotHot(d)) { done(false, "The nozzle is no longer within 5 °C of " + deg(d.nozzle) + ". Wait until it has heated up again, then press Extrude."); return; }
+                    d.sent = true;
+                    self.gcode(ROT_CMD, function (ok, info) {
+                        if (!ok) d.sent = false;
+                        else if (info && info.fallback) { d.unconfirmed = true; self.toast("No reply from Klipper for the extrusion", "bad", "It went out through OctoPrint. Check the console to see whether it ran; nothing will be saved from it."); }
+                        done(ok, info);
+                    }, null);
+                },
+                status: function (d) { return "Extruding 100 mm at 1 mm/s. Leave the filament alone until it stops."; },
+                busyCancel: rotEstop(),
+                // a run from before a reload may still be moving the filament: don't queue a second one behind it
+                hold: function (d) {
+                    if (d.sent) return rotQueueBusy() ? "Klipper is still busy, perhaps extruding. Wait until it finishes, or use Emergency stop." : null;
+                    if (rotQueueBusy()) return "Klipper is busy with another command. Wait until it finishes.";
+                    return rotHot(d) ? null : rotHotWhy(d);
+                },
+                resumeText: function (d) {
+                    return d.sent ? "The page reloaded while the filament was being extruded. If Klipper has finished, Continue goes on to measuring; while it is still extruding, Continue waits and Emergency stop is the only way to halt it."
+                        : "The page reloaded before the filament was extruded. Continue offers the extrusion again.";
+                },
+                resumeReady: function (d) { return !!d.sent && !rotQueueBusy(); }
+            },
+            {
+                key: "measure", view: "rotmeasure", act: "Save", busyLabel: "Saving…",
+                title: function (d) { return d.unconfirmed ? "Check the console" : "Measure what is left"; },
+                text: function (d) {
+                    return d.unconfirmed ? "The extrusion command went out without a reply from Klipper, so this page can't tell whether it ran. Nothing is saved from an unknown result. Check the console; to measure, close this (the heater goes off) and run the calibration again."
+                        : "Measure from the extruder inlet up to your mark, in millimetres. The rest of the 120 mm went in. The new value is worked out from it and shown before anything is saved.";
+                },
+                valid: function (d) { return rotCalc(d).ok; },
+                run: function (d, done) {
+                    var c = rotCalc(d);
+                    if (!c.ok) { done(false, c.msg || "Enter the length left first."); return; }
+                    self.tuneSaveWizard({ rotation_distance: c.neu }, "rotation", function (ok, msg) {
+                        if (!ok) { done(false, msg); return; }
+                        if (!printing()) self.gcode("TURN_OFF_HEATERS", null, null);
+                        done(true);
+                    });
+                }
+            },
+            {
+                key: "done", act: "Done", title: "Rotation distance saved",
+                text: "Saved after the next restart (the chip shows when); the extruder uses the new rotation_distance from then on. The heater is off; let the nozzle cool before touching it."
             }
         ]
     });

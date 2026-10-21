@@ -277,7 +277,23 @@ window.KobraTune = function (self, h) {
         OctoPrint.get("plugin/" + PLUGIN + "/tune/preview", { data: { changes: JSON.stringify(file) } }).done(function (r) { show(r && r.diff); })
             .fail(function (x) { saveJob = null; self.toast("Couldn't preview the change", "bad", failText(x, "No answer from OctoPrint. Try again.")); });
     };
-    self.tuneSaveCancel = function () { self.tuneDiffOpen(false); saveJob = null; };
+    // the same diff dialog for a wizard: done(true, response) after a save, done(false, message) when declined or failed
+    self.tuneSaveWizard = function (changes, wizard, done) {
+        var job = { file: changes, fileRows: [], probeRows: [], probe: false, wizard: wizard, done: done };
+        saveJob = job;
+        OctoPrint.get("plugin/" + PLUGIN + "/tune/preview", { data: { changes: JSON.stringify(changes), wizard: wizard } })
+            .done(function (r) { if (saveJob !== job) return; self.tuneDiffLines(diffLines(r && r.diff)); self.tuneDiffZ(false); self.tuneDiffOpen(true); })
+            .fail(function (x) {
+                if (saveJob === job) saveJob = null;
+                var why = failText(x, "No answer from OctoPrint. Try again.");
+                self.toast("Couldn't preview the change", "bad", why);
+                done(false, "Couldn't preview the change: " + why);
+            });
+    };
+    self.tuneSaveCancel = function () {
+        var job = saveJob; self.tuneDiffOpen(false); saveJob = null;
+        if (job && job.done) job.done(false, "Not saved. Press Save to review the change again, or cancel.");
+    };
     self.tuneSaveGo = function () {
         var job = saveJob; self.tuneDiffOpen(false); saveJob = null;
         if (!job) return;
@@ -291,10 +307,15 @@ window.KobraTune = function (self, h) {
         }
         if (!Object.keys(job.file).length) { probeStep(); return; }
         self.tuneDiffBusy(true);
-        OctoPrint.postJson("plugin/" + PLUGIN + "/tune/save", { changes: job.file }).done(function (r) {
+        OctoPrint.postJson("plugin/" + PLUGIN + "/tune/save", job.wizard ? { changes: job.file, wizard: job.wizard } : { changes: job.file }).done(function (r) {
             self.toast(r && r.saved === false ? "printer.cfg already has these values" : "Saved to printer.cfg", r && r.saved === false ? "info" : "good", "They apply after the next Klipper restart.");
             flashRows(job.fileRows); probeStep();
-        }).fail(function (x) { self.toast("Couldn't save to printer.cfg", "bad", settingsFail(x, "No answer from OctoPrint. Try again.")); })
+            if (job.done) job.done(true, r);
+        }).fail(function (x) {
+            var why = settingsFail(x, "No answer from OctoPrint. Try again.");
+            self.toast("Couldn't save to printer.cfg", "bad", why);
+            if (job.done) job.done(false, "Couldn't save to printer.cfg: " + why);
+        })
             .always(function () { self.tuneDiffBusy(false); });
     };
 

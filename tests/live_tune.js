@@ -2,7 +2,7 @@
 // safety net below and never reaches the printer; Klipper and print state are simulated in the browser.
 const { chromium } = require("playwright"); const fs = require("fs");
 const R = []; const ONLY = process.argv[2] || "all"; const BLOCKED = []; let FORCE_RUN_FAIL = false; let FORCE_403 = false; let FORCE_RUN_500 = false;
-function ok(n, p, d) { R.push((p ? "PASS " : "FAIL ") + n + (d !== undefined ? " - " + (typeof d === "string" ? d : JSON.stringify(d)).slice(0, 220) : "")); }
+function ok(n, p, d) { R.push((p ? "PASS " : "FAIL ") + n + (d !== undefined ? " - " + (typeof d === "string" ? d : JSON.stringify(d)).slice(0, +process.env.DET || 220) : "")); }
 const VM = "ko.dataFor(document.getElementById('kui'))";
 const SHOTS = "/home/navaz/kobra-printer/shots/";
 async function open(b, w, h, route, opts) {
@@ -345,7 +345,7 @@ const runs = list => list.filter(x => /"command":"run"/.test(x)).map(x => { try 
     await p.evaluate(() => document.getElementById("kui-tune-wiz").scrollIntoView());
     await (await p.$("#kui-tune-wiz")).screenshot({ path: SHOTS + "tune-t7-calibrate.png" });
     ok("T7 calibrate card", list.length === 3 && list.map(x => x.id).join() === "zoffset,pid,rotation" && list[0].start && /Z offset/.test(list[0].text)
-      && list[1].start && /PID/.test(list[1].text) && !list[2].start && /Coming next/.test(list[2].text), list);
+      && list[1].start && /PID/.test(list[1].text) && list[2].start && /rotation distance/i.test(list[2].text) && !/Coming next/.test(list[2].text), list);
 
     // blocked mid-print
     await p.evaluate(`${VM}.flags({ operational: true, printing: true })`); await p.waitForTimeout(300);
@@ -845,6 +845,188 @@ const runs = list => list.filter(x => /"command":"run"/.test(x)).map(x => { try 
     ok("T8 phone: no page errors", ph8._errs.length === 0, ph8._errs.join(" | "));
     await ph8.context().close();
 
+
+    let T9, OLD9, NEW9;
+    {
+    // ---------------- T9 rotation distance wizard ----------------
+    // SAFETY: M104, M83 + G1 E100 (a real 100 mm extrusion), /tune/save (edits the real printer.cfg) and TURN_OFF_HEATERS are all
+    // held back by the net (only GET /tune/preview, read-only, goes through). The nozzle is simulated with applyKlipper's extruder
+    // temperature/target; run completion with a pushed {run: {id, ok}}.
+    await go(p, "tune"); await p.waitForTimeout(300);
+    const net9 = await netOn(p);
+    ok("T9 safety net active", net9);
+    if (!net9) throw new Error("safety net not active: T9 stopped before touching the rotation wizard");
+    await fakeIdle(p); await noPending(p); await p.waitForTimeout(300); takeBlocked();
+    T9 = parseFloat(((cfg["gcode_macro _printer_settings"] || {}).variable_filament_temp)) || 220;
+    OLD9 = Number((cfg.extruder || {}).rotation_distance);
+    NEW9 = Number((OLD9 * 101.3 / 100).toFixed(3));
+    // the real printer pushes its own extruder temperature every few seconds: keep those pushes out of the page, so only kx() decides the simulated nozzle
+    const freezeX = pg => pg.evaluate(`(function (v) { if (v._ak9) return; v._ak9 = v.applyKlipper;
+      v.applyKlipper = function (m) { if (!v._kx9 && m) { m = Object.assign({}, m);
+        if (m.delta && m.delta.extruder) { m.delta = Object.assign({}, m.delta); delete m.delta.extruder; }
+        if (m.status) { m.status = Object.assign({}, m.status, { extruder: (v.kstat() || {}).extruder }); } }
+        return v._ak9.call(v, m); }; })(${VM})`);
+    const kx = (pg, a, t) => pg.evaluate(`(function (v) { v._kx9 = true; try { v.applyKlipper({ delta: { extruder: { temperature: ${a}, target: ${t} } } }); } finally { v._kx9 = false; } })(${VM})`);
+    const rotCard = pg => pg.evaluate(() => { const vis = e => !!(e && e.offsetParent), q = s => document.querySelector(s), v = ko.dataFor(document.getElementById("kui")), w = v.wiz && v.wiz();
+      return { step: w ? w.step : null, phase: w ? w.phase : null, next: vis(q("#kui-wiz-next")) ? q("#kui-wiz-next").textContent.trim() : null, nextOn: !!(q("#kui-wiz-next") && !q("#kui-wiz-next").disabled),
+        cancel: vis(q("#kui-wiz-cancel")) ? q("#kui-wiz-cancel").textContent.trim() : null, cancelOn: !!(q("#kui-wiz-cancel") && !q("#kui-wiz-cancel").disabled),
+        hold: vis(q("#kui-wiz-hold")) ? q("#kui-wiz-hold").textContent.trim() : "", err: vis(q("#kui-rot-err")) ? q("#kui-rot-err").textContent.trim() : "",
+        input: q("#kui-rot-rem") ? q("#kui-rot-rem").value : null, status: vis(q("#kui-wiz-status")) ? q("#kui-wiz-status").textContent.trim() : "",
+        rows: [...document.querySelectorAll("#kui-rot-table tbody tr")].map(r => [...r.children].map(c => c.textContent.trim())), text: vis(q("#kui-wiz")) ? q("#kui-wiz").innerText : "" }; });
+    const rotStart = async pg => { await pg.click("#kui-wiz-start-rotation"); await pg.waitForTimeout(300); await yes(pg); await pg.waitForTimeout(500); };
+    // heat confirmed and reached → mark step → Next → armed extrude step
+    const toExtrude = async (pg, temp) => {
+      await rotStart(pg); await kx(pg, temp - 2, temp); await pg.waitForTimeout(400);
+      await pg.click("#kui-wiz-next"); await pg.waitForTimeout(400); };
+    const toMeasure = async pg => {   // armed extrude → confirm → sent → acknowledged
+      await toExtrude(pg, T9); await pg.click("#kui-wiz-next"); await pg.waitForTimeout(250); await yes(pg); await pg.waitForTimeout(500);
+      const sent = takeBlocked(); await ack(pg, sent); await pg.waitForTimeout(500); return sent; };
+    const setRem = async (pg, v) => { await pg.fill("#kui-rot-rem", String(v)); await pg.waitForTimeout(250); };
+
+    await freezeX(p);
+    // heat: confirm, then M104 only (no M109), the page waits for the nozzle
+    await p.click("#kui-wiz-start-rotation"); await p.waitForTimeout(300);
+    const askR = await confirmBox(p), pre9 = takeBlocked();
+    await yes(p); await p.waitForTimeout(500);
+    const heat9 = takeBlocked(), c9a = await rotCard(p);
+    await p.evaluate(() => document.getElementById("kui-main").scrollTo(0, 0));
+    await kx(p, 120, T9); await p.waitForTimeout(500);
+    await p.screenshot({ path: SHOTS + "tune-t9-1-heat.png" });
+    const c9b = await rotCard(p);
+    ok("T9 heat", /nozzle/i.test(askR) && new RegExp(T9 + " °C").test(askR) && WIZON.test(heat9[0] || "") && runs(heat9).join() === "M104 S" + T9 && !runs(heat9).some(s => /M109/.test(s))
+      && pre9.length === 0 && c9a.step === 0 && c9a.phase === "wait" && c9b.step === 0 && c9b.phase === "wait" && !c9b.nextOn, { askR, pre9, heat9, c9a, c9b });
+    await kx(p, T9 - 6, T9); await p.waitForTimeout(500);
+    const c9c = await rotCard(p);
+    await kx(p, T9 - 4, T9); await p.waitForTimeout(500);
+    const c9d = await rotCard(p);
+    await p.screenshot({ path: SHOTS + "tune-t9-2-mark.png" });
+    ok("T9 heat waits for 5 °C", c9c.step === 0 && c9d.step === 1 && /120 mm/.test(c9d.text) && /extruder/i.test(c9d.text), { c9c: c9c.step, c9d });
+
+    // T9 cold refuses: 150 °C with target T9 → Extrude disabled, nothing sent even when forced
+    await kx(p, 150, T9); await p.waitForTimeout(200);
+    await p.click("#kui-wiz-next"); await p.waitForTimeout(400);
+    const cold = await rotCard(p);
+    await p.click("#kui-wiz-next", { force: true }).catch(() => {}); await p.evaluate(`${VM}.wizNext()`); await p.waitForTimeout(300);
+    const coldB = takeBlocked(), coldAsk = await confirmBox(p);
+    await p.screenshot({ path: SHOTS + "tune-t9-3-cold.png" });
+    ok("T9 cold refuses", cold.step === 2 && cold.phase === "armed" && /^Extrude/.test(cold.next || "") && !cold.nextOn && /within 5 °C/.test(cold.hold) && coldB.length === 0 && !coldAsk, { cold, coldB, coldAsk });
+
+    // T9 extrude: hot again → confirm text; the nozzle cools between the confirm and Yes → nothing is sent; then the real send
+    await kx(p, T9 - 2, T9); await p.waitForTimeout(300);
+    const hot = await rotCard(p);
+    await p.click("#kui-wiz-next"); await p.waitForTimeout(300);
+    const askX9 = await confirmBox(p);
+    await kx(p, 150, T9); await p.waitForTimeout(150); await yes(p); await p.waitForTimeout(400);
+    const lateB = takeBlocked(), lateC = await rotCard(p);
+    await kx(p, T9 - 2, T9); await p.waitForTimeout(300);
+    await p.click("#kui-wiz-next"); await p.waitForTimeout(300); await yes(p); await p.waitForTimeout(600);
+    const extB = takeBlocked(), busy9 = await rotCard(p);
+    await p.screenshot({ path: SHOTS + "tune-t9-4-extruding.png" });
+    ok("T9 extrude", hot.nextOn && !hot.hold && /100 mm at 1 mm\/s/.test(askX9 || "") && /2 minutes/.test(askX9 || "") && lateB.length === 0 && !lateC.nextOn
+      && runs(extB).join() === "M83\nG1 E100 F60" && busy9.phase === "busy" && !extB.some(x => /M109|TURN_OFF/.test(x)), { hot, askX9, lateB, lateC, extB, busy9: busy9.phase });
+    await ack(p, extB); await p.waitForTimeout(600);
+
+    // T9 maths: r = 18.7 → actual 101.3, new = old × 101.3 / 100; Save = diff confirm, then /tune/save, heaters off, done
+    const m0 = await rotCard(p);
+    await setRem(p, "18.7");
+    const m1 = await rotCard(p);
+    await p.screenshot({ path: SHOTS + "tune-t9-5-measure.png" });
+    await p.click("#kui-wiz-next"); await p.waitForTimeout(1500);
+    const diffOpen = await p.evaluate(() => { const d = document.getElementById("kui-tune-diff"); return d && getComputedStyle(d).display !== "none" ? d.innerText : null; });
+    const preSave = takeBlocked();
+    await p.screenshot({ path: SHOTS + "tune-t9-6-diff.png" });
+    await p.click("#kui-diff-save"); await p.waitForTimeout(800);
+    const saveB = takeBlocked(), done9 = await rotCard(p);
+    await p.screenshot({ path: SHOTS + "tune-t9-7-done.png" });
+    const flat = m1.rows.map(r => r.join("|")).join(" ; ");
+    ok("T9 maths", m0.step === 3 && !m0.nextOn && m0.input === "" && m1.nextOn && new RegExp("101\\.3").test(flat) && flat.indexOf(OLD9.toFixed(3)) >= 0 && flat.indexOf(NEW9.toFixed(3)) >= 0
+      && (OLD9 !== 7.084 || NEW9 === 7.176) && !m1.err, { m0: m0.rows, m1, OLD9, NEW9 });
+    ok("T9 save: diff confirm, /tune/save, heaters off", !!diffOpen && /rotation_distance/.test(diffOpen) && preSave.length === 0
+      && saveB[0] === '/plugin/kobra_ui/tune/save {"changes":{"rotation_distance":' + NEW9 + '},"wizard":"rotation"}' && runs(saveB).join() === "TURN_OFF_HEATERS"
+      && done9.step === 4 && /next restart/i.test(done9.text), { diffOpen: (diffOpen || "").slice(0, 200), preSave, saveB, done9: done9.text.slice(0, 160) });
+    await p.click("#kui-wiz-next"); await p.waitForTimeout(500);
+    ok("T9 done closes", !(await wizOf(p)) && takeBlocked().filter(x => !WIZOFF.test(x)).length === 0);
+
+    // T9 refuse: r = 45 → 75 mm extruded → refusal, Save stays disabled, nothing posted; Cancel turns the heater off
+    await fakeIdle(p); await kx(p, 28, 0); await p.waitForTimeout(300); takeBlocked();
+    await toMeasure(p);
+    await setRem(p, "45");
+    const rf = await rotCard(p);
+    await p.screenshot({ path: SHOTS + "tune-t9-8-refused.png" });
+    await p.click("#kui-wiz-next", { force: true }).catch(() => {}); await p.evaluate(`${VM}.wizNext()`); await p.waitForTimeout(500);
+    const rfB = takeBlocked(), rfDlg = await p.evaluate(() => { const d = document.getElementById("kui-tune-diff"); return d && getComputedStyle(d).display !== "none"; });
+    ok("T9 refuse", /Measured 75 mm instead of 100; re-mark and run again/.test(rf.err) && !rf.nextOn && rfB.length === 0 && !rfDlg, { rf, rfB, rfDlg });
+    await setRem(p, "130");
+    const rf2 = await rotCard(p);
+    await setRem(p, "");
+    const rf3 = await rotCard(p);
+    ok("T9 input range", !rf2.nextOn && /0.120/.test(rf2.err.replace("–", ".")) && !rf3.nextOn, { rf2: rf2.err, rf3: rf3.err });
+    await p.click("#kui-wiz-cancel"); await p.waitForTimeout(400);
+    const rfC = takeBlocked();
+    ok("T9 cancel turns the heater off", runs(rfC).join() === "TURN_OFF_HEATERS" && rfC.some(x => WIZOFF.test(x)) && !(await wizOf(p)), { rfC });
+
+    // T9 unknown outcome: the extrusion went out through OctoPrint's fallback → nothing is saved from it
+    await fakeIdle(p); await kx(p, 28, 0); await p.waitForTimeout(300); takeBlocked();
+    await toExtrude(p, T9);
+    FORCE_RUN_500 = true; await p.click("#kui-wiz-next"); await p.waitForTimeout(250); await yes(p); await p.waitForTimeout(1200); FORCE_RUN_500 = false;
+    const fbB = takeBlocked(), fbC = await rotCard(p);
+    await p.evaluate(`${VM}.wizNext()`); await p.waitForTimeout(300);
+    const fbB2 = takeBlocked(), fbAsk = await confirmBox(p);
+    ok("T9 unknown outcome is not saved", fbB.some(x => /^\/api\/printer\/command .*G1 E100 F60/.test(x)) && fbC.step === 3 && !fbC.nextOn && /console/i.test(fbC.text)
+      && fbB2.length === 0 && !fbAsk && !fbB.some(x => /tune\/save/.test(x)), { fbB, fbC, fbB2, fbAsk });
+    await p.click("#kui-wiz-cancel"); await p.waitForTimeout(400);
+    const fbC2 = takeBlocked();
+    ok("T9 unknown outcome: Cancel turns the heater off", fbC2.some(x => /TURN_OFF_HEATERS/.test(x)) && !(await wizOf(p)), { fbC2 });
+
+    // T9 a print starting closes the wizard without cleanup
+    await fakeIdle(p); await kx(p, 28, 0); await p.waitForTimeout(300); takeBlocked();
+    await toExtrude(p, T9); takeBlocked();
+    await p.evaluate(`${VM}.flags({ operational: true, printing: true })`); await p.waitForTimeout(500);
+    const prB = takeBlocked(), prW = await wizOf(p);
+    ok("T9 print starting closes without cleanup", !prW && runs(prB).length === 0 && prB.length === 1 && WIZOFF.test(prB[0]), { prB, prW });
+    await fakeIdle(p); await kx(p, 28, 0); await p.waitForTimeout(300); takeBlocked();
+
+    // T9 reload after the extrusion was sent: Continue goes to the measure step, never a second extrusion
+    await toExtrude(p, T9); await p.click("#kui-wiz-next"); await p.waitForTimeout(250); await yes(p); await p.waitForTimeout(500); takeBlocked();
+    await p.reload({ waitUntil: "domcontentloaded", timeout: 120000 });
+    await p.waitForSelector("html.kui-on #kui .app", { timeout: 120000 }); await p.waitForTimeout(5000);
+    await p.addStyleTag({ content: ".ui-pnotify{display:none!important}" });
+    takeBlocked();
+    const net9r = await netOn(p);
+    ok("T9 safety net active after reload", net9r);
+    if (!net9r) throw new Error("safety net not active after the T9 reload");
+    await fakeIdle(p); await freezeX(p); await kx(p, T9 - 2, T9); await p.evaluate(`${VM}.applyKlipper({ delta: { idle_timeout: { state: "Printing" } } })`); await p.waitForTimeout(400); takeBlocked();
+    const rl1 = await rotCard(p);
+    await p.evaluate(`${VM}.wizContinue()`); await p.waitForTimeout(300);
+    const rl1b = await wizOf(p);
+    await p.evaluate(`${VM}.applyKlipper({ delta: { idle_timeout: { state: "Ready" } } })`); await p.waitForTimeout(400);
+    await p.click("#kui-wiz-continue"); await p.waitForTimeout(500);
+    const rl2 = await rotCard(p), rlB = takeBlocked();
+    ok("T9 reload after the extrusion was sent", rl1.phase === "resume" && /busy|extruding/i.test(rl1.hold) && rl1b.phase === "resume" && rl2.step === 3 && rl2.phase === "idle" && runs(rlB).length === 0, { rl1, rl1b, rl2: rl2.step, rlB });
+    await p.click("#kui-wiz-cancel"); await p.waitForTimeout(400); takeBlocked();
+    await fakeIdle(p); await kx(p, 28, 0); await p.waitForTimeout(200); takeBlocked();
+
+    // phone 390x844
+    const ph9 = await open(b, 390, 844, "tune", { hasTouch: true });
+    const net9p = await netOn(ph9);
+    ok("T9 safety net active (phone page)", net9p);
+    if (!net9p) throw new Error("safety net not active on the phone page");
+    await fakeIdle(ph9); await freezeX(ph9); await ph9.waitForTimeout(300); takeBlocked();
+    const fit9 = pg => pg.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.getElementById("kui-main").scrollWidth <= document.getElementById("kui-main").clientWidth
+      && [...document.querySelectorAll("#kui-wiz svg, #kui-wiz table, #kui-wiz input, #kui-wiz-next, #kui-wiz-cancel")].every(e => { const r = e.getBoundingClientRect(); return r.right <= innerWidth + 0.5 && r.left >= -0.5; }));
+    await ph9.evaluate(() => document.getElementById("kui-tune-wiz").scrollIntoView());
+    await toMeasure(ph9); await setRem(ph9, "18.7"); await ph9.waitForTimeout(300);
+    await ph9.screenshot({ path: SHOTS + "tune-t9-phone-measure.png" });
+    const phM = await fit9(ph9), phRows = (await rotCard(ph9)).rows.length;
+    await setRem(ph9, "45"); await ph9.waitForTimeout(300);
+    await ph9.screenshot({ path: SHOTS + "tune-t9-phone-refused.png" });
+    const phF = await fit9(ph9);
+    await ph9.click("#kui-wiz-cancel"); await ph9.waitForTimeout(300); takeBlocked();
+    ok("T9 phone", phM && phF && phRows === 3, { phM, phF, phRows });
+    ok("T9 phone: no page errors", ph9._errs.length === 0, ph9._errs.join(" | "));
+    await ph9.context().close();
+    await fakeIdle(p); await p.waitForTimeout(200); takeBlocked();
+
     // the real printer (GET only): cold, idle, and Klipper not restarted by this run
     const real = await p.evaluate(() => Promise.all([fetch(BASEURL + "api/printer", { headers: { "X-Api-Key": UI_API_KEY } }).then(r => r.json()),
       fetch(BASEURL + "api/plugin/kobra_ui", { headers: { "X-Api-Key": UI_API_KEY } }).then(r => r.json())]).then(a => ({
@@ -852,6 +1034,12 @@ const runs = list => list.filter(x => /"command":"run"/.test(x)).map(x => { try 
         ready: a[1].klipper && a[1].klipper.ready_since, kstate: a[1].klipper && a[1].klipper.status && a[1].klipper.status.webhooks && a[1].klipper.status.webhooks.state })));
     ok("T8 real printer idle, cold, not restarted", real.bed && real.bed.target === 0 && real.tool && real.tool.target === 0 && /Operational/.test(real.state || "")
       && real.ready === READY0 && real.kstate === "ready", { real, READY0 });
+
+    }
+    // printer.cfg was not touched by T9 (GET only): rotation_distance is what it was when the run began
+    const cfgTxt = await p.evaluate(() => fetch(BASEURL + "plugin/kobra_ui/config/printer.cfg", { headers: { "X-Api-Key": UI_API_KEY } }).then(r => r.json()).then(j => j.content));
+    const mRot = /\[extruder\][^[]*?\n\s*rotation_distance\s*[:=]\s*([0-9.]+)/.exec(cfgTxt);
+    ok("T9 printer.cfg rotation_distance unchanged", !!mRot && Number(mRot[1]) === OLD9, { found: mRot && mRot[1], OLD9 });
 
     // ---------------- screenshots ----------------
     await p.evaluate(() => document.getElementById("kui-main").scrollTo(0, 0));

@@ -884,6 +884,18 @@ html.kui-on #offline_overlay .btn:hover, html.kui-on #reloadui_overlay .btn:hove
 #kui .wtable td { font-family: var(--mono); }
 #kui .wtable td.wnew { color: var(--text); font-weight: 500; }
 #kui .wtable td:not(.wnew) { color: #b9bac0; }
+/* rotation distance: extrusion progress, measured length */
+#kui .wext { display: grid; grid-template-columns: 24px minmax(0, 1fr) 64px; gap: 12px; align-items: center; max-width: 520px; }
+#kui .wext .wflow { color: var(--muted); text-align: center; }
+#kui .wext .wxm { position: relative; height: 4px; border-radius: 2px; background: #2a2930; overflow: hidden; }
+#kui .wext .wxm i { position: absolute; inset: 0; background: var(--accent); transform-origin: 0 50%; transform: scaleX(0); }
+#kui .wext .wxv { text-align: right; font: 12px var(--mono); color: var(--muted); }
+#kui .wext.go .wflow { color: var(--accent-ink); animation: kui-flow 1s cubic-bezier(.4,0,.6,1) infinite; }
+#kui .wext.go .wxm i { animation: kui-extrude 100s linear forwards; }
+@keyframes kui-flow { 0%, 100% { transform: translateY(-3px); opacity: .55; } 50% { transform: translateY(3px); opacity: 1; } }
+@keyframes kui-extrude { to { transform: scaleX(1); } }
+#kui .wrot { max-width: 360px; }
+#kui .wrot td { text-align: right; }
 @media (max-width: 760px) {
   #kui .wzgrid { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   #kui .wizcard .wfoot .kb { height: 44px; flex: 1 1 auto; }
@@ -895,4 +907,5 @@ html.kui-on #offline_overlay .btn:hover, html.kui-on #reloadui_overlay .btn:hove
 }
 @media (prefers-reduced-motion: reduce) {
   #kui .wfig .wnoz, #kui .wheat .wm i, #kui .wizcard .wbars i, #kui .wseg button { transition: none; }
+  #kui .wext.go .wflow, #kui .wext.go .wxm i { animation: none; }
 }
