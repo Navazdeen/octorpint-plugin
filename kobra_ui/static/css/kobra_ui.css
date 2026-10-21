@@ -847,13 +847,52 @@ html.kui-on #offline_overlay .btn:hover, html.kui-on #reloadui_overlay .btn:hove
 #kui .wpad button:hover:not(:disabled) { border-color: #55555b; background: var(--raised); }
 #kui .wpad button:active:not(:disabled) { transform: scale(.97); }
 #kui .wpad button:disabled { opacity: .4; cursor: not-allowed; }
+/* PID: heater picker, live graph, old vs new */
+#kui .wpick { display: grid; gap: 14px; max-width: 560px; }
+#kui .wseg { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+#kui .wseg button { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 14px; border-radius: 10px; border: 1px solid var(--control); background: #18171c; color: var(--text); font: 500 14px var(--font); text-align: left; cursor: pointer; touch-action: manipulation; transition: border-color .15s, background-color .15s, transform .08s ease-out; }
+#kui .wseg button > i { color: var(--muted); width: 16px; text-align: center; }
+#kui .wseg button span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+#kui .wseg button small { font: 11px var(--font); color: var(--muted); }
+#kui .wseg button:hover { border-color: #55555b; background: var(--raised); }
+#kui .wseg button:active { transform: scale(.98); }
+#kui .wseg button.is-on { border-color: var(--accent); background: #22180f; }
+#kui .wseg button.is-on > i { color: var(--accent-ink); }
+#kui .wtemp { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 13px; }
+#kui .wtemp .wl { color: var(--muted); width: 56px; }
+#kui .wtemp input { width: 96px; height: 44px; margin: 0; padding: 0 12px; box-sizing: border-box; border-radius: 8px; border: 1px solid var(--control); background: #0d0c10; color: var(--text); font: 500 18px var(--mono); box-shadow: none; }
+#kui .wtemp input:focus { border-color: var(--accent); outline: none; }
+#kui .wtemp input[aria-invalid="true"] { border-color: var(--negative); }
+#kui .wtemp .wu { color: var(--muted); }
+#kui .wpick .kblock { margin: 0; }
+#kui .wgraph { margin: 0; }
+#kui .wgraph svg { display: block; width: 100%; height: 210px; border-radius: 8px; background: #0d0c10; }
+#kui .wgraph .gy { stroke: #232228; stroke-width: 1; }
+#kui .wgraph .gl { fill: #6b6a72; font: 10px var(--mono); }
+#kui .wgraph .ge { fill: var(--muted); font: 12px var(--font); }
+#kui .wgraph .ga { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+#kui .wgraph .gt { fill: none; stroke: #b9bac0; stroke-width: 1.25; stroke-dasharray: 5 5; opacity: .7; }
+#kui .wgraph .gd { fill: var(--accent); stroke: #0d0c10; stroke-width: 2; }
+#kui .wgraph figcaption { display: flex; align-items: center; gap: 6px; margin-top: 8px; color: var(--muted); font-size: 11px; }
+#kui .wgraph figcaption .ka, #kui .wgraph figcaption .kt { display: inline-block; width: 16px; height: 0; border-top: 2px solid var(--accent); }
+#kui .wgraph figcaption .kt { border-top: 1.5px dashed #b9bac0; margin-left: 10px; }
+#kui .wpidres { display: grid; gap: 16px; }
+#kui .wtable { border-collapse: collapse; width: 100%; max-width: 520px; font-size: 13px; }
+#kui .wtable th, #kui .wtable td { padding: 8px 10px; border-bottom: 1px solid var(--rule); text-align: right; white-space: nowrap; }
+#kui .wtable thead th { color: var(--muted); font: 500 11px var(--font); }
+#kui .wtable th[scope="row"], #kui .wtable thead th:first-child { text-align: left; color: var(--muted); font-weight: 500; }
+#kui .wtable td { font-family: var(--mono); }
+#kui .wtable td.wnew { color: var(--text); font-weight: 500; }
+#kui .wtable td:not(.wnew) { color: #b9bac0; }
 @media (max-width: 760px) {
   #kui .wzgrid { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   #kui .wizcard .wfoot .kb { height: 44px; flex: 1 1 auto; }
   #kui .wizcard .wfoot #kui-wiz-cancel, #kui .wizcard .wfoot #kui-wiz-abort { margin-right: 0; }
   #kui .wheat .wh { grid-template-columns: 48px minmax(0, 1fr) 96px; }
   #kui .wizlist .kb.sm { height: 36px; }
+  #kui .wseg button { padding: 8px 10px; gap: 8px; }
+  #kui .wtable th, #kui .wtable td { padding: 8px 6px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  #kui .wfig .wnoz, #kui .wheat .wm i, #kui .wizcard .wbars i { transition: none; }
+  #kui .wfig .wnoz, #kui .wheat .wm i, #kui .wizcard .wbars i, #kui .wseg button { transition: none; }
 }

@@ -74,6 +74,50 @@ try { if (window.localStorage.getItem("kobra_ui.classic") !== "1") document.docu
   </div>
 </script>
 
+<script type="text/html" id="kui-wiz-pidpick">
+  <div class="wpick">
+    <div class="wseg" role="radiogroup" aria-label="Heater to tune">
+      <button type="button" id="kui-pid-hotend" role="radio" data-bind="attr: { 'aria-checked': wizPidHeater() === 'extruder' ? 'true' : 'false' }, css: { 'is-on': wizPidHeater() === 'extruder' }, click: function () { wizPidPick('extruder') }"><i class="fa-solid fa-fire-flame-simple" aria-hidden="true"></i><span>Hotend<small>40–280 °C, usually 220</small></span></button>
+      <button type="button" id="kui-pid-bed" role="radio" data-bind="attr: { 'aria-checked': wizPidHeater() === 'heater_bed' ? 'true' : 'false' }, css: { 'is-on': wizPidHeater() === 'heater_bed' }, click: function () { wizPidPick('heater_bed') }"><i class="fa-solid fa-border-all" aria-hidden="true"></i><span>Bed<small>40–100 °C, usually 60</small></span></button>
+    </div>
+    <label class="wtemp" for="kui-pid-temp"><span class="wl">Target</span>
+      <input id="kui-pid-temp" class="num" type="number" inputmode="numeric" step="1" data-bind="textInput: wizPidTemp, attr: { min: wizPidRange().min, max: wizPidRange().max, 'aria-invalid': wizPidErr() ? 'true' : 'false' }">
+      <span class="wu">°C</span></label>
+    <p class="kblock" id="kui-pid-err" role="alert" data-bind="visible: wizPidErr(), text: wizPidErr()"></p>
+  </div>
+</script>
+
+<script type="text/html" id="kui-wiz-pidgraph">
+  <figure class="wgraph">
+    <svg role="img" preserveAspectRatio="xMinYMin meet" data-bind="kuiPidWidth: true, attr: { viewBox: wizPidBox(), 'aria-label': wizPidAria() }">
+      <!-- ko foreach: wizPidG().yt -->
+      <line class="gy" data-bind="attr: { x1: $root.wizPidG().x0, x2: $root.wizPidG().x1, y1: y, y2: y }"></line>
+      <text class="gl" x="38" text-anchor="end" data-bind="attr: { y: Number(y) + 3.5 }, text: l"></text>
+      <!-- /ko -->
+      <!-- ko foreach: wizPidG().xt -->
+      <text class="gl" y="204" data-bind="attr: { x: x, 'text-anchor': a }, text: l"></text>
+      <!-- /ko -->
+      <polyline id="kui-pid-target" class="gt" data-bind="attr: { points: wizPidG().target }"></polyline>
+      <polyline id="kui-pid-line" class="ga" data-bind="attr: { points: wizPidG().line }"></polyline>
+      <circle class="gd" r="4" data-bind="visible: wizPidG().has, attr: { cx: wizPidG().hx, cy: wizPidG().hy }"></circle>
+      <text class="ge" y="100" text-anchor="middle" data-bind="visible: !wizPidG().has, attr: { x: wizPidG().ex }">The graph starts with the first temperature reading</text>
+    </svg>
+    <figcaption><span class="ka"></span>Temperature <span class="kt"></span>Target</figcaption>
+  </figure>
+</script>
+
+<script type="text/html" id="kui-wiz-pidresult">
+  <div class="wpidres">
+    <table class="wtable" id="kui-pid-table">
+      <thead><tr><th scope="col"><span class="sr">Value</span></th><th scope="col">Old</th><th scope="col">New</th><th scope="col">Change</th></tr></thead>
+      <tbody data-bind="foreach: wizPidRows()">
+        <tr><th scope="row" data-bind="text: k"></th><td class="num" data-bind="text: old"></td><td class="num wnew" data-bind="text: neu"></td><td class="num wch" data-bind="text: ch"></td></tr>
+      </tbody>
+    </table>
+    <!-- ko if: wizPidG().has --><div data-bind="template: { name: 'kui-wiz-pidgraph' }"></div><!-- /ko -->
+  </div>
+</script>
+
 <div id="kui">
   <div class="app">
     <nav class="rail" aria-label="Main">
@@ -445,7 +489,7 @@ try { if (window.localStorage.getItem("kobra_ui.classic") !== "1") document.docu
                 <button type="button" class="kb primary" id="kui-wiz-continue" data-bind="enable: canMachine(), click: wizContinue"><i class="fa-solid fa-play"></i>Continue</button>
                 <!-- /ko -->
                 <!-- ko ifnot: wizPhase() === 'resume' -->
-                <button type="button" class="kb" id="kui-wiz-cancel" data-bind="visible: wizCancelShown(), enable: wizPhase() !== 'busy', click: wizCancel"><i class="fa-solid fa-xmark"></i><span data-bind="text: wizCancelLabel()"></span></button>
+                <button type="button" class="kb" id="kui-wiz-cancel" data-bind="visible: wizCancelShown(), enable: wizCancelEnabled(), css: { danger: wizCancelDanger() }, click: wizCancel"><i class="fa-solid fa-xmark"></i><span data-bind="text: wizCancelLabel()"></span></button>
                 <button type="button" class="kb primary" id="kui-wiz-next" data-bind="enable: wizNextEnabled(), css: { 'is-busy': wizPhase() === 'busy' }, click: wizNext"><i class="fa-solid" data-bind="css: wizNextIcon()"></i><span data-bind="text: wizNextLabel()"></span></button>
                 <!-- /ko -->
               </div>

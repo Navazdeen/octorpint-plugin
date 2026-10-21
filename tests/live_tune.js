@@ -1,4 +1,4 @@
-// Tune view checks (Tasks 5, 6 and 7) against the deployed plugin. Harmless only: every live command is intercepted by the
+// Tune view checks (Tasks 5 to 8) against the deployed plugin. Harmless only: every live command is intercepted by the
 // safety net below and never reaches the printer; Klipper and print state are simulated in the browser.
 const { chromium } = require("playwright"); const fs = require("fs");
 const R = []; const ONLY = process.argv[2] || "all"; const BLOCKED = []; let FORCE_RUN_FAIL = false; let FORCE_403 = false; let FORCE_RUN_500 = false;
@@ -55,6 +55,8 @@ const runs = list => list.filter(x => /"command":"run"/.test(x)).map(x => { try 
   const b = await chromium.launch(); const p = await open(b, 1600, 1000, "tune");
   try {
     const cfg = await settings(p);
+    // Klipper's start time (GET): compared at the end to prove nothing here restarted it
+    const READY0 = await p.evaluate(() => fetch(BASEURL + "api/plugin/kobra_ui", { headers: { "X-Api-Key": UI_API_KEY } }).then(r => r.json()).then(j => j.klipper && j.klipper.ready_since));
     // ---------------- view and rows ----------------
     const rows = await p.evaluate(() => [...document.querySelectorAll("#kui-tune-knobs .knob")].filter(e => e.offsetParent)
       .map(e => ({ key: e.dataset.key, name: (e.querySelector(".kname") || {}).firstChild && e.querySelector(".kname").firstChild.textContent.trim() })));
@@ -343,7 +345,7 @@ const runs = list => list.filter(x => /"command":"run"/.test(x)).map(x => { try 
     await p.evaluate(() => document.getElementById("kui-tune-wiz").scrollIntoView());
     await (await p.$("#kui-tune-wiz")).screenshot({ path: SHOTS + "tune-t7-calibrate.png" });
     ok("T7 calibrate card", list.length === 3 && list.map(x => x.id).join() === "zoffset,pid,rotation" && list[0].start && /Z offset/.test(list[0].text)
-      && !list[1].start && !list[2].start && /Coming next/.test(list[1].text) && /Coming next/.test(list[2].text), list);
+      && list[1].start && /PID/.test(list[1].text) && !list[2].start && /Coming next/.test(list[2].text), list);
 
     // blocked mid-print
     await p.evaluate(`${VM}.flags({ operational: true, printing: true })`); await p.waitForTimeout(300);
@@ -550,6 +552,184 @@ const runs = list => list.filter(x => /"command":"run"/.test(x)).map(x => { try 
     ok("T7 phone", phFit && phTop && runs(phc).join() === "ABORT\nTURN_OFF_HEATERS", { phFit, phTop, phc });
     ok("T7 phone: no page errors", ph7._errs.length === 0, ph7._errs.join(" | "));
     await ph7.context().close();
+
+    // ---------------- T8 PID wizard ----------------
+    // SAFETY: PID_HOTEND / PID_BED / RESTART and the emergency stop (POST /api/plugin/kobra_ui {"command":"estop"} plus M112 via
+    // /api/printer/command) are all held back by the net: only a `run` whose script starts with "RESPOND " goes through.
+    // Run completion is simulated with a pushed {run: {id, ok}}, Klipper's new values with applyKlipper, temperatures by calling
+    // the page's (wrapped) fromCurrentData directly.
+    await go(p, "tune"); await p.waitForTimeout(300);
+    const net8 = await netOn(p);
+    ok("T8 safety net active", net8);
+    if (!net8) throw new Error("safety net not active: T8 stopped before touching the PID wizard");
+    await fakeIdle(p); await p.waitForTimeout(300); takeBlocked();
+    const OLD_BED = (cfg.heater_bed || {});
+    const yesDanger = pg => pg.click("#kui .kmodal .foot .kb.danger:visible");
+    const NEW_BED = { control: "pid", pid_kp: "61.302", pid_ki: "1.205", pid_kd: "779.871" };
+    const noPending = pg => pg.evaluate(`${VM}.applyKlipper({ delta: { configfile: { save_config_pending: false, save_config_pending_items: {} } } })`);
+    const pidCard = pg => pg.evaluate(() => { const vis = e => !!(e && e.offsetParent), q = s => document.querySelector(s);
+      const line = q("#kui-pid-line"), tgt = q("#kui-pid-target"), err = q("#kui-pid-err");
+      return { line: line ? (line.getAttribute("points") || "").trim().split(/\s+/).filter(Boolean).length : null,
+        target: tgt ? (tgt.getAttribute("points") || "").trim().split(/\s+/).filter(Boolean).length : null, dash: tgt ? getComputedStyle(tgt).strokeDasharray : null,
+        err: vis(err) ? err.textContent.trim() : "", temp: q("#kui-pid-temp") ? q("#kui-pid-temp").value : null,
+        next: vis(q("#kui-wiz-next")) ? q("#kui-wiz-next").textContent.trim() : null, nextOn: !!(q("#kui-wiz-next") && !q("#kui-wiz-next").disabled),
+        cancel: vis(q("#kui-wiz-cancel")) ? q("#kui-wiz-cancel").textContent.trim() : null, cancelOn: !!(q("#kui-wiz-cancel") && !q("#kui-wiz-cancel").disabled),
+        rows: [...document.querySelectorAll("#kui-pid-table tbody tr")].map(r => [...r.children].map(c => c.textContent.trim())) }; });
+    const feed = (pg, n, t0, heaterKey, target) => pg.evaluate(`(function (v) { var f = v._fcd7 || v.fromCurrentData;
+      for (var i = 0; i < ${n}; i++) { var e = { time: ${t0} + i * 2 }; e["${heaterKey}"] = { actual: 31 + i * 1.7 + (i > 14 ? Math.sin(i) * 3 : 0), target: ${target} };
+        e["${heaterKey === "bed" ? "tool0" : "bed"}"] = { actual: 28, target: 0 }; f.call(v, { temps: [e] }); } })(${VM})`);
+    // to the armed run step with the bed and a target
+    const toPidRun = async (pg, temp) => {
+      await pg.click("#kui-wiz-start-pid"); await pg.waitForTimeout(500);
+      await pg.click("#kui-pid-bed"); await pg.fill("#kui-pid-temp", String(temp)); await pg.waitForTimeout(150);
+      await pg.click("#kui-wiz-next"); await pg.waitForTimeout(400);
+    };
+    await noPending(p);
+
+    // hotend: default 220, the confirm names the part fan; Back sends nothing, Cancel before the start sends no G-code
+    await p.click("#kui-wiz-start-pid"); await p.waitForTimeout(500);
+    const h0 = await pidCard(p), h0b = takeBlocked();
+    await p.click("#kui-wiz-next"); await p.waitForTimeout(400);
+    await p.click("#kui-wiz-next"); await p.waitForTimeout(300);
+    const askH = await confirmBox(p);
+    await p.click("#kui .kmodal .foot .kb:not(.primary):not(.danger):visible"); await p.waitForTimeout(300);
+    const askHb = takeBlocked(), armedH = await wizOf(p);
+    await p.click("#kui-wiz-cancel"); await p.waitForTimeout(400);
+    const cancelH = takeBlocked();
+    ok("T8 hotend defaults and confirm", h0.temp === "220" && h0b.length === 1 && WIZON.test(h0b[0]) && !!askH
+      && /Heats the hotend to 220 °C and cycles it for a few minutes; the part fan runs at full speed/.test(askH) && askHb.length === 0
+      && armedH && armedH.id === "pid" && armedH.step === 1 && armedH.phase === "armed" && runs(cancelH).length === 0 && cancelH.length === 1 && WIZOFF.test(cancelH[0]) && !(await wizOf(p)),
+      { h0, h0b, askH, askHb, armedH, cancelH });
+
+    // T8 command: bed 120 is refused inline, 65 goes out as PID_BED TEMP=65 after the confirm
+    await p.click("#kui-wiz-start-pid"); await p.waitForTimeout(500); takeBlocked();
+    await p.click("#kui-pid-bed"); await p.waitForTimeout(150);
+    const bedDef = (await pidCard(p)).temp;
+    await p.fill("#kui-pid-temp", "120"); await p.waitForTimeout(200);
+    const c120 = await pidCard(p);
+    await p.click("#kui-wiz-next", { force: true }); await p.evaluate(`${VM}.wizNext()`); await p.waitForTimeout(300);
+    const s120 = takeBlocked(), w120 = await wizOf(p);
+    await p.fill("#kui-pid-temp", "65"); await p.waitForTimeout(150);
+    await p.screenshot({ path: SHOTS + "tune-t8-pick.png" });
+    await p.click("#kui-wiz-next"); await p.waitForTimeout(400);
+    await p.click("#kui-wiz-next"); await p.waitForTimeout(300);
+    const askB = await confirmBox(p), preB = takeBlocked();
+    await yes(p); await p.waitForTimeout(500);
+    const cmdB = takeBlocked(), cmd8 = runs(cmdB), busy8 = await wizOf(p);
+    ok("T8 command", bedDef === "60" && /40–100 °C/.test(c120.err) && !c120.nextOn && s120.length === 0 && w120.step === 0
+      && !!askB && /Heats the bed to 65 °C/.test(askB) && !/part fan/.test(askB) && preB.length === 0
+      && cmdB.length === 1 && cmd8.join() === "PID_BED TEMP=65" && busy8 && busy8.step === 1 && busy8.phase === "busy",
+      { bedDef, c120, s120, w120, askB, preB, cmdB, busy8 });
+
+    // T8 cancel is estop: Cancel while PID_CALIBRATE runs asks for an emergency stop; Back sends nothing and keeps running
+    const ce = await pidCard(p);
+    await p.click("#kui-wiz-cancel"); await p.waitForTimeout(300);
+    const askE = await confirmBox(p);
+    await p.click("#kui .kmodal .foot .kb:not(.primary):not(.danger):visible"); await p.waitForTimeout(400);
+    const eB = takeBlocked(), eW = await wizOf(p);
+    ok("T8 cancel is estop", ce.cancel === "Emergency stop…" && ce.cancelOn && !!askE && /emergency stop/i.test(askE) && eB.length === 0 && eW && eW.phase === "busy",
+      { ce: { cancel: ce.cancel, on: ce.cancelOn }, askE, eB, eW });
+
+    // T8 graph: 20 samples of the bed → 20 points on the line, target dashed
+    const t0 = Math.floor(Date.now() / 1000);
+    await feed(p, 20, t0, "bed", 65); await p.waitForTimeout(300);
+    await feed(p, 1, t0 + 38, "bed", 65); await p.waitForTimeout(100);   // a repeat of the last sample's time adds nothing
+    const g8 = await pidCard(p);
+    await p.evaluate(() => document.getElementById("kui-main").scrollTo(0, 0));
+    await p.screenshot({ path: SHOTS + "tune-t8-graph.png" });
+    ok("T8 graph", g8.line === 20 && g8.target >= 2 && !!g8.dash && g8.dash !== "none", { line: g8.line, target: g8.target, dash: g8.dash });
+
+    // T8 result: Klipper reports the new values, the run finishes → old vs new
+    await p.evaluate(d => ko.dataFor(document.getElementById("kui")).applyKlipper({ delta: { configfile: { save_config_pending: true, save_config_pending_items: { heater_bed: d } } } }), NEW_BED);
+    await ack(p, cmdB); await p.waitForTimeout(500);
+    const r8 = await pidCard(p), r8w = await wizOf(p);
+    await p.evaluate(() => document.getElementById("kui-main").scrollTo(0, 0));
+    await p.screenshot({ path: SHOTS + "tune-t8-result.png" });
+    const kp = r8.rows.filter(r => r[0] === "Kp")[0] || [];
+    ok("T8 result", r8w && r8w.step === 2 && r8.rows.length === 3 && kp[1] === Number(OLD_BED.pid_kp).toFixed(3) && kp[2] === "61.302"
+      && r8.next === "Save" && r8.cancel === "Discard…" && r8.line === 20, { r8w, rows: r8.rows, next: r8.next, cancel: r8.cancel, old: OLD_BED.pid_kp });
+
+    // T8 save: POST /tune/pending, then the done step, Done closes
+    takeBlocked();
+    await p.click("#kui-wiz-next"); await p.waitForTimeout(500);
+    const sv8 = takeBlocked(), sw8 = await wizOf(p), sc8 = await card7(p);
+    await p.click("#kui-wiz-next"); await p.waitForTimeout(400);
+    const sd8 = takeBlocked();
+    ok("T8 save", sv8.length === 1 && sv8[0] === "/plugin/kobra_ui/tune/pending {}" && sw8 && sw8.step === 3 && /next restart/i.test(sc8.text)
+      && sd8.length === 1 && WIZOFF.test(sd8[0]) && !(await wizOf(p)), { sv8, sw8, sc8: sc8.text.slice(0, 200), sd8 });
+
+    // T8 discard: confirm → RESTART (held back); declining keeps the values and closes the wizard without a command
+    const toResult = async pg => {
+      await noPending(pg); await toPidRun(pg, 65); await pg.click("#kui-wiz-next"); await pg.waitForTimeout(250); await yes(pg); await pg.waitForTimeout(500);
+      const b = takeBlocked();
+      await pg.evaluate(d => ko.dataFor(document.getElementById("kui")).applyKlipper({ delta: { configfile: { save_config_pending: true, save_config_pending_items: { heater_bed: d } } } }), NEW_BED);
+      await ack(pg, b); await pg.waitForTimeout(500); takeBlocked(); return runs(b);
+    };
+    const dRun = await toResult(p), dW = await wizOf(p);
+    await p.click("#kui-wiz-cancel"); await p.waitForTimeout(300);
+    const askD = await confirmBox(p), dPre = takeBlocked();
+    await yesDanger(p); await p.waitForTimeout(500);
+    const dB = takeBlocked();
+    ok("T8 discard", dRun.join() === "PID_BED TEMP=65" && dW && dW.step === 2 && !!askD && /Restart Klipper to drop the new values\?/.test(askD) && dPre.length === 0
+      && runs(dB).join() === "RESTART" && dB.length === 2 && dB.some(x => WIZOFF.test(x)) && !(await wizOf(p)), { dRun, dW, askD, dPre, dB });
+    await toResult(p);
+    await p.click("#kui-wiz-cancel"); await p.waitForTimeout(300);
+    await p.click("#kui .kmodal .foot .kb:not(.primary):not(.danger):visible"); await p.waitForTimeout(500);
+    const kB = takeBlocked(), kT = await toasts();
+    ok("T8 discard declined keeps them", runs(kB).length === 0 && kB.length === 1 && WIZOFF.test(kB[0]) && !(await wizOf(p)) && kT.some(t => /SAVE_CONFIG/.test(t)), { kB, kT: kT.slice(-2) });
+
+    // emergency stop confirmed: the estop command and M112 are both held back by the net, the wizard closes
+    await noPending(p); await toPidRun(p, 65); await p.click("#kui-wiz-next"); await p.waitForTimeout(250); await yes(p); await p.waitForTimeout(500);
+    const eRun = runs(takeBlocked());
+    await p.click("#kui-wiz-cancel"); await p.waitForTimeout(300); await yesDanger(p); await p.waitForTimeout(600);
+    const esB = takeBlocked();
+    ok("T8 emergency stop held by the net", eRun.join() === "PID_BED TEMP=65" && esB.some(x => /^\/api\/plugin\/kobra_ui \{"command":"estop"/.test(x))
+      && esB.some(x => /^\/api\/printer\/command .*M112/.test(x)) && esB.some(x => WIZOFF.test(x)) && runs(esB).length === 0 && !(await wizOf(p)), { eRun, esB });
+    await noPending(p);
+
+    // a page that loads with a stored wizard while a print runs: the token is released and the wizard closed, nothing sent
+    await p.evaluate(`(function (v) { v.flags({ operational: true, printing: true });
+      sessionStorage.setItem("kobra_ui.wizard", JSON.stringify({ id: "pid", step: 1, data: { heater: "heater_bed", tempText: "65" }, phase: "busy", token: "wprintload1" })); })(${VM})`);
+    await p.waitForTimeout(200); takeBlocked();
+    await p.evaluate(`${VM}.wizResume()`); await p.waitForTimeout(400);
+    const plB = takeBlocked(), plW = await wizOf(p), plT = await toasts(), plS = await p.evaluate(() => sessionStorage.getItem("kobra_ui.wizard"));
+    ok("T8 load while printing releases the wizard", plB.length === 1 && plB[0] === '/plugin/kobra_ui/tune/wizard {"active":false,"token":"wprintload1"}' && !plW && !plS
+      && plT.some(t => /Calibration closed/.test(t) && /print is running/.test(t)), { plB, plW, plS, plT: plT.slice(-2) });
+    await fakeIdle(p); await p.waitForTimeout(200); takeBlocked();
+
+    // phone: the graph and the result table fit
+    const ph8 = await open(b, 390, 844, "tune", { hasTouch: true });
+    const net8p = await netOn(ph8);
+    ok("T8 safety net active (phone page)", net8p);
+    if (!net8p) throw new Error("safety net not active on the phone page");
+    await fakeIdle(ph8); await ph8.waitForTimeout(300); takeBlocked();
+    await noPending(ph8);
+    await ph8.evaluate(() => document.getElementById("kui-tune-wiz").scrollIntoView());
+    await toPidRun(ph8, 65); await ph8.click("#kui-wiz-next"); await ph8.waitForTimeout(250); await yes(ph8); await ph8.waitForTimeout(600);
+    const phRun = takeBlocked();
+    await feed(ph8, 40, t0, "bed", 65); await ph8.waitForTimeout(400);
+    await ph8.screenshot({ path: SHOTS + "tune-t8-phone-graph.png" });
+    const fit = pg => pg.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.getElementById("kui-main").scrollWidth <= document.getElementById("kui-main").clientWidth
+      && [...document.querySelectorAll("#kui-wiz svg, #kui-wiz table, #kui-wiz-next, #kui-wiz-cancel")].every(e => { const r = e.getBoundingClientRect(); return r.right <= innerWidth + 0.5 && r.left >= -0.5; }));
+    const phG = await fit(ph8);
+    await ph8.evaluate(d => ko.dataFor(document.getElementById("kui")).applyKlipper({ delta: { configfile: { save_config_pending: true, save_config_pending_items: { heater_bed: d } } } }), NEW_BED);
+    await ack(ph8, phRun); await ph8.waitForTimeout(500); takeBlocked();
+    await ph8.screenshot({ path: SHOTS + "tune-t8-phone-result.png" });
+    const phR = await fit(ph8), phRows = (await pidCard(ph8)).rows.length;
+    await ph8.click("#kui-wiz-cancel"); await ph8.waitForTimeout(300);
+    await ph8.click("#kui .kmodal .foot .kb:not(.primary):not(.danger):visible"); await ph8.waitForTimeout(400);
+    const phC = takeBlocked();
+    ok("T8 phone", runs(phRun).join() === "PID_BED TEMP=65" && phG && phR && phRows === 3 && runs(phC).length === 0, { phRun, phG, phR, phRows, phC });
+    ok("T8 phone: no page errors", ph8._errs.length === 0, ph8._errs.join(" | "));
+    await ph8.context().close();
+
+    // the real printer (GET only): cold, idle, and Klipper not restarted by this run
+    const real = await p.evaluate(() => Promise.all([fetch(BASEURL + "api/printer", { headers: { "X-Api-Key": UI_API_KEY } }).then(r => r.json()),
+      fetch(BASEURL + "api/plugin/kobra_ui", { headers: { "X-Api-Key": UI_API_KEY } }).then(r => r.json())]).then(a => ({
+        bed: a[0].temperature && a[0].temperature.bed, tool: a[0].temperature && a[0].temperature.tool0, state: a[0].state && a[0].state.text,
+        ready: a[1].klipper && a[1].klipper.ready_since, kstate: a[1].klipper && a[1].klipper.status && a[1].klipper.status.webhooks && a[1].klipper.status.webhooks.state })));
+    ok("T8 real printer idle, cold, not restarted", real.bed && real.bed.target === 0 && real.tool && real.tool.target === 0 && /Operational/.test(real.state || "")
+      && real.ready === READY0 && real.kstate === "ready", { real, READY0 });
 
     // ---------------- screenshots ----------------
     await p.evaluate(() => document.getElementById("kui-main").scrollTo(0, 0));

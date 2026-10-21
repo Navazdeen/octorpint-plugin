@@ -602,13 +602,14 @@ $(function () {
         self.confirmVisible = ko.observable(false);
         self.confirmTitle = ko.observable(""); self.confirmText = ko.observable(""); self.confirmButton = ko.observable("OK");
         self.confirmDanger = ko.observable(false);
-        var confirmAction = null;
-        self.confirm = function (title, text, button, danger, action) {
+        var confirmAction = null, confirmBack = null;
+        // onNo (optional): runs when the dialog is dismissed with Back
+        self.confirm = function (title, text, button, danger, action, onNo) {
             self.confirmTitle(title); self.confirmText(text); self.confirmButton(button); self.confirmDanger(!!danger);
-            confirmAction = action; self.confirmVisible(true);
+            confirmAction = action; confirmBack = onNo || null; self.confirmVisible(true);
         };
-        self.confirmYes = function () { self.confirmVisible(false); var a = confirmAction; confirmAction = null; if (a) a(); };
-        self.confirmNo = function () { self.confirmVisible(false); confirmAction = null; };
+        self.confirmYes = function () { self.confirmVisible(false); var a = confirmAction; confirmAction = null; confirmBack = null; if (a) a(); };
+        self.confirmNo = function () { self.confirmVisible(false); var n = confirmBack; confirmAction = null; confirmBack = null; if (n) n(); };
         // a message with one OK button (no action to confirm)
         self.confirmInfo = ko.observable(false);
         self.inform = function (title, text) { self.confirm(title, text, "", false, null); self.confirmInfo(true); };
