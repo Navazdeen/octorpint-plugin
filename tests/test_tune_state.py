@@ -1,0 +1,23 @@
+from tune_state import TuneState
+
+
+def test_defaults_when_missing(tmp_path):
+    s = TuneState(str(tmp_path))
+    assert (s.file_changed, s.pending_ours, s.held, s.saved) == (False, False, False, {})
+
+
+def test_state_survives_reload(tmp_path):
+    s = TuneState(str(tmp_path)); s.file_changed = True; s.saved = {"pa": 0.045}; s.save()
+    t = TuneState(str(tmp_path))
+    assert t.file_changed and t.saved == {"pa": 0.045}
+
+
+def test_corrupt_file_loads_defaults(tmp_path):
+    (tmp_path / "tune_state.json").write_text("{nope")
+    assert TuneState(str(tmp_path)).file_changed is False
+
+
+def test_public_shape(tmp_path):
+    s = TuneState(str(tmp_path))
+    assert set(s.public()) == {"file_changed", "pending_ours", "held", "wizard", "saved"}
+    assert s.public()["wizard"] is False

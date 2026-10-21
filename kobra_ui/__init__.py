@@ -20,8 +20,11 @@ import tornado.gen
 import tornado.web
 from octoprint.access.permissions import Permissions
 
+from . import cfgedit
 from . import macros as kmacros
+from . import tuning
 from .deck_store import Conflict, DeckStore
+from .tune_state import TuneState
 
 KLIPPY_SOCKET = os.path.expanduser("~/printer_data/comms/klippy.sock")
 KLIPPY_LOG = os.path.expanduser("~/printer_data/logs/klippy.log")
@@ -43,11 +46,14 @@ SUBSCRIBE_OBJECTS = {
     "gcode_macro SET_PRINT_STATS_INFO": ["pause_next_layer", "pause_at_layer"],
     "bed_mesh": ["profile_name", "probed_matrix", "mesh_min", "mesh_max", "profiles"],
     "save_variables": ["variables"],
-    "toolhead": ["homed_axes"],
-    "gcode_move": ["homing_origin", "gcode_position"],
+    "toolhead": ["homed_axes", "max_accel", "square_corner_velocity"],
+    "gcode_move": ["homing_origin", "gcode_position", "speed_factor", "extrude_factor"],
     "fan": ["speed"],
     "temperature_sensor mcu_temp": ["temperature"],
-    "configfile": ["settings"],
+    "configfile": ["settings", "save_config_pending", "save_config_pending_items"],
+    "extruder": ["pressure_advance", "smooth_time", "temperature", "target"],
+    "manual_probe": ["is_active", "z_position", "z_position_lower", "z_position_upper"],
+    "heater_bed": ["temperature", "target"],
     "exclude_object": ["objects", "excluded_objects", "current_object"],
 }
 
@@ -296,10 +302,13 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
         self._macros = []
         self._macros_lock = threading.Lock()
         self._deck = None
+        self._tune = None
+        self._tune_lock = threading.Lock()
 
     # --- startup ----------------------------------------------------------
     def on_after_startup(self):
         self._deck = DeckStore(self.get_plugin_data_folder(), self._logger)
+        self._tune = TuneState(self.get_plugin_data_folder())
         self._watcher = KlippyWatcher(self._logger, self._push_klipper)
         self._watcher.start()
         threading.Thread(target=self._console_flusher, daemon=True, name="kobra_ui-console").start()
@@ -431,7 +440,15 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
 
     def _run_script(self, rid, script):
         started = time.time()
-        result = {"id": rid, "ok": False, "error": None}
+        ok, error = self._klippy_script(script, RUN_TIMEOUT)
+        result = {"id": rid, "ok": ok, "error": error, "secs": round(time.time() - started, 1)}
+        if error:
+            self._add_console("err", error)
+        self._plugin_manager.send_plugin_message(self._identifier, {"run": result})
+
+    def _klippy_script(self, script, timeout):
+        """Send one gcode/script to Klipper's API socket and wait for its answer: (ok, error)."""
+        started = time.time()
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         sock.settimeout(1.0)
         try:
@@ -440,25 +457,20 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
             rid_sock = reader.next_id
             reader.next_id += 1
             sock.sendall(json.dumps({"id": rid_sock, "method": "gcode/script", "params": {"script": script}}).encode() + b"\x03")
-            while time.time() - started < RUN_TIMEOUT:
+            while time.time() - started < timeout:
                 msg = reader.next()
                 if msg is None or msg.get("id") != rid_sock:
                     continue
                 if "error" in msg:
-                    result["error"] = (msg["error"] or {}).get("message") or "Klipper rejected the command"
-                else:
-                    result["ok"] = True
-                break
-            else:
-                result["error"] = "No answer from Klipper after %d minutes" % (RUN_TIMEOUT // 60)
+                    return False, (msg["error"] or {}).get("message") or "Klipper rejected the command"
+                return True, None
+            return False, "No answer from Klipper after %d minutes" % (timeout // 60)
         except (OSError, ConnectionError, ValueError) as exc:
-            result["error"] = "Klipper's API socket closed (%s)" % exc
+            if script.strip() in ("RESTART", "SAVE_CONFIG") and isinstance(exc, ConnectionError):
+                return True, None  # Klipper drops the socket while it restarts
+            return False, "Klipper's API socket closed (%s)" % exc
         finally:
             sock.close()
-        result["secs"] = round(time.time() - started, 1)
-        if result["error"]:
-            self._add_console("err", result["error"])
-        self._plugin_manager.send_plugin_message(self._identifier, {"run": result})
 
     def on_api_get(self, request):
         with self._console_lock:
@@ -567,16 +579,79 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
         else:
             new = body + "\n"
         if new != old:
-            hist = os.path.join(HISTORY_DIR, name)
-            os.makedirs(hist, exist_ok=True)
-            shutil.copy2(path, os.path.join(hist, datetime.datetime.now().strftime("%Y%m%d-%H%M%S") + ".cfg"))
-            tmp = path + ".kui-tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                f.write(new)
-            os.replace(tmp, path)
+            self._write_printer_cfg(new, name)
         if data.get("restart"):
             self._printer.commands("RESTART")
         return flask.jsonify({"saved": new != old, "content": new, "mtime": os.path.getmtime(path)})
+
+    def _write_printer_cfg(self, new, name="printer.cfg"):
+        """Copy the current file to .kui_history, then replace it atomically."""
+        path = os.path.join(CONFIG_DIR, name)
+        hist = os.path.join(HISTORY_DIR, name)
+        os.makedirs(hist, exist_ok=True)
+        shutil.copy2(path, os.path.join(hist, datetime.datetime.now().strftime("%Y%m%d-%H%M%S") + ".cfg"))
+        tmp = path + ".kui-tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(new)
+        os.replace(tmp, path)
+
+    # --- live tuning --------------------------------------------------------------
+    def _push_tune(self, extra=None):
+        self._plugin_manager.send_plugin_message(self._identifier, {"tune": dict(self._tune.public(), **(extra or {}))})
+
+    def _tune_edit(self, changes, wizard):
+        """(old, new, diff) for a change set against printer.cfg; ValueError when refused."""
+        if not isinstance(changes, dict):
+            raise ValueError("changes must be an object of setting: value")
+        checked = tuning.check_changes(changes, wizard)
+        path = os.path.join(CONFIG_DIR, "printer.cfg")
+        try:
+            with open(path, encoding="utf-8") as f:
+                old = f.read()
+        except OSError as exc:
+            raise ValueError("Couldn't read printer.cfg (%s)" % exc)
+        new = cfgedit.set_options(old, checked)
+        return old, new, cfgedit.unified_diff(old, new)
+
+    @octoprint.plugin.BlueprintPlugin.route("/tune/state", methods=["GET"])
+    def tune_state(self):
+        if not Permissions.CONTROL.can():
+            flask.abort(403)
+        return flask.jsonify({"knobs": tuning.KNOBS, "rotation": tuning.ROTATION, "state": self._tune.public()})
+
+    @octoprint.plugin.BlueprintPlugin.route("/tune/preview", methods=["GET"])
+    def tune_preview(self):
+        if not Permissions.CONTROL.can():
+            flask.abort(403)
+        try:
+            changes = json.loads(flask.request.args.get("changes", ""))
+            _, _, diff = self._tune_edit(changes, flask.request.args.get("wizard"))
+        except (ValueError, TypeError) as exc:
+            return flask.make_response(flask.jsonify({"error": str(exc)}), 400)
+        return flask.jsonify({"diff": diff})
+
+    @octoprint.plugin.BlueprintPlugin.route("/tune/save", methods=["POST"])
+    def tune_save(self):
+        if not Permissions.SETTINGS.can():
+            flask.abort(403)
+        body = flask.request.get_json(silent=True) or {}
+        snap = self._watcher.snapshot() if self._watcher else {"status": {}}
+        if (snap.get("status", {}).get("webhooks") or {}).get("state") != "ready":
+            return flask.make_response(flask.jsonify({"error": "Klipper is not ready. Wait for it to finish starting, then save again."}), 409)
+        with self._tune_lock:
+            try:
+                changes = body.get("changes")
+                old, new, diff = self._tune_edit(changes, body.get("wizard"))
+            except (ValueError, TypeError) as exc:
+                return flask.make_response(flask.jsonify({"error": str(exc)}), 400)
+            if new == old:
+                return flask.jsonify({"saved": False, "diff": ""})
+            self._write_printer_cfg(new)
+            self._tune.file_changed = True
+            self._tune.saved.update(changes)
+            self._tune.save()
+        self._push_tune()
+        return flask.jsonify({"saved": True, "diff": diff})
 
     @octoprint.plugin.BlueprintPlugin.route("/config/<name>/history", methods=["GET"])
     def config_history(self, name):
@@ -737,7 +812,7 @@ def _history(name):
 
 
 __plugin_name__ = "Kobra UI"
-__plugin_version__ = "2.8.9"
+__plugin_version__ = "2.9.0"
 __plugin_description__ = "Full-screen console for the Kobra 2 Neo on OctoPrint + Klipper"
 __plugin_pythoncompat__ = ">=3.9,<4"
 __plugin_implementation__ = KobraUiPlugin()
