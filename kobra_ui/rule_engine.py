@@ -167,7 +167,7 @@ class RuleEngine(object):
             if cool and r["id"] in self._last_fire and now - self._last_fire[r["id"]] < cool:
                 continue
             self._last_fire[r["id"]] = now
-            out.append(Fired(r["id"], r["actions"], self._ctx(status, info), self._skipped(r, status)))
+            out.append(Fired(r["id"], r["actions"], dict(self._ctx(status, info), event=kind), self._skipped(r, status)))
         return out
 
     def _edge(self, r, trig, status, info):

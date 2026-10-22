@@ -88,7 +88,7 @@ def test_paused_carries_reason():
 def test_klipper_down():
     e, _ = engine([mk("k", {"type": "klipper_down"})])
     fired = run(e, [st(webhooks="shutdown"), st(webhooks="shutdown")])
-    assert ids(fired) == ["k"] and "Timer too close" in fired[0].ctx["reason"]
+    assert ids(fired) == ["k"] and "Timer too close" in fired[0].ctx["reason"] and fired[0].ctx["event"] == "klipper_down"
 
 
 def test_idle_fires_after_minutes_and_rearms():
