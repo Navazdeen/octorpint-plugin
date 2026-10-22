@@ -1,3 +1,6 @@
+// Runs from ~/kobra-printer/tools/shot (needs its .session.json login and playwright install; libs/ for LD_LIBRARY_PATH):
+//   cd ~/kobra-printer/tools/shot && LD_LIBRARY_PATH=$PWD/libs/root/usr/lib/x86_64-linux-gnu node plot.js
+// The repo copy (tests/live_plot.js) is a mirror of ~/kobra-printer/tools/shot/plot.js.
 // Plot tab checks (Task 8: Library) against the deployed plugin. Harmless only: every non-GET under /api/ and
 // /plugin/kobra_ui/ is intercepted by the safety net below and never reaches the printer or the plugin. The plot library
 // itself is faked in the browser (designs, revisions, files, previews, history pictures), so nothing is stored on the Cubie.
@@ -16,7 +19,7 @@ require(REPO + "/kobra_ui/static/vendor/plotlibs.js");   // JSZip, to take the f
 
 /* ------------------------------ the fake plot library ------------------------------ */
 const DAY = 86400, NOW = Date.now() / 1000;
-let FAKE = {}, FILES = {}, PREVIEWS = {}, STROKES = {}, STROKE_PNG = null, NEXT = 1;
+let FAKE = {}, FILES = {}, PREVIEWS = {}, STROKES = {}, STROKE_PNG = null, NEXT = 1, FILE_DELAY = 0, GBL = "", GTL = "";
 function summary(d) {   // plot_store.list() shape
   const hist = d.history || [], revs = d.revisions || [], last = hist.slice().sort((a, b) => b.created - a.created)[0], lr = revs[revs.length - 1] || {};
   return { id: d.id, name: d.name, original: d.original, size_mm: lr.size_mm || null, layers: lr.layers || [], last_drawn: last ? last.created : null,
@@ -34,6 +37,7 @@ async function seedLibrary() {
   const zip = await globalThis.KobraPlotLibs.JSZip.loadAsync(zipBuf);
   const gtl = await zip.file("Gerber_TopLayer.GTL").async("string"), drl = await zip.file("Drill_PTH_Through.DRL").async("string");
   const gko = await zip.file("Gerber_BoardOutlineLayer.GKO").async("string");
+  GTL = gtl; GBL = await zip.file("Gerber_BottomLayer.GBL").async("string");
   // r2 of the motor driver: one trace removed, one added (the compare overlay shows both)
   const lines = gtl.split("\n"), m02 = lines.lastIndexOf("M02*");
   const d01 = lines.findIndex(l => /D01\*$/.test(l));
@@ -86,6 +90,7 @@ function plotFake(route, req) {
   }
   if ((m = /^\/designs\/([^/]+)\/revisions\/(\d+)\/files\/(.+)$/.exec(p))) {
     const b = FILES[m[1] + "/" + m[2] + "/" + decodeURIComponent(m[3])];
+    if (FILE_DELAY) return new Promise(r => setTimeout(r, FILE_DELAY)).then(() => b ? route.fulfill({ status: 200, contentType: "application/octet-stream", body: b }) : json(404, { error: "No such file in that revision." }));
     return b ? route.fulfill({ status: 200, contentType: "application/octet-stream", body: b }) : json(404, { error: "No such file in that revision." });
   }
   if ((m = /^\/designs\/([^/]+)\/revisions\/(\d+)\/preview\.png$/.exec(p))) {
@@ -186,7 +191,7 @@ async function checks(b) {
   const thumbsOk = await waitThumbs(p, 3), saved = calls().filter(c => /^POST \/designs\/[^/]+\/revisions\/\d+\/preview /.test(c));
   ok("L thumbnails render in the browser (plotlibs loads) and are saved", thumbsOk && saved.length === 3 && saved.every(c => /"preview_png_b64":"(data:image\/png;base64,)?iVBOR/.test(c))
     && await p.evaluate(() => !!window.KobraPlotLibs && !!window.KobraPlotLibs.ClipperLib), saved.map(s => s.slice(0, 80)));
-  ok("L plotlibs not in the page bundle (loaded on demand once)", await p.evaluate(() => [...document.scripts].filter(s => /vendor\/plotlibs\.js/.test(s.src)).length === 1));
+  ok("L plotlibs not in the page bundle (loaded on demand once, ?v=<plugin version>)", await p.evaluate(() => [...document.scripts].filter(s => /vendor\/plotlibs\.js\?v=\d+\.\d+\.\d+$/.test(s.src)).length === 1 && window.KOBRA_UI_VERSION === /\?v=([^&]+)$/.exec([...document.scripts].find(s => /plotlibs/.test(s.src)).src)[1]));
   // a second visit uses preview.png: no new rendering, no new save
   await go(p, "printer"); await p.waitForTimeout(400); await p.evaluate(`${VM}.plotThumbReset && ${VM}.plotThumbReset()`); await go(p, "plot"); await p.waitForTimeout(400);
   const again = await waitThumbs(p, 3), resaved = calls().filter(c => /\/preview /.test(c));
@@ -225,6 +230,15 @@ async function checks(b) {
   const n1 = calls(); await p.click("#kui-plot-notes"); await p.click("#kui-plot-name"); await p.waitForTimeout(400); const n2 = calls();
   ok("L notes (saved on blur, only when changed)", n1.length === 1 && n1[0] === 'POST /designs/motor-driver-a1b2 {"notes":"v3: widened the U1 gap. Second pass helps."}' && n2.length === 0, { n1, n2 });
 
+  // ---------------- compare race: a slow compare must not land on the design picked meanwhile ----------------
+  FILE_DELAY = 2500;
+  await p.check('#kui-plot-revs .kp-rev[data-n="1"] input.kp-cmp'); await p.check('#kui-plot-revs .kp-rev[data-n="2"] input.kp-cmp'); await p.click("#kui-plot-compare");
+  await p.waitForTimeout(200); await p.click('#kui-plot-grid .kp-card[data-id="led-matrix-row-e5f6"]'); await p.waitForTimeout(4000); FILE_DELAY = 0;
+  const race = await p.evaluate(`(function (v) { var c = document.getElementById("kui-plot-cmp"); return { sel: v.plotSelId(), on: v.plotCmpOn(), err: v.plotCmpErr(),
+    shown: !!c && getComputedStyle(c).display !== "none" && c.offsetParent !== null }; })(${VM})`);
+  ok("L compare race (a compare that finishes after another design was picked is dropped)", race.sel === "led-matrix-row-e5f6" && !race.on && !race.shown && race.err === "", race);
+  await p.click('#kui-plot-grid .kp-card[data-id="motor-driver-a1b2"]'); await p.waitForTimeout(800);
+
   // ---------------- compare ----------------
   await p.check('#kui-plot-revs .kp-rev[data-n="1"] input.kp-cmp'); await p.check('#kui-plot-revs .kp-rev[data-n="2"] input.kp-cmp'); await p.click("#kui-plot-compare");
   await p.waitForSelector("#kui-plot-cmp", { state: "visible", timeout: 20000 }).catch(() => {}); await p.waitForTimeout(800);
@@ -233,6 +247,14 @@ async function checks(b) {
   ok("L compare (two revisions -> overlay with added and removed copper in two colours)", added > 20 && removed > 20 && /Added in r2/.test(legend) && /Removed since r1/.test(legend), { added, removed, legend });
   await p.click("#kui-plot-cmp-close"); await p.waitForTimeout(300);
   ok("L compare closes back to the preview", await p.evaluate(() => !document.querySelector("#kui-plot-cmp") || document.querySelector("#kui-plot-cmp").offsetParent === null));
+  // r1 has only top copper, r2 only bottom: nothing to line up, said plainly
+  design("layer-swap-1a2b", "Layer swap", "layer-swap.zip", [[{ "Gerber_TopLayer.GTL": Buffer.from(GTL) }, [30, 20], ["top"], 4], [{ "Gerber_BottomLayer.GBL": Buffer.from(GBL) }, [30, 20], ["bottom"], 2]], [], { created: NOW - 50 * DAY });
+  await p.evaluate(`${VM}.plotLoad("layer-swap-1a2b")`); await p.waitForTimeout(1200);
+  await p.check('#kui-plot-revs .kp-rev[data-n="1"] input.kp-cmp'); await p.check('#kui-plot-revs .kp-rev[data-n="2"] input.kp-cmp'); await p.click("#kui-plot-compare"); await p.waitForTimeout(2500);
+  const swap = await p.evaluate(`(function (v) { var c = document.getElementById("kui-plot-cmp"); return { on: v.plotCmpOn(), err: v.plotCmpErr(), shown: c.offsetParent !== null,
+    msg: [...document.querySelectorAll("#kui-plot-detail .kblock")].filter(e => e.offsetParent).map(e => e.textContent).join(" | ") }; })(${VM})`);
+  ok("L compare with no shared copper layer says so (no all-added / all-removed picture)", !swap.on && !swap.shown && /r1 has top copper and r2 has bottom copper, so they share no layer to compare/.test(swap.msg), swap);
+  delete FAKE["layer-swap-1a2b"]; await p.evaluate(`${VM}.plotLoad("motor-driver-a1b2")`); await p.waitForTimeout(800);
 
   // ---------------- open on the workbench ----------------
   await p.click("#kui-plot-open"); await p.waitForTimeout(400);
@@ -263,6 +285,24 @@ async function checks(b) {
   const up3 = calls().filter(c => /upload/.test(c)), p3 = up3[0] ? JSON.parse(up3[0].slice(up3[0].indexOf("{"))) : {};
   ok("L upload as revision of the proposed design", p3.fields && p3.fields.as === "revision" && p3.fields.design === "usb-c-breakout-c3d4" && FAKE["usb-c-breakout-c3d4"].revisions.length === 2
     && (await cards(p)).find(c => c.id === "usb-c-breakout-c3d4").sel, p3);
+  // both revisions have top and bottom: compare per layer, Top / Bottom switch, identical copper shows as "same" only
+  await p.check('#kui-plot-revs .kp-rev[data-n="1"] input.kp-cmp'); await p.check('#kui-plot-revs .kp-rev[data-n="2"] input.kp-cmp'); await p.click("#kui-plot-compare");
+  await p.waitForSelector("#kui-plot-cmp", { state: "visible", timeout: 20000 }).catch(() => {}); await p.waitForTimeout(500);
+  const both = { layers: await p.$$eval("#kui-plot-cmp-layer button", bs => bs.map(x => x.textContent + ":" + x.getAttribute("aria-pressed"))),
+    same: await pixels(p, "#kui-plot-cmp", [90, 58, 30]), added: await pixels(p, "#kui-plot-cmp", [68, 162, 130]), removed: await pixels(p, "#kui-plot-cmp", [229, 86, 111]) };
+  await p.click('#kui-plot-cmp-layer button[data-layer="bottom"]'); await p.waitForTimeout(300);
+  both.after = await p.$$eval("#kui-plot-cmp-layer button", bs => bs.map(x => x.textContent + ":" + x.getAttribute("aria-pressed"))); both.sameBottom = await pixels(p, "#kui-plot-cmp", [90, 58, 30]);
+  ok("L compare per shared layer (Top / Bottom)", both.layers.join() === "Top:true,Bottom:false" && both.after.join() === "Top:false,Bottom:true" && both.same > 200 && both.sameBottom > 200
+    && both.added === 0 && both.removed === 0, both);
+  await p.click("#kui-plot-cmp-close"); await p.waitForTimeout(200);
+  // the proposed design is newer than the page's list (added elsewhere): the list is refreshed and "New revision of" still offered
+  design("late-board-7k7k", "Late board", "Gerber_PCB_Late board.zip", [[{ "Gerber_PCB_Late board.zip": fs.readFileSync(FIXTURE) }, [30, 20], ["top", "bottom", "drill", "outline"], 0]], [], { created: NOW - 60 * DAY });
+  UPLOAD_PROPOSAL = { design: "late-board-7k7k", name: "Late board" };
+  await p.setInputFiles("#kui-plot-file", { name: "Gerber_PCB_Late board_2026-10-22.zip", mimeType: "application/zip", buffer: fs.readFileSync(FIXTURE) });
+  await p.waitForSelector("#kui-plot-up", { state: "visible", timeout: 20000 }).catch(() => {});
+  const late = await p.evaluate(() => ({ rev: (document.querySelector("#kui-plot-up-rev input") || {}).checked, text: ((document.querySelector("#kui-plot-up-rev") || {}).textContent || "").replace(/\s+/g, " ").trim() }));
+  await p.click("#kui-plot-up-cancel"); await p.waitForTimeout(300); calls();
+  ok("L upload proposal for a design the page didn't list yet", late.rev === true && /^New revision of Late board ?Becomes r2\./.test(late.text) && (await cards(p)).some(c => c.id === "late-board-7k7k"), late);
   // a zip without copper is refused in the browser, before anything is sent
   const junk = new (globalThis.KobraPlotLibs.JSZip)(); junk.file("readme.txt", "nothing here");
   await p.setInputFiles("#kui-plot-file", { name: "Gerber_PCB_Empty.zip", mimeType: "application/zip", buffer: await junk.generateAsync({ type: "nodebuffer" }) }); await p.waitForTimeout(1500);
@@ -304,6 +344,17 @@ async function checks(b) {
   ok("L one screen (1366×768: no page scroll, grid and details scroll inside)", fit.doc === fit.inner && fit.main <= fit.mainH && fit.grid === "auto" && fit.det === "auto" && fit.foot <= fit.dock, fit);
   ok("one screen: no page errors", q._errs.length === 0, q._errs.join(" | "));
   await q.context().close();
+
+  // ---------------- tablet: the sticky footer never covers the details header ----------------
+  const tb = await open(b, 900, 1100, "plot"); await waitThumbs(tb, 3); await tb.click('#kui-plot-grid .kp-card[data-id="motor-driver-a1b2"]'); await tb.waitForTimeout(800);
+  const overlap = [];
+  for (const off of [140, 90, 60, 30]) {
+    overlap.push(await tb.evaluate(off => { const m = document.getElementById("kui-main"), d = document.getElementById("kui-plot-detail");
+      m.scrollTop += d.getBoundingClientRect().top - (innerHeight - off); const hd = document.querySelector("#kui-plot-detail .kp-phead").getBoundingClientRect(), ft = document.querySelector("#kui-plot-detail .kp-pfoot").getBoundingClientRect();
+      return { off, head: [Math.round(hd.top), Math.round(hd.bottom)], foot: [Math.round(ft.top), Math.round(ft.bottom)], clear: ft.top >= hd.bottom - 0.5 }; }, off));
+  }
+  ok("L tablet (900×1100): the sticky footer stays below the details header", overlap.every(o => o.clear), overlap);
+  await tb.context().close();
 
   // ---------------- phone ----------------
   const ph = await open(b, 390, 844, "plot"); await ph.waitForSelector("#kui-plot-grid .kp-card", { timeout: 20000 }).catch(() => {});

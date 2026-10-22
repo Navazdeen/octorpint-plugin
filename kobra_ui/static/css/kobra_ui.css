@@ -1027,6 +1027,8 @@ html.kui-on #offline_overlay .btn:hover, html.kui-on #reloadui_overlay .btn:hove
 #kui .kp-aside { margin-left: auto; display: flex; gap: 8px; align-items: center; flex: none; }
 #kui .kb.kp-icon { width: 28px; height: 28px; padding: 0; }
 #kui .kb.kp-icon i { width: auto; font-size: 12px; }
+#kui .kp-pwrap { display: contents; }   /* desktop: body and footer are the panel's grid rows */
+#kui .kp-cmplayer { margin-left: auto; gap: 10px; } #kui .kp-cmplayer button { font-size: 11px; padding: 0; }
 #kui .kp-pbody { overflow: auto; padding: 0 14px 10px; min-height: 0; overscroll-behavior: contain; }
 #kui .kp-pfoot { border-top: 1px solid var(--kp-rule); padding: 10px 14px; display: grid; gap: 8px; background: var(--surface); }
 #kui .kp-row { display: flex; gap: 8px; }
@@ -1090,6 +1092,8 @@ html.kui-on #offline_overlay .btn:hover, html.kui-on #reloadui_overlay .btn:hove
   #kui .kp-grid { overflow: visible; }
   #kui .kp-panel { grid-template-rows: auto auto auto; overflow: visible; }
   #kui .kp-pbody { overflow: visible; }
+  /* the footer sticks inside .kp-pwrap, which starts under the panel header: it never covers the name and its icons */
+  #kui .kp-pwrap { display: block; }
   #kui .kp-pfoot { position: sticky; bottom: var(--dock); z-index: 2; border-radius: 0 0 6px 6px; }
   #kui .kp-big { max-height: 58vh; aspect-ratio: 4 / 3; margin: 0 auto; width: min(100%, calc(58vh * 4 / 3)); }
 }

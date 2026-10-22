@@ -1,4 +1,5 @@
 <!-- Kobra UI: full-screen app, built 1:1 from the approved mockups. Bound to KobraUiViewModel. -->
+<script>window.KOBRA_UI_VERSION = {{ plugin_kobra_ui_version|tojson }};</script>
 <script>/* take over as soon as the page is parsed, so OctoPrint's loading screen already has the Kobra look */
 try { if (window.localStorage.getItem("kobra_ui.classic") !== "1") document.documentElement.classList.add("kui-on"); } catch (e) { document.documentElement.classList.add("kui-on"); }
 /* phones lay the page out at device width only with a viewport meta; OctoPrint's classic UI has none and isn't made for it (kobra_ui.js keeps it in step) */
@@ -625,6 +626,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                 <button type="button" class="kb sm kp-icon" id="kui-plot-del" aria-label="Delete" title="Delete" data-bind="click: plotDelete"><i class="fa-regular fa-trash-can"></i></button>
               </div>
             </div>
+            <div class="kp-pwrap">
             <div class="kp-pbody">
               <!-- ko ifnot: plotSel() -->
               <p class="kp-hint" data-bind="text: plotLoaded() && !plotDesigns().length ? 'Drop an EasyEDA Gerber zip on the first tile. Each board you add shows up here with its preview, revisions and drawing history.' : 'Loading…'"></p>
@@ -638,6 +640,9 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                   <span><i class="kp-sw add" aria-hidden="true"></i><span data-bind="text: 'Added in ' + plotCmpLegend().b"></span></span>
                   <span><i class="kp-sw del" aria-hidden="true"></i><span data-bind="text: 'Removed since ' + plotCmpLegend().a"></span></span>
                   <span><i class="kp-sw same" aria-hidden="true"></i>Same in both</span>
+                  <span class="seg kp-seg kp-cmplayer" id="kui-plot-cmp-layer" role="group" aria-label="Layer" data-bind="visible: plotCmpLayers().length > 1, foreach: plotCmpLayers">
+                    <button type="button" data-bind="attr: { 'data-layer': $data, 'aria-pressed': $root.plotCmpLayer() === $data ? 'true' : 'false' }, click: function () { $root.plotCmpShow($data) }, text: $data === 'top' ? 'Top' : 'Bottom'"></button>
+                  </span>
                 </div>
                 <button type="button" class="kb sm kp-icon kp-cmpclose" id="kui-plot-cmp-close" aria-label="Close the comparison" title="Close the comparison" data-bind="visible: plotCmpOn(), click: plotCmpClose"><i class="fa-solid fa-xmark"></i></button>
               </div>
@@ -679,6 +684,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                 <button type="button" class="kb im-edit" id="kui-plot-edit" data-bind="enable: !!plotSelLatest(), click: plotEditSettings"><i class="fa-solid fa-pen-to-square"></i>Edit settings</button>
                 <button type="button" class="kb primary" id="kui-plot-open" data-bind="enable: !!plotSelLatest(), click: plotOpenSel"><i class="fa-solid fa-arrow-right-to-bracket"></i>Open on the workbench</button>
               </div>
+            </div>
             </div>
           </aside>
         </div>
@@ -989,7 +995,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
       <div class="kp-choices" role="radiogroup" aria-label="Where it goes">
         <!-- ko if: match -->
         <label class="kp-choice" id="kui-plot-up-rev"><input type="radio" name="kp-up" value="rev" data-bind="checked: $root.plotUpMode">
-          <span>New revision of <b data-bind="text: match.name"></b><small data-bind="text: 'Becomes ' + match.next + '. Its settings carry over; the older revisions and the drawing history stay.'"></small></span></label>
+          <span>New revision of <b data-bind="text: match.name"></b><small data-bind="text: (match.next ? 'Becomes ' + match.next + '. ' : '') + 'Its settings carry over; the older revisions and the drawing history stay.'"></small></span></label>
         <!-- /ko -->
         <label class="kp-choice" id="kui-plot-up-new"><input type="radio" name="kp-up" value="new" data-bind="checked: $root.plotUpMode">
           <span>New design<small>A separate entry in the library with its own settings.</small></span></label>

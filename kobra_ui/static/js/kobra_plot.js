@@ -33,10 +33,19 @@ window.KobraPlot = function (self, h) {
         return fallback;
     }
     function toPromise(jq) { return new Promise(function (res, rej) { jq.done(res).fail(rej); }); }
-    // binary GETs (files, pictures) with the page's API key; rejects with the HTTP status
+    // binary GETs (files, pictures) with the page's API key; rejects with an Error carrying .status (0: no connection)
     function getBin(p, type) {
         return fetch(BASEURL + u(p), { headers: { "X-Api-Key": UI_API_KEY }, credentials: "same-origin", cache: "no-store" })
-            .then(function (r) { return r.ok ? (type === "blob" ? r.blob() : r.arrayBuffer()) : Promise.reject(r.status); });
+            .then(function (r) { return r.ok ? (type === "blob" ? r.blob() : r.arrayBuffer()) : Promise.reject(httpErr(r.status)); },
+                  function () { return Promise.reject(httpErr(0)); });
+    }
+    function httpErr(status) {
+        var e = new Error(status === 0 ? "Couldn't reach OctoPrint. Check the network connection, then reload the page."
+            : status === 404 ? "A file of this design is missing on the OctoPrint side. Reload the page; if it stays, upload the Gerbers again."
+            : status === 403 ? "OctoPrint refused it: you are logged out or lack the permission. Log in again and reload the page."
+            : "OctoPrint had a problem (" + status + "). Reload the page and try again.");
+        e.status = status;
+        return e;
     }
     function mm(v) { return String(Math.round(Number(v) * 10) / 10); }
     function sizeText(s) { return s && s.length === 2 ? mm(s[0]) + " × " + mm(s[1]) + " mm" : "Size unknown"; }
@@ -75,7 +84,7 @@ window.KobraPlot = function (self, h) {
         if (libsP) return libsP;
         libsP = new Promise(function (res, rej) {
             var s = document.createElement("script");
-            s.src = BASEURL + "plugin/" + PLUGIN + "/static/vendor/plotlibs.js";
+            s.src = BASEURL + "plugin/" + PLUGIN + "/static/vendor/plotlibs.js?v=" + encodeURIComponent(window.KOBRA_UI_VERSION || "0");   // a new plugin version loads a new copy
             s.async = true;
             s.onload = function () {
                 if (window.KobraPlotLibs) res(window.KobraPlotLibs);
@@ -151,7 +160,7 @@ window.KobraPlot = function (self, h) {
     };
     function getDesign(id) { return toPromise(OctoPrint.get(u(dpath(id)))); }
     self.plotSelect = function (id) {
-        if (id !== self.plotSelId()) { self.plotRenaming(false); self.plotCmpPick([]); self.plotCmpOn(false); }
+        if (id !== self.plotSelId()) { self.plotRenaming(false); self.plotCmpPick([]); self.plotCmpOn(false); self.plotCmpErr(""); }
         self.plotSelId(id);
         if (!id) { self.plotSel(null); self.plotNotes(""); return; }
         if (self.plotSel() && self.plotSel().id !== id) self.plotSel(null);
@@ -257,8 +266,8 @@ window.KobraPlot = function (self, h) {
         if (busy || !queue.length) return;
         busy = true;
         var j = queue.shift(), key = j.id + "/" + j.n;
-        getBin(rpath(j.id, j.n) + "/preview.png", "blob").then(function (blob) { setThumb(key, URL.createObjectURL(blob)); }, function (status) {
-            if (status !== 404) throw new Error("OctoPrint answered " + status + " for the picture.");
+        getBin(rpath(j.id, j.n) + "/preview.png", "blob").then(function (blob) { setThumb(key, URL.createObjectURL(blob)); }, function (e) {
+            if (e.status !== 404) throw e;
             // first time: draw it here from the revision's files and keep it on the plugin side
             return Promise.all([loadImport(j.id, j.n), getDesign(j.id)]).then(function (got) {
                 var png = renderPreview(got[0], got[1]);
@@ -402,6 +411,14 @@ window.KobraPlot = function (self, h) {
     self.plotCmpBusy = ko.observable(false);
     self.plotCmpErr = ko.observable("");
     self.plotCmpLegend = ko.observable({ a: "", b: "" });
+    self.plotCmpLayers = ko.observableArray([]);         // copper layers both revisions have
+    self.plotCmpLayer = ko.observable("top");
+    var cmpResult = {};                                  // layer -> {same, added, removed, all}
+    self.plotCmpShow = function (layer) {
+        var r = cmpResult[layer]; if (!r) return;
+        self.plotCmpLayer(layer);
+        drawCompare(r.same, r.added, r.removed, r.all);
+    };
     self.plotCmpToggle = function (r) {
         var p = self.plotCmpPick().slice(), i = p.indexOf(r.n);
         if (i >= 0) p.splice(i, 1); else { p.push(r.n); if (p.length > 2) p.shift(); }
@@ -436,16 +453,30 @@ window.KobraPlot = function (self, h) {
         if (!d || pick.length !== 2) return;
         var a = pick[0], b = pick[1];
         self.plotCmpBusy(true); self.plotCmpErr("");
+        function still() { return self.plotSelId() === d.id && self.plotCmpPick().length === 2; }   // the user may have moved on meanwhile
         Promise.all([self.plotLibs(), loadImport(d.id, a), loadImport(d.id, b)]).then(function (got) {
+            if (!still()) return;
             var CL = got[0].ClipperLib, ia = got[1], ib = got[2];
-            var kind = ia.layers.top && ib.layers.top ? "top" : "bottom";
-            var A = copperOf(ia.layers[kind], CL), B = copperOf(ib.layers[kind], CL);
-            var same = op(CL, CL.ClipType.ctIntersection, A, B), added = op(CL, CL.ClipType.ctDifference, B, A), removed = op(CL, CL.ClipType.ctDifference, A, B);
-            self.plotCmpLegend({ a: "r" + a, b: "r" + b, added: added.length > 0, removed: removed.length > 0 });
+            var shared = ["top", "bottom"].filter(function (k) { return ia.layers[k] && ib.layers[k]; });
+            if (!shared.length) {
+                var has = function (imp) { return ["top", "bottom"].filter(function (k) { return imp.layers[k]; }).join(" and ") || "no"; };
+                self.plotCmpOn(false);
+                self.plotCmpErr("r" + a + " has " + has(ia) + " copper and r" + b + " has " + has(ib) + " copper, so they share no layer to compare. " +
+                    "Upload the missing layer with the revision to compare them.");
+                return;
+            }
+            cmpResult = {};
+            shared.forEach(function (k) {
+                var A = copperOf(ia.layers[k], CL), B = copperOf(ib.layers[k], CL);
+                cmpResult[k] = { same: op(CL, CL.ClipType.ctIntersection, A, B), added: op(CL, CL.ClipType.ctDifference, B, A),
+                                 removed: op(CL, CL.ClipType.ctDifference, A, B), all: A.concat(B) };
+            });
+            self.plotCmpLegend({ a: "r" + a, b: "r" + b });
+            self.plotCmpLayers(shared);
             self.plotCmpOn(true);
-            drawCompare(same, added, removed, A.concat(B));
+            self.plotCmpShow(shared[0]);
         }).catch(function (e) {
-            self.plotCmpErr("Couldn't compare r" + a + " and r" + b + ": " + errText(e, "the files didn't load") + ".");
+            if (still()) self.plotCmpErr("Couldn't compare r" + a + " and r" + b + ": " + errText(e, "the files didn't load").replace(/\.$/, "") + ".");
         }).then(function () { self.plotCmpBusy(false); });
     };
     self.plotCmpClose = function () { self.plotCmpOn(false); };
@@ -525,15 +556,20 @@ window.KobraPlot = function (self, h) {
             files.forEach(function (f, i) { fd.append("file" + i, f, f.name); });
             return post(fd);
         }).then(function (r) {
+            // the proposed design may be newer than the list in this page (added from another browser): refresh first
+            var pid = (r.proposal || {}).design, known = function () { return self.plotDesigns().some(function (d) { return d.id === pid; }); };
+            return pid && !known() ? toPromise(self.plotLoad()).then(function () { return r; }, function () { return r; }) : r;
+        }).then(function (r) {
             self.toastClose(t);
-            var designs = self.plotDesigns(), match = designs.filter(function (d) { return d.id === (r.proposal || {}).design; })[0] || null;
+            var pid = (r.proposal || {}).design, designs = self.plotDesigns(), found = designs.filter(function (d) { return d.id === pid; })[0] || null;
+            var match = found || (pid ? { id: pid, name: (r.proposal || {}).name || pid, revisions: null } : null);
             var size = sizeOf(imp), layers = ["top", "bottom", "outline"].filter(function (k) { return imp.layers[k]; }).map(function (k) { return TAG[k]; });
             if (imp.drill.holes.length) layers.splice(layers.length - (imp.layers.outline ? 1 : 0), 0, "DRL");
             self.plotUp({
                 token: r.token, size: size, imp: imp,
                 title: (r.proposal || {}).name || files[0].name,
                 summary: [size ? sizeText(size) : null, layers.join(" "), files.length === 1 ? files[0].name : files.length + " files"].filter(Boolean).join(" · "),
-                match: match ? { id: match.id, name: match.name, next: "r" + ((match.revisions || 0) + 1) } : null,
+                match: match ? { id: match.id, name: match.name, next: match.revisions === null ? "" : "r" + ((match.revisions || 0) + 1) } : null,
                 others: designs.filter(function (d) { return !match || d.id !== match.id; }).map(function (d) { return { id: d.id, name: d.name }; })
             });
             self.plotUpMode(match ? "rev" : "new");
