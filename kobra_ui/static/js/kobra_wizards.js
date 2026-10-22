@@ -90,7 +90,7 @@ window.KobraWizards = function (self, h) {
     }
     var printing = ko.pureComputed(function () { return self.isPrinting() || self.isPaused() || kPrinting(); });
     // a calibration may start / take its next physical step: OctoPrint idle, Klipper ready and not printing
-    function canWiz() { return self.canMachine() && self.klipperReady() && !kPrinting(); }
+    function canWiz() { return self.canMachine() && self.klipperReady() && !kPrinting() && !(self.penMounted && self.penMounted()); }
     function newToken() { return "w" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10); }
     function cur() { var w = self.wiz(); return w && REG[w.id] ? { w: w, def: REG[w.id], st: REG[w.id].steps[w.step] } : null; }
     function setWiz(patch) { var w = self.wiz(); if (w) self.wiz($.extend({}, w, patch)); }
@@ -141,6 +141,7 @@ window.KobraWizards = function (self, h) {
         if (self.plotRunning && self.plotRunning()) return "Not while a plot is running. Calibrations start once the plot ends.";
         if (self.isPaused() || ps === "paused" || (self.kstat().pause_resume || {}).is_paused) return "Not while a print is paused. Calibrations start once the printer is idle.";
         if (self.isPrinting() || ps === "printing") return "Not while a print is running. Calibrations start once the printer is idle.";
+        if (self.penMounted && self.penMounted()) return self.PEN_WHY + ". Calibrations home and heat; take the pen off in the Plot tab.";
         return "The printer is busy.";
     }
     // the plugin's flag is on while no wizard is open here: another screen has one open

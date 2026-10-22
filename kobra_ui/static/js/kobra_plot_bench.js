@@ -182,6 +182,16 @@ window.KobraPlotBench = function (self, h) {
     self.plotOrigin.subscribe(function () { self.plotFramed(false); });
     self.plotTouchZ.subscribe(function () { self.plotFramed(false); });
     self.plotPlan.subscribe(function () { self.plotFramed(false); });
+    // the touch-off Z only holds for this mounting, this homing and this mesh; the origin only for this pen offset
+    function dropTouch() { self.plotTouchZ(null); self.plotFramed(false); }
+    var penWas = self.plotPen();
+    self.plotPen.subscribe(function (v) { if (v && !penWas) dropTouch(); penWas = v; });
+    homed.subscribe(function (v) { if (!v) dropTouch(); });
+    var meshKey = ko.pureComputed(function () { var m = kst().bed_mesh || {}; return JSON.stringify([m.profile_name || "", m.probed_matrix || []]); });
+    meshKey.subscribe(dropTouch);
+    var offKey = ko.pureComputed(function () { return JSON.stringify(penOffset()); });
+    offKey.subscribe(function () { self.plotOrigin(null); self.plotFramed(false); });
+    self.plotDropTouch = dropTouch;                      // after every plot (kobra_plot_draw.js): touch off again
 
     self.plotJob = ko.pureComputed(function () {
         return { origin: self.plotOrigin(), touchZ: self.plotTouchZ(), penOffset: penOffset(), settings: eff(),
@@ -342,7 +352,7 @@ window.KobraPlotBench = function (self, h) {
     });
     self.plotProbeCmd = ko.pureComputed(function () {
         var b = self.plotProbeBox(); if (!b) return "";
-        return "BED_MESH_CALIBRATE MESH_MIN=" + f1(b[0]) + "," + f1(b[1]) + " MESH_MAX=" + f1(b[2]) + "," + f1(b[3]) + " PROBE_COUNT=5,5";
+        return "BED_MESH_CALIBRATE MESH_MIN=" + f1(b[0]) + "," + f1(b[1]) + " MESH_MAX=" + f1(b[2]) + "," + f1(b[3]) + " PROBE_COUNT=5,5 PROFILE=plot";   // its own profile: the printing mesh ("default") stays as it was
     });
     self.plotProbeRun = function (d, e) {
         if (self.plotProbeWhy() || self.plotProbing()) return;
@@ -367,8 +377,12 @@ window.KobraPlotBench = function (self, h) {
     self.plotGoOrigin = function () {
         var o = self.plotOrigin(), off = penOffset() || [0, 0], s = eff();
         if (!o || !self.plotCanJog()) return;
-        var lines = ["G90"];
-        if (self.plotTouchZ() !== null) lines.push("G1 Z" + f3(Math.max(self.plotTouchZ() + Number(s.lift), nozzle()[2])) + " F" + feed(Number(s.zSpeed) || 8));
+        var lines = ["G90"], zf = " F" + feed(Number(s.zSpeed) || 8), zmax = limits().z[1], zNow = nozzle()[2];
+        if (self.plotTouchZ() !== null) lines.push("G1 Z" + f3(Math.min(zmax, Math.max(self.plotTouchZ() + Number(s.lift), zNow))) + zf);
+        else {                                           // no pen Z yet: lift by the pen lift first (within Klipper's Z limit)
+            var up = Math.min(Number(s.lift) || 2, zmax - zNow);
+            if (up > 0.001) lines.push("G91", "G1 Z" + g3(up) + zf, "G90");
+        }
         lines.push("G0 X" + f3(o[0] - off[0]) + " Y" + f3(o[1] - off[1]) + " F" + feed(Number(s.travelSpeed) || 120));
         self.gcode(lines.join("\n"), null, null);
     };

@@ -76,6 +76,22 @@ def release_finished_plot(printer, status, connected, octoprint_busy):
         return False
 
 
+def refuse_print_with_pen(printer, payload, status):
+    """OctoPrint started a 3D print while the pen is mounted (plot_pen 1). The macros refuse G28 and heating, but OctoPrint
+    keeps streaming the file, so its moves would drag the pen or end in an M112: cancel it at once. Plot files go on.
+    Returns the notice for the browser, or None."""
+    p = payload or {}
+    path = str(p.get("path") or p.get("name") or "").lstrip("/")
+    if path.startswith("plot/") or pen_flag(status or {}) != 1:
+        return None
+    try:
+        printer.cancel_print()
+    except Exception:
+        pass
+    return {"title": "Print cancelled: the pen is mounted", "kind": "bad",
+            "text": "Take it off first: confirm that in the Plot tab (step 3), then start the print again."}
+
+
 def gcode_owner(name):
     """(design id, revision) of a plot file name, or None. The whole name is parsed, so one design's id being a
     prefix of another's file name ('foo-80fe' vs 'foo-80fe-r1-top-302f-r1-top.gcode') never mixes them up."""

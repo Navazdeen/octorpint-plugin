@@ -430,6 +430,12 @@ const GC = p => p.evaluate(`(function (v) { var c = (v._gc || []).slice(); v._gc
 async function benchPage(b, w, h, opts) {
   SETTINGS = null;
   const p = await open(b, w, h, "printer", opts);
+  await instrument(p);
+  await sim(p, BASE);
+  return p;
+}
+// keep Klipper's pushes and G-code inside the page (also after a reload)
+async function instrument(p) {
   await p.evaluate(`(function (v) {
     v._akW = v.applyKlipper; v.applyKlipper = function (m) { if (v._simW) return v._akW.call(v, m); };
     var cd = v.fromCurrentData; v._simFlags = { operational: true, ready: true };
@@ -437,8 +443,6 @@ async function benchPage(b, w, h, opts) {
     v.flags(v._simFlags);
     v._gc = []; v.gcode = function (cmd, after) { v._gc.push(cmd); if (after) setTimeout(function () { after(true); }, 30); };
   })(${VM})`);
-  await sim(p, BASE);
-  return p;
 }
 async function openBench(p, id, rev) {
   await p.evaluate(`${VM}.plotOpen(${JSON.stringify(id)}, ${rev})`);
@@ -488,7 +492,7 @@ async function bench(b) {
   // the probe box is planned from the pen position at the time (no origin yet: the pen at 100, 100 with no offset)
   const pbox = [103, 103, 103 + plan[2], 103 + plan[3]].map(v => Math.min(v, 210).toFixed(1));
   ok("W steps (each step's button sends or posts the right thing, results shown)", steps.home.join() === "G28" && /^1:done/.test(steps.s1.steps[0]) && steps.s1.step === 2
-    && steps.probe.length === 1 && steps.probe[0] === "BED_MESH_CALIBRATE MESH_MIN=" + pbox[0] + "," + pbox[1] + " MESH_MAX=" + pbox[2] + "," + pbox[3] + " PROBE_COUNT=5,5"
+    && steps.probe.length === 1 && steps.probe[0] === "BED_MESH_CALIBRATE MESH_MIN=" + pbox[0] + "," + pbox[1] + " MESH_MAX=" + pbox[2] + "," + pbox[3] + " PROBE_COUNT=5,5 PROFILE=plot"
     && /^2:done:0\.26 mm$/.test(steps.s2.steps[1]) && steps.s2.step === 3
     && steps.mount.length === 1 && steps.mount[0] === 'POST /pen {"mounted":true}' && /^3:done/.test(steps.s3.steps[2]) && steps.s3.step === 4
     && steps.offset.length === 1 && steps.offset[0] === 'POST /settings {"settings":{"penOffset":[28,-4.5]}}'
@@ -508,10 +512,13 @@ async function bench(b) {
   await p.click("#kui-plot-home", { force: true }).catch(() => {}); await p.evaluate(`${VM}.plotHome()`); await p.waitForTimeout(200); const g2 = await GC(p);
   ok("W pen guard (pen mounted: Home disabled, says take the pen off, sends no G28)", g1.off && /Take the pen off first/.test(g1.why) && g2.length === 0, { g1, g2 });
   await sim(p, { toolhead: { homed_axes: "xyz" } }); await p.waitForTimeout(200);
+  await p.evaluate(`${VM}.plotTouchZ(1.2)`);   // losing the homing dropped the touch-off (checked in D stale touch-off)
 
   // ---------------- W Draw disabled with the reason ----------------
   const reasons = [];
-  const why = async (label, apply, undo) => { await apply(); await p.waitForTimeout(300); const s = await bstate(p); reasons.push({ label, why: (s.why || "").trim(), block: s.block, off: s.drawOff }); await undo(); await p.waitForTimeout(200); };
+  // re-homing, remounting or a new pen offset drop the touch-off or the origin (Task 10 fix wave): put them back after each
+  const why = async (label, apply, undo) => { await apply(); await p.waitForTimeout(300); const s = await bstate(p); reasons.push({ label, why: (s.why || "").trim(), block: s.block, off: s.drawOff }); await undo(); await p.waitForTimeout(200);
+    await p.evaluate(`(function (v) { if (v.plotTouchZ() === null) v.plotTouchZ(1.2); if (!v.plotOrigin()) v.plotOrigin([42, 31.5]); })(${VM})`); await p.waitForTimeout(100); };
   const vmSet = code => () => p.evaluate(`(function (v) { ${code} })(${VM})`);
   await why("Klipper is shutdown", () => sim(p, { webhooks: { state: "shutdown" } }), () => sim(p, { webhooks: { state: "ready" } }));
   await why("A print or plot is running", () => sim(p, { print_stats: { state: "printing", filename: "plot/x-r1-top.gcode" } }), () => sim(p, { print_stats: { state: "standby", filename: "" } }));
@@ -565,6 +572,7 @@ async function bench(b) {
   const cx = 42 + 35 - 28, cy = 31.5 + 50 + 4.5, xs = cl.filter(l => /^G[01] X/.test(l)).map(l => [parseFloat(/X(-?[\d.]+)/.exec(l)[1]), parseFloat(/Y(-?[\d.]+)/.exec(l)[1])]);
   const inputs = await p.evaluate(() => !!document.getElementById("kui-plot-cal-dx") && document.getElementById("kui-plot-cal-dx").offsetParent !== null);
   await p.fill("#kui-plot-cal-dx", "1.5"); await p.fill("#kui-plot-cal-dy", "-0.5"); await p.click("#kui-plot-cal-save"); await p.waitForTimeout(500); const saved = calls();
+  const originDropped = await p.evaluate(`${VM}.plotOrigin() === null`); await p.evaluate(`${VM}.plotOrigin([42, 31.5])`); await p.waitForTimeout(200);
   // a press deeper than the 1 mm floor: the cross is refused, nothing is sent
   await p.evaluate(`(function (v) { var s = JSON.parse(JSON.stringify(v.plotSettings())); s.settings.press = 1.2; v.plotSettings(s); })(${VM})`); await p.waitForTimeout(300);
   const floor = await p.evaluate(() => ({ off: document.getElementById("kui-plot-calib").disabled, why: (document.getElementById("kui-plot-calib-why") || {}).textContent || "" }));
@@ -574,7 +582,7 @@ async function bench(b) {
   ok("W calibrate (confirm first, 10 mm cross at the plate centre, Z floor, offset saved)", before.length === 0 && /cross/i.test(conf || "") && cross.length === 1
     && cz.every(z => z >= touch - 1 - 1e-9) && Math.min(...cz) === 0.7 && Math.max(...cz) === 3.2
     && xs.some(q => Math.abs(q[0] - (cx - 5)) < 1e-6 && Math.abs(q[1] - cy) < 1e-6) && xs.some(q => Math.abs(q[0] - (cx + 5)) < 1e-6) && xs.some(q => Math.abs(q[1] - (cy + 5)) < 1e-6 && Math.abs(q[0] - cx) < 1e-6)
-    && inputs && saved.length === 1 && saved[0] === 'POST /settings {"settings":{"penOffset":[29.5,-5]}}' && floor.off && /1 mm/.test(floor.why) && none.length === 0,
+    && inputs && saved.length === 1 && saved[0] === 'POST /settings {"settings":{"penOffset":[29.5,-5]}}' && originDropped && floor.off && /1 mm/.test(floor.why) && none.length === 0,
     { before, conf, cross: cl, saved, floor, none });
 
   // ---------------- W motion ----------------
@@ -687,6 +695,7 @@ const dstate = p => p.evaluate(() => { const q = s => document.querySelector(s),
     pause: t("#kui-plot-pause"), pauseIcon: ((q("#kui-plot-pause i") || {}).className || ""), stop: t("#kui-plot-stop"), runIcon: ((q("#kui-plot-ptitle i") || {}).className || ""),
     result: !!q("#kui-plot-result") && getComputedStyle(q("#kui-plot-result")).display !== "none", drawBtn: !!q("#kui-plot-draw") && q("#kui-plot-draw").offsetParent !== null }; });
 async function startDraw(p) {
+  await p.evaluate(`(function (v) { if (v.plotTouchZ() === null) { v.plotTouchZ(1.2); v.plotFramed(true); } })(${VM})`); await p.waitForTimeout(200);
   GCODE_POSTS = []; calls();
   await p.click("#kui-plot-draw"); await p.waitForFunction(() => true, null, { timeout: 100 }).catch(() => {});
   for (let i = 0; i < 60 && !PLOT_CALLS.some(c => /^POST \/start /.test(c)); i++) await p.waitForTimeout(250);
@@ -741,13 +750,13 @@ async function draw(b) {
   await p.click("#kui .kmodalwrap:visible button.kb.danger"); await p.waitForTimeout(400); const st = calls();
   HIST_POSTS = [];
   await sim(p, running(file, "cancelled", 0.62, 310)); await p.waitForTimeout(800);
-  const d4 = await dstate(p), hs = HIST_POSTS.slice(), stc = calls();
-  ok("D pause/resume/stop (posts, Resume while paused, Stop asks first, stopped plot recorded once)", pz.length === 1 && pz[0] === "POST /pause {}" && /Resume/.test(d2.pause) && /fa-play/.test(d2.pauseIcon)
+  const d4 = await dstate(p), hs = HIST_POSTS.slice(), stc = calls(), b4 = await p.evaluate(`${VM}.plotBlock()`);
+  ok("D pause/resume/stop (posts, Resume while paused, Stop asks first, stopped plot recorded once, touch off again after it)", pz.length === 1 && pz[0] === "POST /pause {}" && /Resume/.test(d2.pause) && /fa-play/.test(d2.pauseIcon)
     && rs.length === 1 && rs[0] === "POST /resume {}" && /Pause, pen up/.test(d3.pause)
     && stBefore.length === 0 && /stop/i.test(conf || "") && st.length === 1 && st[0] === "POST /stop {}"
     && hs.length === 1 && hs[0].result === "stopped" && hs[0].note === "Stopped at 62 %" && hs[0].revision === 1 && hs[0].layer === "top" && hs[0].stroke_png_b64 === true
-    && Math.abs(hs[0].pen_mm - 0.62 * plan.pen) < 1 && hs[0].seconds === 310 && hs[0].passes === maxPass && stc.filter(c => /history/.test(c)).length === 1 && !d4.shown && d4.drawBtn,
-    { pz, d2: d2.pause, rs, d3: d3.pause, stBefore, conf, st, hs: hs.map(h => Object.assign({}, h)), d4 });
+    && Math.abs(hs[0].pen_mm - 0.62 * plan.pen) < 1 && hs[0].seconds === 310 && hs[0].passes === maxPass && stc.filter(c => /history/.test(c)).length === 1 && !d4.shown && d4.drawBtn && b4 === "Set the pen Z",
+    { pz, d2: d2.pause, rs, d3: d3.pause, stBefore, conf, st, hs: hs.map(h => Object.assign({}, h)), d4, b4 });
 
   // ---------------- D finish -> result -> history (and a failed save: no automatic retry) ----------------
   await sim(p, { print_stats: { state: "standby", filename: "", print_duration: 0 }, virtual_sdcard: { progress: 0, is_active: false, file_path: null } }); await p.waitForTimeout(300);
@@ -795,6 +804,102 @@ async function draw(b) {
   const d6 = await dstate(p), own = await p.evaluate(() => JSON.parse(localStorage.getItem("kobra_ui.plot.run") || "null"));
   ok("D one recorder (the tab that owns the plot records it; this one posts nothing)", HIST_POSTS.length === 0 && !d6.result && !d6.shown && own && own.owner === "tOtherTab", { hist: HIST_POSTS.length, d6, owner: own && own.owner });
   await p.evaluate(() => localStorage.removeItem("kobra_ui.plot.run"));
+
+  // ---------------- D reload mid-plot: the reloaded tab takes the plot over and records it exactly once ----------------
+  await sim(p, { print_stats: { state: "standby", filename: "", print_duration: 0 }, virtual_sdcard: { progress: 0, is_active: false, file_path: null } }); await p.waitForTimeout(300);
+  const r5 = await startDraw(p);
+  await sim(p, running(r5.file, "printing", 0.4, 90)); await p.waitForTimeout(400);
+  // until the page is instrumented again after the reload it sees the real Klipper (another file): the stored record is
+  // marked "not seen yet" so that real state can't end it; the simulated run below then shows it running again
+  const ownerBefore = await p.evaluate(() => { const r = JSON.parse(localStorage.getItem("kobra_ui.plot.run")); const o = r.owner; r.seen = false; r.started = Date.now(); localStorage.setItem("kobra_ui.plot.run", JSON.stringify(r)); return o; });
+  HIST_POSTS = []; GCODE_POSTS = [];
+  await p.reload({ waitUntil: "domcontentloaded" }); await p.waitForSelector("html.kui-on #kui .app", { timeout: 120000 }); await p.waitForTimeout(5000);
+  await instrument(p);
+  const ownerAfter = await p.evaluate(() => (JSON.parse(localStorage.getItem("kobra_ui.plot.run") || "{}") || {}).owner);
+  await sim(p, Object.assign({}, BASE, { toolhead: { homed_axes: "xyz" }, save_variables: { variables: { plot_pen: 1 } } }, running(r5.file, "printing", 0.8, 200))); await p.waitForTimeout(600);
+  const d7 = await dstate(p);
+  await sim(p, running(r5.file, "complete", 1, 260)); await p.waitForTimeout(800);
+  const dlg7 = await p.evaluate(() => getComputedStyle(document.getElementById("kui-plot-result")).display !== "none");
+  await p.click("#kui-plot-result-save").catch(() => {}); await p.waitForTimeout(1200);
+  const h7 = HIST_POSTS.slice();
+  // a reloaded page starts a new session: origin and touch-off are set again, as after any reload
+  await p.evaluate(`(function (v) { v.plotOrigin([42, 31.5]); v.plotTouchZ(1.2); v.plotProbeSkip(); v.plotFramed(true); })(${VM})`); await p.waitForTimeout(300);
+  ok("D reload mid-plot (the reloaded tab owns the record, shows the plot, completes it: exactly one history POST)", ownerAfter && ownerAfter !== ownerBefore && d7.shown && d7.bar === "80%" && dlg7
+    && h7.length === 1 && h7[0].seconds === 260 && GCODE_POSTS.length === 0, { ownerBefore, ownerAfter, d7, dlg7, h7: h7.map(x => Object.assign({}, x)) });
+
+  // ---------------- D refused at _PLOT_START: Klipper's message, at once ----------------
+  await sim(p, { print_stats: { state: "standby", filename: "", print_duration: 0, message: "" }, virtual_sdcard: { progress: 0, is_active: false, file_path: null } }); await p.waitForTimeout(300);
+  HIST_POSTS = [];
+  const r6 = await startDraw(p);
+  await sim(p, { print_stats: { state: "error", filename: "plot/" + r6.file, message: "Hotend or bed is heating: turn them off first" } }); await p.waitForTimeout(600);
+  const t6 = await p.evaluate(`(function (v) { return v.toasts().map(function (t) { return t.text() + " " + t.detail(); }); })(${VM})`), d8 = await dstate(p), busy8 = await p.evaluate(`${VM}.plotDrawBusy()`);
+  ok("D refused at _PLOT_START (Klipper's message in a toast right away, no run, nothing recorded)", t6.some(t => /The plot didn't start/.test(t) && /Hotend or bed is heating: turn them off first/.test(t)) && !d8.shown && !busy8 && HIST_POSTS.length === 0, { t6, d8, busy8 });
+
+  // ---------------- D discard after a failing save ----------------
+  await sim(p, { print_stats: { state: "standby", filename: "", print_duration: 0, message: "" } }); await p.waitForTimeout(300);
+  const r7 = await startDraw(p);
+  await sim(p, running(r7.file, "printing", 0.5, 100)); await p.waitForTimeout(300);
+  HIST_POSTS = []; HIST_FAIL = 5;
+  await sim(p, running(r7.file, "complete", 1, 150)); await p.waitForTimeout(600);
+  const discBefore = await p.evaluate(() => { const b = document.getElementById("kui-plot-result-discard"); return !!b && b.offsetParent !== null; });
+  await p.click("#kui-plot-result-save"); await p.waitForTimeout(800);
+  const discShown = await p.evaluate(() => { const b = document.getElementById("kui-plot-result-discard"); return !!b && b.offsetParent !== null; });
+  await p.click("#kui-plot-result-discard"); await p.waitForTimeout(300); const discConf = await p.evaluate(`${VM}.confirmVisible() ? ${VM}.confirmTitle() : null`);
+  await p.click("#kui .kmodalwrap:visible button.kb.danger >> nth=-1"); await p.waitForTimeout(600);
+  const disc = await p.evaluate(`(function (v) { return { dlg: getComputedStyle(document.getElementById("kui-plot-result")).display !== "none", busy: v.plotDrawBusy(), stored: localStorage.getItem("kobra_ui.plot.run") }; })(${VM})`);
+  HIST_FAIL = 0;
+  ok("D discard (only after a failed save, asks first, closes the dialog, frees Draw, nothing more posted)", !discBefore && discShown && /Discard this drawing/.test(discConf || "") && !disc.dlg && !disc.busy && !disc.stored && HIST_POSTS.length === 1,
+    { discBefore, discShown, discConf, disc, posts: HIST_POSTS.length });
+
+  // ---------------- D stale touch-off and origin ----------------
+  const stale = {};
+  const fresh = () => p.evaluate(`(function (v) { v.plotTouchZ(1.2); v.plotOrigin([42, 31.5]); v.plotFramed(true); })(${VM})`);
+  const st8 = () => p.evaluate(`(function (v) { return { z: v.plotTouchZ(), o: v.plotOrigin(), f: v.plotFramed() }; })(${VM})`);
+  await sim(p, { toolhead: { homed_axes: "xyz" }, save_variables: { variables: { plot_pen: 1 } } }); await fresh();
+  await sim(p, { save_variables: { variables: { plot_pen: 0 } } }); await p.waitForTimeout(150); await sim(p, { save_variables: { variables: { plot_pen: 1 } } }); await p.waitForTimeout(200); stale.remount = await st8();
+  await fresh(); await sim(p, { toolhead: { homed_axes: "" } }); await p.waitForTimeout(150); await sim(p, { toolhead: { homed_axes: "xyz" } }); await p.waitForTimeout(200); stale.rehome = await st8();
+  await fresh(); await sim(p, { bed_mesh: { profile_name: "", probed_matrix: [] } }); await p.waitForTimeout(200); stale.meshClear = await st8();
+  await fresh(); await sim(p, { bed_mesh: { profile_name: "plot", probed_matrix: [[0.1, 0.2], [0.15, 0.05]] } }); await p.waitForTimeout(200); stale.meshNew = await st8();
+  await fresh(); await p.evaluate(`(function (v) { var s = JSON.parse(JSON.stringify(v.plotSettings())); s.settings.penOffset = [27, -4]; v.plotSettings(s); })(${VM})`); await p.waitForTimeout(200); stale.offset = await st8();
+  await fresh(); await sim(p, { gcode_move: { gcode_position: [60, 60, 5, 0] } }); await p.waitForTimeout(200); stale.moved = await st8();
+  ok("D stale touch-off and origin (remount, re-home, mesh cleared or new: touch-off dropped; new pen offset: origin dropped; a move keeps both)",
+    stale.remount.z === null && !stale.remount.f && stale.remount.o && stale.rehome.z === null && !stale.rehome.f && stale.meshClear.z === null && stale.meshNew.z === null
+    && stale.offset.o === null && stale.offset.z === 1.2 && !stale.offset.f && stale.moved.z === 1.2 && stale.moved.o && stale.moved.f, stale);
+  await p.evaluate(`(function (v) { var s = JSON.parse(JSON.stringify(v.plotSettings())); s.settings.penOffset = [28, -4.5]; v.plotSettings(s); })(${VM})`);
+
+  // ---------------- D Go to the origin without a pen Z lifts first ----------------
+  await fresh(); await p.evaluate(`${VM}.plotTouchZ(null)`); await sim(p, { gcode_move: { gcode_position: [60, 60, 5, 0] } }); await p.waitForTimeout(200); await GC(p);
+  await p.evaluate(`${VM}.plotGoOrigin()`); await p.waitForTimeout(200); const go1 = await GC(p);
+  await sim(p, { gcode_move: { gcode_position: [60, 60, 249, 0] } }); await p.waitForTimeout(200);
+  await p.evaluate(`${VM}.plotGoOrigin()`); await p.waitForTimeout(200); const go2 = await GC(p);
+  ok("D Go to the origin without a pen Z (relative lift by the pen lift first, never past Z max)", go1.length === 1 && /^G90\nG91\nG1 Z2 F480\nG90\nG0 X14\.000 Y36\.000 F7200$/.test(go1[0])
+    && go2.length === 1 && /^G90\nG91\nG1 Z1 F480\nG90\nG0 X/.test(go2[0]), { go1, go2 });
+
+  // ---------------- D pen mounted (no plot): nothing homes, heats or prints; jogging stays ----------------
+  await sim(p, { toolhead: { homed_axes: "xyz" }, save_variables: { variables: { plot_pen: 1 } }, print_stats: { state: "standby", filename: "" } });
+  await go(p, "printer"); await p.waitForTimeout(600);
+  const pen = await p.evaluate(`(function (v) {
+    var btn = function (sel, t) { return [...document.querySelectorAll(sel)].filter(function (b) { return b.offsetParent && (!t || b.textContent.trim() === t); }); };
+    var tile = function (hints) { return { macro: "T", label: "T", key: "T", hints: hints }; };
+    var lab = function (l) { return btn('#kui-canvas button[aria-label="' + l + '"]').map(function (b) { return b.disabled; }); };
+    var before = v.confirmVisible(); v.printFile({ short: "benchy", origin: "local", path: "benchy.gcode" });
+    return { home: btn("#kui-canvas button", "Home").map(function (b) { return b.disabled; }), homeXY: lab("Home X and Y"), homeZ: lab("Home Z"), xMinus: lab("X minus"),
+      pla: btn("#kui-canvas button", "PLA").map(function (b) { return b.disabled; }), start: btn("#kui-canvas button", "Start print").map(function (b) { return b.disabled; }),
+      canStartAny: v.canStartAny(), canJog: v.canJog(), canHeat: v.canHeat(), confirm: v.confirmVisible() && !before,
+      tiles: { homes: v.quickBlocked(tile(["homes"])), heats: v.quickBlocked(tile(["heats"])), plain: v.quickBlocked(tile(["moves"])) }, wiz: v.wizBlock(), wizCan: v.wizCanStart(),
+      finding: (document.querySelector("#kui-h1-printer + .finding") || {}).textContent || "", why: (document.getElementById("kui-pen-why") || {}).offsetParent ? document.getElementById("kui-pen-why").textContent : "",
+      toasts: v.toasts().map(function (t) { return t.text() + " " + t.detail(); }) }; })(${VM})`);
+  await p.evaluate(`${VM}.onDataUpdaterPluginMessage("kobra_ui", { notice: { title: "Print cancelled: the pen is mounted", kind: "bad", text: "Take it off first: confirm that in the Plot tab (step 3), then start the print again." } })`);
+  const noticeT = await p.evaluate(`${VM}.toasts().map(function (t) { return t.text() + " " + t.detail(); })`);
+  await sim(p, { save_variables: { variables: { plot_pen: 0 } } }); await p.waitForTimeout(300);
+  const off = await p.evaluate(`(function (v) { return { canStartAny: v.canStartAny(), canHeat: v.canHeat(), home: [...document.querySelectorAll("#kui-canvas button")].filter(function (b) { return b.offsetParent && b.textContent.trim() === "Home"; }).every(function (b) { return !b.disabled; }) }; })(${VM})`);
+  ok("D pen mounted (Home, Home X/Y/Z, Preheat, Start print and printing off with the reason; tiles that home or heat blocked; wizards refuse; jog allowed; cancelled-print notice shown)",
+    pen.home.length && pen.home.every(Boolean) && pen.homeXY.every(Boolean) && pen.homeZ.every(Boolean) && pen.xMinus.length && pen.xMinus.every(d => !d) && pen.pla.every(Boolean) && pen.start.every(Boolean)
+    && !pen.canStartAny && pen.canJog && !pen.canHeat && !pen.confirm && pen.toasts.some(t => /Pen mounted: take it off first/.test(t))
+    && pen.tiles.homes && pen.tiles.heats && !pen.tiles.plain && /Pen mounted: take it off first/.test(pen.wiz) && !pen.wizCan
+    && /Pen mounted: take it off first/.test(pen.finding) && /Pen mounted: take it off first/.test(pen.why) && noticeT.some(t => /Print cancelled: the pen is mounted/.test(t))
+    && off.canStartAny && off.canHeat && off.home, { pen, off, noticeT: noticeT.slice(-2) });
+  await sim(p, { save_variables: { variables: { plot_pen: 1 } } }); await go(p, "plot"); await p.waitForTimeout(300);
 
   // ---------------- D busy elsewhere ----------------
   await sim(p, running("motor-driver-a1b2-r1-top.gcode", "printing", 0.62, 200)); await p.waitForTimeout(300);

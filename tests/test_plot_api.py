@@ -608,3 +608,38 @@ def test_m27_replies_are_quiet():
         assert quiet.match(line), line
     for line in ("!! Pen mounted: take it off first", "// Klipper state: Ready", "SD card ok"):
         assert not quiet.match(line), line
+
+
+# --- a 3D print started while the pen is mounted: cancelled at once (spec §5.3) --------------------------------------
+class CancelPrinter:
+    def __init__(self):
+        self.cancelled = 0
+
+    def cancel_print(self, *a, **k):
+        self.cancelled += 1
+
+
+def _pen(v):
+    return {"save_variables": {"variables": {"plot_pen": v}}}
+
+
+def test_print_with_pen_mounted_is_cancelled():
+    pr = CancelPrinter()
+    n = plot_api.refuse_print_with_pen(pr, {"path": "benchy.gcode", "origin": "local"}, _pen(1))
+    assert pr.cancelled == 1
+    assert n["title"] == "Print cancelled: the pen is mounted" and "take it off" in n["text"].lower()
+
+
+def test_print_without_pen_or_plot_file_goes_on():
+    for payload, status in (({"path": "benchy.gcode", "origin": "local"}, _pen(0)), ({"path": "benchy.gcode"}, {}),
+                            ({"path": "plot/d-r1-top.gcode", "origin": "sdcard"}, _pen(1)), ({"path": "/plot/d-r1-top.gcode"}, _pen(1))):
+        pr = CancelPrinter()
+        assert plot_api.refuse_print_with_pen(pr, payload, status) is None
+        assert pr.cancelled == 0
+
+
+def test_print_with_pen_cancel_error_still_reports():
+    class Broken(CancelPrinter):
+        def cancel_print(self, *a, **k):
+            raise RuntimeError("not printing")
+    assert plot_api.refuse_print_with_pen(Broken(), {"name": "x.gcode"}, _pen(1))["title"].startswith("Print cancelled")

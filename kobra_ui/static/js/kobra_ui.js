@@ -211,11 +211,16 @@ $(function () {
             return (st === "printing" || st === "paused") && f.indexOf("plot/") === 0;
         });
         self.canJog = ko.pureComputed(function () { return self.isOperational() && !self.isPrinting() && !self.plotRunning(); });
-        self.canFilament = self.canJog;
-        self.canHeat = self.canJog;
+        // spec §5.3: while the pen is mounted (plot_pen 1) nothing may home, heat or start a print; jogging stays (the
+        // workbench places the pen with it). The macros refuse too; this keeps the buttons from offering it.
+        self.PEN_WHY = "Pen mounted: take it off first";
+        self.penMounted = ko.pureComputed(function () { var v = k("save_variables", "variables", {}) || {}; return Number(v.plot_pen) === 1; });
+        self.canHeat = ko.pureComputed(function () { return self.canJog() && !self.penMounted(); });
+        self.canFilament = self.canHeat;
         self.canMachine = ko.pureComputed(function () { return self.isOperational() && !self.isPrinting() && !self.isPaused() && !self.plotRunning(); });
-        self.canStartAny = self.canMachine;
-        self.canStart = ko.pureComputed(function () { return self.canMachine() && !!self.filePath(); });
+        self.canHomeHeat = ko.pureComputed(function () { return self.canMachine() && !self.penMounted(); });
+        self.canStartAny = self.canHomeHeat;
+        self.canStart = ko.pureComputed(function () { return self.canStartAny() && !!self.filePath(); });
 
         self.stateLabel = ko.pureComputed(function () {
             if (!self.isConnected()) return "Printer offline";
@@ -594,6 +599,7 @@ $(function () {
             var layer = self.layerTotal() > 0 ? ", layer " + bnum(self.layerCurrent()) + " of " + num(self.layerTotal()) : "";
             if (self.isPaused()) return "Paused " + name + layer + ".";
             if (self.isPrinting()) return "Printing " + name + layer + ", done at " + bnum(self.finishClock());
+            if (self.penMounted()) return "Idle. " + self.PEN_WHY + ": homing, heating and printing are blocked until you take it off in the Plot tab.";
             return "Idle. Nozzle " + bnum(Math.round(self.toolActual())) + "&nbsp;°C, bed " + bnum(Math.round(self.bedActual())) + "&nbsp;°C.";
         });
         self.jobFile = ko.pureComputed(function () {
@@ -937,6 +943,7 @@ $(function () {
         };
         self.printFile = function (f) {
             self.openMenu(null);
+            if (self.penMounted() && self.canMachine()) { self.toast(self.PEN_WHY + ".", "bad", "Printing homes and heats. Take the pen off in the Plot tab (step 3), then print."); return; }
             if (!self.canStartAny()) { self.toast("The printer is busy. Wait for the current print to finish.", "bad"); return; }
             self.confirm("Print " + f.short + "?", "Selects the file and starts the print right away" + (f.printTime ? " (about " + self.fmtDur(f.printTime) + ")" : "") + ". Make sure the bed is clear.", "Start print", false, function () {
                 OctoPrint.files.select(f.origin, f.path, true).fail(function (x) { self.toast("Couldn't start the print: " + (x.responseJSON && x.responseJSON.error || x.statusText), "bad"); });
@@ -945,7 +952,7 @@ $(function () {
         self.previewFile = function (f) {
             self.openMenu(null);
             if (!f || f.type === "folder") return;
-            if (!self.canStartAny()) { self.toast("A print is running. Files can be previewed once it has finished.", "bad"); return; }
+            if (!self.canMachine()) { self.toast("A print is running. Files can be previewed once it has finished.", "bad"); return; }
             OctoPrint.files.select(f.origin, f.path, false).done(function () {
                 self.go("printer");
                 if (self.viewMode() === "webcam") self.setViewMode("3d"); else self.syncViewer();
@@ -1333,7 +1340,7 @@ $(function () {
                 case "S-m": if (self.isPrinting() && !self.plotRunning()) self.gcode("M600"); return false;
                 case "S-n": if (self.isOperational()) self.setPauseNextLayer(); return false;
                 case "S-c": if (self.plotRunning()) { if (self.plotStopClick) self.plotStopClick(); } else if (self.isPrinting() || self.isPaused()) self.cancelPrint(); return false;
-                case "S-h": if (self.canMachine()) self.gcode("G28"); return false;
+                case "S-h": if (self.canHomeHeat()) self.gcode("G28"); return false;
                 case "S-l": if (self.canFilament()) self.gcode("LOAD_FILAMENT"); return false;
                 case "S-u": if (self.canFilament()) self.gcode("UNLOAD_FILAMENT"); return false;
                 case "S-o": if (self.isOperational()) self.offsetVisible(true); return false;
@@ -1858,6 +1865,7 @@ $(function () {
             if (data.klipper) self.applyKlipper(data.klipper);
             if (data.console) self.addConsole(data.console);
             if (data.run) finishRun(data.run);
+            if (data.notice) self.toast(String(data.notice.title || ""), data.notice.kind || "bad", String(data.notice.text || ""));
         };
         self.layerTotal.subscribe(schedulePack);
         self.dockOpen.subscribe(schedulePack);

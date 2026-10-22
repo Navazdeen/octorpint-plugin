@@ -48,7 +48,7 @@ RUN_TIMEOUT = 30 * 60  # longest a button command may run (heat soak + mesh fits
 SUBSCRIBE_OBJECTS = {
     "webhooks": ["state", "state_message"],
     "idle_timeout": ["state"],
-    "print_stats": ["info", "state", "filename", "print_duration", "total_duration"],
+    "print_stats": ["info", "state", "filename", "print_duration", "total_duration", "message"],
     "virtual_sdcard": ["progress", "file_path", "is_active"],
     "pause_resume": ["is_paused"],
     "gcode_macro PAUSE": ["reason", "m600", "extruder_temp"],
@@ -366,6 +366,12 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
             self._logger.info("Unselected the finished plot file, so OctoPrint stops polling the SD card")
 
     def on_event(self, event, payload):
+        if event == "PrintStarted" and self._watcher:
+            notice = plot_api.refuse_print_with_pen(self._printer, payload, self._watcher.snapshot().get("status") or {})
+            if notice:
+                self._logger.warning("Cancelled %s: the pen is mounted (plot_pen 1)", (payload or {}).get("path"))
+                self._add_console("err", notice["title"] + ". " + notice["text"])
+                self._plugin_manager.send_plugin_message(self._identifier, {"notice": notice})
         if event in ("Connected", "FileSelected", "PrinterStateChanged", "PrintDone", "PrintCancelled", "PrintFailed"):
             self._release_plot_file()
 
@@ -1209,7 +1215,7 @@ def _history(name):
 
 
 __plugin_name__ = "Kobra UI"
-__plugin_version__ = "3.0.17"
+__plugin_version__ = "3.0.18"
 __plugin_description__ = "Full-screen console for the Kobra 2 Neo on OctoPrint + Klipper"
 __plugin_pythoncompat__ = ">=3.9,<4"
 __plugin_implementation__ = KobraUiPlugin()

@@ -196,6 +196,8 @@ window.KobraDeck = function (self, h) {
         if (!self.klipperReady()) return "Klipper is " + self.klipperState() + ". " + (h.k("webhooks", "state_message", "") || "");
         if (t.hints.indexOf("printing_only") >= 0 && !self.isPrinting() && !self.isPaused()) return "Only while printing.";
         if (t.hints.indexOf("paused_only") >= 0 && !self.isPaused()) return "Only while paused.";
+        if (self.penMounted && self.penMounted() && ["homes", "heats"].some(function (x) { return t.hints.indexOf(x) >= 0; }))
+            return self.PEN_WHY + ": " + t.label + " homes or heats. Take the pen off in the Plot tab first.";
         // a plot runs from Klipper's SD card (OctoPrint isn't printing): nothing that homes, heats or moves (spec §5.3)
         if (self.plotRunning && self.plotRunning() && ["homes", "heats", "moves"].some(function (x) { return t.hints.indexOf(x) >= 0; }))
             return "Not while a plot is running: " + t.label + " homes, heats or moves the printer. Wait for the plot to end, or stop it in the Plot tab.";

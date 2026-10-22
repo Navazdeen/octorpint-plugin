@@ -9,6 +9,12 @@ async function open(b, w, h, route, opts) {
   const ctx = await b.newContext(Object.assign({ viewport: { width: w, height: h } }, opts || {}));
   await ctx.addCookies(JSON.parse(fs.readFileSync(__dirname + "/.session.json", "utf8")).cookies);
   await ctx.addInitScript(() => { try { localStorage.setItem("kobra_ui.viewMode", "webcam"); } catch (e) {} });
+  // The printer may have the PCB pen mounted (plot_pen 1), which since 3.0.18 blocks homing, heating and printing in the
+  // UI. These checks aren't about the pen: the page (only the page) sees it as off. The printer's flag is never touched.
+  await ctx.addInitScript(() => { const t = setInterval(() => { try { const el = document.getElementById("kui"), v = el && window.ko && ko.dataFor(el);
+    if (!v || !v.applyKlipper || v._penOffW) return; v._penOffW = true; clearInterval(t);
+    const off = () => { const s = v.kstat(), sv = s.save_variables; if (sv && sv.variables && Number(sv.variables.plot_pen) === 1) { sv.variables.plot_pen = 0; v.kstat.valueHasMutated(); } };
+    const ak = v.applyKlipper; v.applyKlipper = function (m) { const r = ak.apply(v, arguments); off(); return r; }; off(); } catch (e) {} }, 50); });
   const p = await ctx.newPage(); p._errs = []; p.on("pageerror", e => p._errs.push(e.message));
   // SAFETY NET: these tests must never heat, home, move or change settings on the printer. Every non-GET under /api/
   // and under /plugin/kobra_ui/ is intercepted. Only a `run` whose script starts with "RESPOND " may go

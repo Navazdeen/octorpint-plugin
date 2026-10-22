@@ -273,6 +273,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
               <button type="button" class="kb sm" id="kui-plotjob-open" data-bind="click: plotRunOpen"><i class="fa-solid fa-pen-nib" aria-hidden="true"></i>Open in the Plot tab</button>
             </div>
             <!-- /ko -->
+            <p class="kblock" id="kui-pen-why" data-bind="visible: penMounted() && !plotRunning(), text: PEN_WHY + '. Printing, homing and heating stay blocked until you take it off in the Plot tab (step 3).'"></p>
             <!-- ko ifnot: fileName() || plotRunning() -->
             <p class="empty">No file selected. Pick one from Recent files or Files.</p>
             <!-- /ko -->
@@ -377,7 +378,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
             <h2 id="kui-h-move">Motion</h2>
             <div class="jog" role="group" aria-label="Jog">
               <span></span><button class="kb im-jog-up" aria-label="Y plus" data-bind="enable: canJog(), click: function() { jog('y', 1) }"><i class="fa-solid fa-arrow-up"></i>Y</button><span></span><span></span><button class="kb im-jog-up" aria-label="Z up" data-bind="enable: canJog(), click: function() { jog('z', 1) }"><i class="fa-solid fa-arrow-up"></i>Z</button>
-              <button class="kb im-jog-left" aria-label="X minus" data-bind="enable: canJog(), click: function() { jog('x', -1) }"><i class="fa-solid fa-arrow-left"></i>X</button><button class="kb" aria-label="Home X and Y" data-bind="enable: canMachine(), click: function() { home(['x', 'y']) }"><i class="fa-solid fa-house"></i></button><button class="kb im-jog-right" aria-label="X plus" data-bind="enable: canJog(), click: function() { jog('x', 1) }">X<i class="fa-solid fa-arrow-right"></i></button><span></span><button class="kb" aria-label="Home Z" data-bind="enable: canMachine(), click: function() { home(['z']) }"><i class="fa-solid fa-house"></i>Z</button>
+              <button class="kb im-jog-left" aria-label="X minus" data-bind="enable: canJog(), click: function() { jog('x', -1) }"><i class="fa-solid fa-arrow-left"></i>X</button><button class="kb" aria-label="Home X and Y" data-bind="enable: canHomeHeat(), click: function() { home(['x', 'y']) }"><i class="fa-solid fa-house"></i></button><button class="kb im-jog-right" aria-label="X plus" data-bind="enable: canJog(), click: function() { jog('x', 1) }">X<i class="fa-solid fa-arrow-right"></i></button><span></span><button class="kb" aria-label="Home Z" data-bind="enable: canHomeHeat(), click: function() { home(['z']) }"><i class="fa-solid fa-house"></i>Z</button>
               <span></span><button class="kb im-jog-down" aria-label="Y minus" data-bind="enable: canJog(), click: function() { jog('y', -1) }"><i class="fa-solid fa-arrow-down"></i>Y</button><span></span><span></span><button class="kb im-jog-down" aria-label="Z down" data-bind="enable: canJog(), click: function() { jog('z', -1) }"><i class="fa-solid fa-arrow-down"></i>Z</button>
             </div>
             <div class="krow" style="margin-top:12px;justify-content:space-between"><span class="seg" role="group" aria-label="Step" data-bind="foreach: jogSteps"><button class="num" data-bind="text: $data, attr: { 'aria-pressed': $root.jogStep() === $data ? 'true' : 'false' }, click: function() { $root.jogStep($data) }"></button></span><span class="sub">mm per click</span></div>
@@ -411,16 +412,16 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
           <section class="card" aria-labelledby="kui-h-mach">
             <h2 id="kui-h-mach">Machine</h2>
             <div class="group"><div class="grid2">
-              <button class="kb sm" data-bind="enable: canMachine(), click: function() { gcode('G28') }"><i class="fa-solid fa-house"></i>Home</button>
-              <button class="kb sm" data-bind="enable: canMachine(), click: function() { gcode('PARK') }"><i class="fa-solid fa-square-parking"></i>Park</button>
-              <button class="kb sm" data-bind="enable: canMachine(), click: function() { gcode('CLEAN_NOZZLE') }"><i class="fa-solid fa-broom"></i>Clean nozzle</button>
-              <button class="kb sm" data-bind="enable: canMachine(), click: meshCalibrate"><i class="fa-solid fa-table-cells"></i>Bed mesh…</button>
+              <button class="kb sm" data-bind="enable: canHomeHeat(), click: function() { gcode('G28') }"><i class="fa-solid fa-house"></i>Home</button>
+              <button class="kb sm" data-bind="enable: canHomeHeat(), click: function() { gcode('PARK') }"><i class="fa-solid fa-square-parking"></i>Park</button>
+              <button class="kb sm" data-bind="enable: canHomeHeat(), click: function() { gcode('CLEAN_NOZZLE') }"><i class="fa-solid fa-broom"></i>Clean nozzle</button>
+              <button class="kb sm" data-bind="enable: canHomeHeat(), click: meshCalibrate"><i class="fa-solid fa-table-cells"></i>Bed mesh…</button>
               <button class="kb sm kspan2" data-bind="enable: canMachine(), click: function() { gcode('M84') }"><i class="fa-solid fa-lock-open"></i>Motors off</button>
             </div></div>
             <div class="group"><div class="glabel">Tune</div><div class="grid2">
-              <button class="kb sm" data-bind="enable: canMachine(), click: function() { confirmGcode('PID tune the hotend?', 'Heats the nozzle to 220 °C several times, about 5 minutes. Run SAVE_CONFIG afterwards to keep the result.', 'Start tuning', 'PID_HOTEND') }"><i class="fa-solid fa-wave-square"></i>PID hotend…</button>
-              <button class="kb sm" data-bind="enable: canMachine(), click: function() { confirmGcode('PID tune the bed?', 'Heats the bed to 60 °C several times, about 10 minutes. Run SAVE_CONFIG afterwards to keep the result.', 'Start tuning', 'PID_BED') }"><i class="fa-solid fa-wave-square"></i>PID bed…</button>
-              <button class="kb sm kspan2" data-bind="enable: canMachine(), click: function() { gcode('DRY_FILAMENT') }"><i class="fa-regular fa-sun"></i>Dry filament</button>
+              <button class="kb sm" data-bind="enable: canHomeHeat(), click: function() { confirmGcode('PID tune the hotend?', 'Heats the nozzle to 220 °C several times, about 5 minutes. Run SAVE_CONFIG afterwards to keep the result.', 'Start tuning', 'PID_HOTEND') }"><i class="fa-solid fa-wave-square"></i>PID hotend…</button>
+              <button class="kb sm" data-bind="enable: canHomeHeat(), click: function() { confirmGcode('PID tune the bed?', 'Heats the bed to 60 °C several times, about 10 minutes. Run SAVE_CONFIG afterwards to keep the result.', 'Start tuning', 'PID_BED') }"><i class="fa-solid fa-wave-square"></i>PID bed…</button>
+              <button class="kb sm kspan2" data-bind="enable: canHomeHeat(), click: function() { gcode('DRY_FILAMENT') }"><i class="fa-regular fa-sun"></i>Dry filament</button>
             </div></div>
             <div class="group"><div class="grid2">
               <button class="kb sm danger im-spin" data-bind="enable: isConnected(), click: firmwareRestart"><i class="fa-solid fa-rotate-right"></i>Restart…</button>
@@ -1084,7 +1085,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
         <header class="top"><h1 id="kui-h1-mesh">Bed mesh</h1><span class="finding" data-bind="html: meshFinding()"></span>
           <div class="right">
             <button class="kb" data-bind="enable: isOperational(), click: function() { gcode('BED_MESH_PROFILE LOAD=default') }"><i class="fa-solid fa-folder-open"></i>Load saved</button>
-            <button class="kb primary" data-bind="enable: canMachine(), click: meshCalibrate"><i class="fa-solid fa-arrows-rotate"></i>Probe new mesh…</button>
+            <button class="kb primary" data-bind="enable: canHomeHeat(), click: meshCalibrate"><i class="fa-solid fa-arrows-rotate"></i>Probe new mesh…</button>
             <!-- ko template: { name: 'kui-topright' } --><!-- /ko -->
           </div></header>
         <div class="view">
@@ -1152,8 +1153,8 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                 <h2 id="kui-h-maint">Maintenance</h2>
                 <div class="grid2">
                   <button class="kb sm" data-bind="enable: isOperational(), click: function() { offsetVisible(true) }"><i class="fa-solid fa-arrows-up-down"></i>Z offset…</button>
-                  <button class="kb sm" data-bind="enable: canMachine() && hasKlipperVM(), click: function() { klipperDialog('showLevelingDialog') }"><i class="fa-solid fa-ruler-combined"></i>Bed leveling…</button>
-                  <button class="kb sm" data-bind="enable: canMachine() && hasKlipperVM(), click: function() { klipperDialog('showPidTuningDialog') }"><i class="fa-solid fa-wave-square"></i>PID tuning…</button>
+                  <button class="kb sm" data-bind="enable: canHomeHeat() && hasKlipperVM(), click: function() { klipperDialog('showLevelingDialog') }"><i class="fa-solid fa-ruler-combined"></i>Bed leveling…</button>
+                  <button class="kb sm" data-bind="enable: canHomeHeat() && hasKlipperVM(), click: function() { klipperDialog('showPidTuningDialog') }"><i class="fa-solid fa-wave-square"></i>PID tuning…</button>
                   <button class="kb sm" data-bind="enable: isOperational() && hasKlipperVM(), click: function() { klipperDialog('showOffsetDialog') }"><i class="fa-solid fa-location-crosshairs"></i>Offsets…</button>
                   <button class="kb sm kspan2" data-bind="enable: hasKlipperVM(), click: function() { klipperDialog('showGraphDialog') }"><i class="fa-solid fa-chart-line"></i>Analyse Klipper log…</button>
                 </div>
@@ -1278,6 +1279,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
       <!-- /ko -->
       <p class="kblock" role="alert" id="kui-plot-result-err" data-bind="visible: err(), text: err()"></p>
       <div class="foot">
+        <button type="button" class="kb danger" id="kui-plot-result-discard" data-bind="visible: err(), enable: !busy(), click: $root.plotResDiscard"><i class="fa-solid fa-trash-can" aria-hidden="true"></i>Discard…</button>
         <button type="button" class="kb primary" id="kui-plot-result-save" data-bind="click: $root.plotResSave, enable: !busy(), css: { 'is-busy': busy() }"><i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i><span data-bind="text: err() ? 'Save again' : 'Save to the history'"></span></button>
       </div>
     </div>

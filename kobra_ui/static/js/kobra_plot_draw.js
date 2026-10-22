@@ -144,7 +144,7 @@ window.KobraPlotDraw = function (self, h) {
         stage("saving");
         post(dpath(d.id) + "/revisions/" + job.rev + "/gcode", body).then(function (r) {
             stage("starting");
-            rec.file = "plot/" + r.file; rec.started = Date.now();
+            rec.file = "plot/" + r.file; rec.started = Date.now(); rec.pre = psKey(self.kstat().print_stats || {});
             runPlan = plan; runPaths = strokePaths(plan); live({ prog: 0, dur: 0 });
             setRun(rec);                                 // before the start: a start whose answer is lost is still watched
             return post("/start", { file: r.file }).then(null, function (x) { clearRun(); throw x; });
@@ -157,6 +157,7 @@ window.KobraPlotDraw = function (self, h) {
     /* ====================== watching Klipper ====================== */
     // print_duration only counts from the first extrusion, so it stays 0 for a plot: total_duration is the plot's time
     function elapsed(ps) { var t = Number(ps.total_duration); return isFinite(t) && ps.total_duration !== undefined ? t : Number(ps.print_duration); }
+    function psKey(ps) { return [ps.state || "", ps.filename || "", ps.message || ""].join("|"); }
     function psState() { return k("print_stats", "state", ""); }
     function psFile() { return String(k("print_stats", "filename", "") || ""); }
     ko.computed(function () {
@@ -178,6 +179,12 @@ window.KobraPlotDraw = function (self, h) {
         }
         if (mine && r.seen && isFinite(elapsed(ps))) r.dur = elapsed(ps);   // the final time (complete, cancelled)
         if (!r.seen) {
+            // refused at _PLOT_START (pen, heaters, homing): Klipper ends the file with an error before a stroke
+            if (mine && ps.state === "error" && psKey(ps) !== r.pre) {
+                var msg = String(ps.message || "").trim();
+                later(function () { if (run.peek() === r && !r.seen) { clearRun(); self.toast("The plot didn't start", "bad", (msg ? dot(msg) + " " : "Klipper stopped it with an error. ") + "Fix that, then press Draw again."); } });
+                return;
+            }
             if (ws === "ready" && r.started && Date.now() - r.started > START_WAIT) {
                 later(function () { if (run.peek() === r && !r.seen) { clearRun(); self.toast("The plot didn't start", "bad", "Klipper never reported it running. Check the console, then press Draw again."); } });
             }
@@ -188,6 +195,7 @@ window.KobraPlotDraw = function (self, h) {
     function later(fn, arg) { setTimeout(function () { fn(arg); }, 0); }   // out of the computed: these write run()
     function end(kind) {
         var r = run.peek(); if (!r || r.ending) return;
+        if (self.plotDropTouch) self.plotDropTouch();    // the pen has been down and the head parked: touch off again before the next plot
         var st = stored();
         if (st && st.owner && st.owner !== TAB) { runPaths = null; runPlan = null; run(null); return; }   // another tab records it
         var prog = kind === "complete" ? 1 : r.prog, pct = Math.round(prog * 100);
@@ -246,6 +254,16 @@ window.KobraPlotDraw = function (self, h) {
         }).fail(function (x) {
             R.busy(false);
             R.err("Couldn't save the drawing to the history: " + dot(errText(x, "OctoPrint didn't answer")) + " Nothing is retried by itself; press Save again.");
+        });
+    };
+
+    // a save that keeps failing (the design was deleted, say) must not hold the dialog and Draw forever
+    self.plotResDiscard = function () {
+        var R = self.plotRes(); if (!R || R.busy()) return;
+        self.confirm("Discard this drawing?", "It won't be in the history and its pen metres aren't counted. Use this only when saving keeps failing.", "Discard", true, function () {
+            var r = run.peek();
+            self.plotRes(null); clearRun();
+            self.toast("Drawing discarded", "info", r ? r.name + " isn't in the history; the pen counter is unchanged." : "");
         });
     };
 
@@ -336,7 +354,8 @@ window.KobraPlotDraw = function (self, h) {
         var raw = store(STORE), r = null;
         try { r = raw ? JSON.parse(raw) : null; } catch (e) { r = null; }
         if (!r || r.v !== 1 || !r.design || !r.file || !Array.isArray(r.offsets) || !Array.isArray(r.passOf)) { if (raw) persist(null); return; }
-        r.owner = TAB; persist(r);                       // this tab records it from now on
+        r.owner = TAB;                                   // this tab records it from now on: written directly, persist() keeps
+        try { store(STORE, JSON.stringify(r)); } catch (e) { /* no storage */ }   // other tabs' writes out (they see this owner)
         run(r); live({ prog: r.prog || 0, dur: r.dur || 0 });
         // a result that wasn't saved before the reload: asked again, never posted by itself (it may have reached the server)
         if (r.ending && r.res) { openRes(r); self.plotRes().err("This drawing isn't in the history yet, or its save didn't answer before the page reloaded. Check the Library's history; if it isn't there, press Save again."); }
