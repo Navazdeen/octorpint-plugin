@@ -456,10 +456,11 @@ const runs = list => list.filter(x => /"command":"run"/.test(x)).map(x => { try 
     // M4: Klipper's own print state and readiness block a start too (OctoPrint idle)
     const startState = () => p.evaluate(() => { const b = document.getElementById("kui-wiz-start-zoffset"), r = document.getElementById("kui-wiz-block");
       return { disabled: !!(b && b.disabled), reason: r && r.offsetParent ? r.textContent.trim() : "" }; });
-    const ks0 = await p.evaluate(`(function (v) { var k = v.kstat(); return { ps: (k.print_stats || {}).state || "standby", pr: !!(k.pause_resume || {}).is_paused }; })(${VM})`);
-    await delta(p, { print_stats: { state: "printing" } }); await p.waitForTimeout(200);
+    const ks0 = await p.evaluate(`(function (v) { var k = v.kstat(); return { ps: (k.print_stats || {}).state || "standby", fn: (k.print_stats || {}).filename || "", pr: !!(k.pause_resume || {}).is_paused }; })(${VM})`);
+    // a 3D print (a plot/ file would be a plot, which has its own reason: Task 10)
+    await delta(p, { print_stats: { state: "printing", filename: "benchy.gcode" } }); await p.waitForTimeout(200);
     const m4p = await startState(); await p.evaluate(`${VM}.wizStart("zoffset")`); await p.waitForTimeout(200); const m4pAsk = await confirmBox(p);
-    await delta(p, { print_stats: { state: ks0.ps }, pause_resume: { is_paused: true } }); await p.waitForTimeout(200);
+    await delta(p, { print_stats: { state: ks0.ps, filename: ks0.fn }, pause_resume: { is_paused: true } }); await p.waitForTimeout(200);
     const m4z = await startState();
     await delta(p, { pause_resume: { is_paused: ks0.pr }, webhooks: { state: "shutdown" } }); await p.waitForTimeout(200);
     const m4r = await startState(); await p.evaluate(`${VM}.wizStart("zoffset")`); await p.waitForTimeout(200); const m4rAsk = await confirmBox(p);

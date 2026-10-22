@@ -530,3 +530,81 @@ def test_history_revision_must_be_a_whole_number(rig, rev):
     did = new_design(rig)
     assert rig.api.add_history(did, {"revision": rev, "layer": "top", "seconds": 1, "passes": 1, "pen_mm": 1})[0] == 400
     assert rig.api.get(did)[1]["history"] == []
+
+
+# --- a finished plot left selected in OctoPrint (it polls M27 every second while an SD file is selected) ---------------
+class FakePrinter:
+    def __init__(self, path, origin="sdcard"):
+        self.job = {"file": {"name": path, "path": path, "origin": origin}} if path else {"file": {"name": None, "path": None, "origin": None}}
+        self.unselected = 0
+
+    def get_current_job(self):
+        return self.job
+
+    def unselect_file(self):
+        self.unselected += 1
+        self.job = {"file": {"name": None, "path": None, "origin": None}}
+
+
+def _ps(state, filename):
+    return {"print_stats": {"state": state, "filename": filename}}
+
+
+@pytest.mark.parametrize("state", ["complete", "cancelled", "error", "standby"])
+def test_finished_plot_file_is_unselected(state):
+    pr = FakePrinter("plot/d-r1-top.gcode")
+    assert plot_api.release_finished_plot(pr, _ps(state, "plot/d-r1-top.gcode"), True, False) is True
+    assert pr.unselected == 1
+    # nothing selected any more: a second push does nothing
+    assert plot_api.release_finished_plot(pr, _ps(state, "plot/d-r1-top.gcode"), True, False) is False
+    assert pr.unselected == 1
+
+
+def test_plot_file_kept_while_it_runs_or_is_paused():
+    for state in ("printing", "paused"):
+        pr = FakePrinter("plot/d-r1-top.gcode")
+        assert plot_api.release_finished_plot(pr, _ps(state, "plot/d-r1-top.gcode"), True, False) is False
+        assert pr.unselected == 0
+
+
+def test_plot_file_kept_while_octoprint_is_busy():
+    pr = FakePrinter("plot/d-r1-top.gcode")
+    assert plot_api.release_finished_plot(pr, _ps("complete", "plot/d-r1-top.gcode"), True, True) is False
+    assert pr.unselected == 0
+
+
+def test_plot_file_kept_while_klipper_is_unknown():
+    pr = FakePrinter("plot/d-r1-top.gcode")
+    assert plot_api.release_finished_plot(pr, {}, False, False) is False
+    assert pr.unselected == 0
+
+
+def test_other_selections_are_left_alone():
+    for path, origin in (("benchy.gcode", "local"), ("plot/d-r1-top.gcode", "local"), ("other.gcode", "sdcard"), (None, None)):
+        pr = FakePrinter(path, origin) if path else FakePrinter(None)
+        assert plot_api.release_finished_plot(pr, _ps("complete", "plot/d-r1-top.gcode"), True, False) is False
+        assert pr.unselected == 0
+
+
+def test_selection_of_an_older_plot_while_another_runs_is_released():
+    pr = FakePrinter("/plot/old-r1-top.gcode")
+    assert plot_api.release_finished_plot(pr, _ps("printing", "plot/new-r2-top.gcode"), True, False) is True
+
+
+def test_printer_errors_are_swallowed():
+    class Broken(FakePrinter):
+        def get_current_job(self):
+            raise RuntimeError("no printer")
+    assert plot_api.release_finished_plot(Broken("x"), _ps("complete", "plot/x"), True, False) is False
+
+
+def test_m27_replies_are_quiet():
+    import re
+    import importlib.util
+    src = open(os.path.join(os.path.dirname(__file__), "..", "kobra_ui", "__init__.py")).read()
+    m = re.search(r'^QUIET_RECEIVED = (re\.compile\(.*\))$', src, re.M)
+    quiet = eval(m.group(1), {"re": re})
+    for line in ("Not SD printing.", "SD printing byte 139848/760796", "ok T:20.0 /0.0", "T:20 B:20"):
+        assert quiet.match(line), line
+    for line in ("!! Pen mounted: take it off first", "// Klipper state: Ready", "SD card ok"):
+        assert not quiet.match(line), line

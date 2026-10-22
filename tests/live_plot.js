@@ -1,13 +1,15 @@
 // Runs from ~/kobra-printer/tools/shot (needs its .session.json login and playwright install; libs/ for LD_LIBRARY_PATH):
 //   cd ~/kobra-printer/tools/shot && LD_LIBRARY_PATH=$PWD/libs/root/usr/lib/x86_64-linux-gnu node plot.js
 // The repo copy (tests/live_plot.js) is a mirror of ~/kobra-printer/tools/shot/plot.js.
-// Plot tab checks (Task 8: Library "L", Task 9: workbench "W") against the deployed plugin. Harmless only: every non-GET
+// Plot tab checks (Task 8: Library "L", Task 9: workbench "W", Task 10: drawing "D") against the deployed plugin. Harmless only: every non-GET
 // under /api/ and /plugin/kobra_ui/ is intercepted by the safety net below and never reaches the printer or the plugin. The
 // plot library itself is faked in the browser (designs, revisions, files, previews, history pictures, settings), so nothing
 // is stored on the Cubie. The workbench checks also replace vm.gcode with a recorder and keep Klipper's pushes out of the
 // page (sim() decides homing, position, pen flag and heaters), so no G28, probe, jog, frame or cross reaches the printer.
 //   node plot.js            the checks
 //   node plot.js bench      only the workbench checks (Task 9)
+//   node plot.js draw       only the drawing checks (Task 10: Draw, progress, pause/stop, result history, busy guards)
+//   node plot.js drawshots  the Drawing state at the four sizes next to the reference (~/kobra-printer/shots/)
 //   node plot.js shots      Library screenshots at the four sizes next to the reference (~/kobra-printer/shots/)
 // Sample boards from ~/kobra-printer/samples/ are only used for "shots", served from here; they are never uploaded.
 const { chromium } = require("playwright"); const fs = require("fs"); const path = require("path");
@@ -71,6 +73,9 @@ function multipart(req) {
   return out;
 }
 let UPLOAD_PROPOSAL = null, SETTINGS = null;
+// Task 10: what the drawing flow posted (parsed), and switches for refusals and failures
+let GCODE_POSTS = [], HIST_POSTS = [], START_REFUSE = null, HIST_FAIL = 0;
+const pngOk = b64 => { try { return Buffer.from(String(b64 || "").replace(/^data:image\/png;base64,/, ""), "base64").slice(1, 4).toString() === "PNG"; } catch (e) { return false; } };
 // /plot/settings: the real GET once (defaults and ranges), then a copy held here; posts are checked against its ranges
 function settingsFake(route, req, json) {
   const method = req.method();
@@ -136,6 +141,24 @@ function plotFake(route, req) {
     if (f.as === "new") design(id, f.name || "Upload", "Gerber_PCB_Motor driver_2026-10-22.zip", [[files, JSON.parse(f.meta || "{}").size_mm || null, ["top", "bottom", "drill", "outline"], 0]], [], { created: NOW });
     else { const d = FAKE[id], n = d.revisions.length + 1; d.revisions.push(rev(n, files, [30, 20], ["top"], 0)); FILES[id + "/" + n + "/" + Object.keys(files)[0]] = files[Object.keys(files)[0]]; }
     return json(200, { design: id, revision: FAKE[id].revisions.length });
+  }
+  // Task 10: store the plot file, start, pause/resume/stop, record the drawing. Always faked: nothing reaches Klipper.
+  if ((m = /^\/designs\/([^/]+)\/revisions\/(\d+)\/gcode$/.exec(p)) && method === "POST") {
+    const body = JSON.parse(req.postData() || "{}");
+    GCODE_POSTS.push({ id: m[1], n: +m[2], layer: body.layer, text: body.text, png: pngOk(body.preview_png_b64), keys: Object.keys(body) });
+    if (typeof body.text !== "string" || body.text.indexOf("; KOBRA_PLOT v1") !== 0) return json(400, { error: "This isn't plot G-code: it must start with '; KOBRA_PLOT v1'. Generate it again." });
+    return json(200, { file: m[1] + "-r" + m[2] + "-" + body.layer + ".gcode" });
+  }
+  if (p === "/start" && method === "POST") return START_REFUSE ? json(409, { error: START_REFUSE }) : json(200, { started: JSON.parse(req.postData() || "{}").file });
+  if (/^\/(pause|resume|stop)$/.test(p) && method === "POST") return json(200, { sent: p.slice(1) });
+  if ((m = /^\/designs\/([^/]+)\/history$/.exec(p)) && method === "POST") {
+    const body = JSON.parse(req.postData() || "{}");
+    HIST_POSTS.push(Object.assign({}, body, { stroke_png_b64: pngOk(body.stroke_png_b64), design: m[1] }));
+    if (HIST_FAIL > 0) { HIST_FAIL--; return json(500, { error: "The disk is full." }); }
+    const d = FAKE[m[1]], hid = (Date.now().toString(16) + "0000").slice(0, 12);
+    if (d) d.history.push({ id: hid, revision: body.revision, layer: body.layer, seconds: body.seconds, passes: body.passes, pen_mm: body.pen_mm, result: body.result, note: body.note, created: Date.now() / 1000 });
+    if (SETTINGS) SETTINGS.settings.penUsedM = Math.round((SETTINGS.settings.penUsedM + body.pen_mm / 1000) * 1000) / 1000;   // the server adds pen_mm (Task 7)
+    return json(200, { id: hid });
   }
   return json(200, {});
 }
@@ -634,6 +657,204 @@ async function bench(b) {
   ok("W safety net: no command reached the printer (G-code captured in the page, plot routes faked)", BLOCKED.every(x => /\(plot fake\)$/.test(x)), BLOCKED.filter(x => !/\(plot fake\)$/.test(x)));
 }
 
+/* ------------------------------ drawing (Task 10) ------------------------------ */
+// Draw stores the plot file and starts it: both routes are faked above (GCODE_POSTS, /start), so nothing is stored on the
+// Cubie and Klipper never sees SDCARD_PRINT_FILE. The plot "runs" only in sim(): print_stats, virtual_sdcard and webhooks
+// are set in the page, exactly like Klipper's pushes. Pause, Resume, Stop and the history are faked too.
+async function readyBench(p, id, rev) {
+  await openBench(p, id || "motor-driver-a1b2", rev || 1);
+  if (SETTINGS) SETTINGS.settings.penOffset = [28, -4.5];   // a re-read of the settings keeps the calibrated offset
+  await sim(p, { toolhead: { homed_axes: "xyz" }, save_variables: { variables: { plot_pen: 1 } }, gcode_move: { gcode_position: [14, 36, 1.2, 0] },
+    print_stats: { state: "standby", filename: "", print_duration: 0 }, virtual_sdcard: { progress: 0, is_active: false, file_path: null } });
+  await p.evaluate(`(function (v) { var s = JSON.parse(JSON.stringify(v.plotSettings())); s.settings.penOffset = [28, -4.5]; v.plotSettings(s);
+    v.plotOrigin([42, 31.5]); v.plotTouchZ(1.2); v.plotProbeSkip(); v.plotFramed(true); })(${VM})`);
+  await p.waitForTimeout(400);
+}
+// the byte offset of each stroke's first line (its pen-up travel, "G0 ") in the plot file, as Klipper counts the file
+function strokeOffsets(text) {
+  const out = []; let pos = 0;
+  for (const l of text.split("\n")) { if (/^G0 /.test(l)) out.push(pos); pos += Buffer.byteLength(l, "utf8") + 1; }
+  return { offsets: out, size: Buffer.byteLength(text, "utf8") };
+}
+// as Klipper reports a plot: print_duration counts from the first extrusion, so it stays 0; total_duration is the time
+const running = (file, st, prog, dur) => ({ print_stats: { state: st, filename: "plot/" + file, print_duration: 0, total_duration: dur }, virtual_sdcard: { progress: prog, is_active: st === "printing", file_path: "/home/klipper/printer_data/gcodes/plot/" + file } });
+const dstate = p => p.evaluate(() => { const q = s => document.querySelector(s), t = s => ((q(s) || {}).textContent || "").replace(/\s+/g, " ").trim();
+  const dr = q("#kui-plot-drawn"), d = dr ? dr.getAttribute("d") || "" : "";
+  return { shown: !!q("#kui-plot-drawing") && q("#kui-plot-drawing").offsetParent !== null, steps: !!q("#kui-plot-steps") && q("#kui-plot-steps").offsetParent !== null,
+    title: t("#kui-plot-ptitle"), count: t("#kui-plot-pcount"), bar: (q("#kui-plot-dbar i") || { style: {} }).style.width, kv: [...document.querySelectorAll("#kui-plot-dkv > div")].map(e => e.textContent.replace(/\s+/g, " ").trim()),
+    read: t("#kui-plot-dread"), drawnM: (d.match(/M/g) || []).length, drawing: !!(q("#kui-plot-work .kp-board") || { classList: { contains: () => false } }).classList.contains("kp-drawing"),
+    dimmed: q("#kui-plot-g .kp-g-pen") ? getComputedStyle(q("#kui-plot-g .kp-g-pen")).opacity : null, bright: dr ? getComputedStyle(dr).opacity : null,
+    pause: t("#kui-plot-pause"), pauseIcon: ((q("#kui-plot-pause i") || {}).className || ""), stop: t("#kui-plot-stop"), runIcon: ((q("#kui-plot-ptitle i") || {}).className || ""),
+    result: !!q("#kui-plot-result") && getComputedStyle(q("#kui-plot-result")).display !== "none", drawBtn: !!q("#kui-plot-draw") && q("#kui-plot-draw").offsetParent !== null }; });
+async function startDraw(p) {
+  GCODE_POSTS = []; calls();
+  await p.click("#kui-plot-draw"); await p.waitForFunction(() => true, null, { timeout: 100 }).catch(() => {});
+  for (let i = 0; i < 60 && !PLOT_CALLS.some(c => /^POST \/start /.test(c)); i++) await p.waitForTimeout(250);
+  await p.waitForTimeout(300);
+  const g = GCODE_POSTS[GCODE_POSTS.length - 1] || {};
+  return { file: g.id + "-r" + g.n + "-" + g.layer + ".gcode", g, calls: calls() };
+}
+const visibleModal = p => p.evaluate(() => { const w = [...document.querySelectorAll("#kui .kmodalwrap")].find(e => getComputedStyle(e).display !== "none"); return w ? w.textContent.replace(/\s+/g, " ").trim() : null; });
+
+async function draw(b) {
+  await seedLibrary();
+  const p = await benchPage(b, 1600, 900);
+  await readyBench(p);
+  const s0 = await bstate(p);
+  ok("D ready (step 7, Draw enabled)", s0.block === "" && !s0.drawOff, s0);
+
+  // ---------------- D start: refused by the plugin (409), then a real start ----------------
+  START_REFUSE = "Pen not mounted: confirm it in the Plot tab first.";
+  const r0 = await startDraw(p); START_REFUSE = null;
+  const toasts = await p.evaluate(`(function (v) { return (v.toasts ? v.toasts() : []).map(function (t) { return (t.text && (typeof t.text === "function" ? t.text() : t.text)) + " " + (t.detail && (typeof t.detail === "function" ? t.detail() : t.detail) || ""); }); })(${VM})`).catch(() => []);
+  const d0 = await dstate(p);
+  ok("D start refused (409 shown, back to set up)", r0.calls.length === 2 && /^POST \/designs\/motor-driver-a1b2\/revisions\/1\/gcode /.test(r0.calls[0]) && /^POST \/start /.test(r0.calls[1])
+    && toasts.some(t => /Pen not mounted: confirm it in the Plot tab first/.test(t)) && !d0.shown && d0.drawBtn && await GC(p).then(g => g.length === 0), { calls: r0.calls, toasts, d0 });
+  // double click: one file, one start
+  GCODE_POSTS = []; calls();
+  await p.dblclick("#kui-plot-draw"); for (let i = 0; i < 60 && !PLOT_CALLS.some(c => /^POST \/start /.test(c)); i++) await p.waitForTimeout(250); await p.waitForTimeout(400);
+  const c1 = calls(), g1 = GCODE_POSTS[0] || {}, file = g1.id + "-r" + g1.n + "-" + g1.layer + ".gcode";
+  const sent = await GC(p);
+  ok("D start (Draw: one /gcode with '; KOBRA_PLOT v1' text and a preview PNG, then one /start with that file, no G-code typed)", GCODE_POSTS.length === 1 && c1.length === 2
+    && /^POST \/designs\/motor-driver-a1b2\/revisions\/1\/gcode /.test(c1[0]) && g1.layer === "top" && /^; KOBRA_PLOT v1\n/.test(g1.text || "") && g1.png && !/\sE-?\d/.test(g1.text || "")
+    && c1[1] === 'POST /start {"file":"' + file + '"}' && sent.length === 0, { c1, keys: g1.keys, head: (g1.text || "").slice(0, 40), file, sent });
+
+  // ---------------- D progress ----------------
+  const plan = await p.evaluate(`(function (v) { var s = v.plotPlan().strokes.filter(function (x) { return x.pts && x.pts.length; }); return { pen: v.plotPlan().stats.penDownMm, passes: s.map(function (x) { return x.pass; }), n: s.length }; })(${VM})`);
+  const so = strokeOffsets(g1.text), pos = 0.62 * so.size, nDrawn = so.offsets.filter(o => o < pos).length;
+  await sim(p, Object.assign(running(file, "printing", 0.62, 300), { gcode_move: { gcode_position: [50, 60, 0.7, 0] } })); await p.waitForTimeout(600);
+  const d1 = await dstate(p);
+  const metres = (Math.round(0.62 * plan.pen / 100) / 10).toFixed(1), total = (Math.round(plan.pen / 100) / 10).toFixed(1), pass = plan.passes[nDrawn - 1], maxPass = Math.max(...plan.passes);
+  ok("D progress (62 %: bar, done, time left, metres, pen X/Y/Z, pass, drawn strokes bright, the rest dimmed)", d1.shown && !d1.steps && d1.title === "Drawing" && /im-running/.test(d1.runIcon) && /im-draw/.test(d1.runIcon)
+    && d1.bar === "62%" && d1.kv[0] === "62% done" && d1.kv[1] === "3:04 left" && d1.kv[2] === metres + " m of " + total + " m"
+    && /pen X 78\.0/.test(d1.read) && /Y 55\.5/.test(d1.read) && /Z −0\.50/.test(d1.read) && d1.read.indexOf("pass " + pass + " / " + maxPass) >= 0 && d1.count === "pass " + pass + " of " + maxPass
+    && d1.drawnM === nDrawn && nDrawn > 0 && nDrawn < plan.n && so.offsets.length === plan.n && d1.drawing && Math.abs(parseFloat(d1.dimmed) - 0.28) < 0.01 && d1.bright === "1"
+    && /Pause, pen up/.test(d1.pause) && /Stop/.test(d1.stop) && !d1.drawBtn, { d1, nDrawn, n: plan.n, metres, total, pass });
+
+  // ---------------- D pause / resume / stop ----------------
+  calls();
+  await p.click("#kui-plot-pause"); await p.waitForTimeout(400); const pz = calls();
+  await sim(p, running(file, "paused", 0.62, 300)); await p.waitForTimeout(300); const d2 = await dstate(p);
+  await p.click("#kui-plot-pause"); await p.waitForTimeout(400); const rs = calls();
+  await sim(p, running(file, "printing", 0.62, 300)); await p.waitForTimeout(300); const d3 = await dstate(p);
+  await p.click("#kui-plot-stop"); await p.waitForTimeout(400); const stBefore = calls(), conf = await visibleModal(p);
+  await p.click("#kui .kmodalwrap:visible button.kb.danger"); await p.waitForTimeout(400); const st = calls();
+  HIST_POSTS = [];
+  await sim(p, running(file, "cancelled", 0.62, 310)); await p.waitForTimeout(800);
+  const d4 = await dstate(p), hs = HIST_POSTS.slice(), stc = calls();
+  ok("D pause/resume/stop (posts, Resume while paused, Stop asks first, stopped plot recorded once)", pz.length === 1 && pz[0] === "POST /pause {}" && /Resume/.test(d2.pause) && /fa-play/.test(d2.pauseIcon)
+    && rs.length === 1 && rs[0] === "POST /resume {}" && /Pause, pen up/.test(d3.pause)
+    && stBefore.length === 0 && /stop/i.test(conf || "") && st.length === 1 && st[0] === "POST /stop {}"
+    && hs.length === 1 && hs[0].result === "stopped" && hs[0].note === "Stopped at 62 %" && hs[0].revision === 1 && hs[0].layer === "top" && hs[0].stroke_png_b64 === true
+    && Math.abs(hs[0].pen_mm - 0.62 * plan.pen) < 1 && hs[0].seconds === 310 && hs[0].passes === maxPass && stc.filter(c => /history/.test(c)).length === 1 && !d4.shown && d4.drawBtn,
+    { pz, d2: d2.pause, rs, d3: d3.pause, stBefore, conf, st, hs: hs.map(h => Object.assign({}, h)), d4 });
+
+  // ---------------- D finish -> result -> history (and a failed save: no automatic retry) ----------------
+  await sim(p, { print_stats: { state: "standby", filename: "", print_duration: 0 }, virtual_sdcard: { progress: 0, is_active: false, file_path: null } }); await p.waitForTimeout(300);
+  const used0 = await p.evaluate(`${VM}.plotSettings().settings.penUsedM`);
+  const r2 = await startDraw(p);
+  await sim(p, running(r2.file, "printing", 0.5, 400)); await p.waitForTimeout(300);
+  HIST_POSTS = []; HIST_FAIL = 1;
+  await sim(p, running(r2.file, "complete", 1, 812)); await p.waitForTimeout(600);
+  const dlg = await p.evaluate(() => { const w = document.getElementById("kui-plot-result"); return w ? { vis: getComputedStyle(w).display !== "none", text: w.textContent.replace(/\s+/g, " ").trim(),
+    choices: [...w.querySelectorAll("[data-result]")].map(e => e.dataset.result + ":" + e.textContent.trim()), icons: [...w.querySelectorAll("[data-result] i")].length } : null; });
+  const autoPosted = HIST_POSTS.length;
+  await p.click('#kui-plot-result [data-result="touched"]'); await p.fill("#kui-plot-result-note", "U1 pads touched up"); await p.click("#kui-plot-result-save"); await p.waitForTimeout(3500);
+  const fail = await p.evaluate(() => ({ err: ((document.getElementById("kui-plot-result-err") || {}).textContent || "").trim(), btn: ((document.getElementById("kui-plot-result-save") || {}).textContent || "").trim(),
+    vis: getComputedStyle(document.getElementById("kui-plot-result")).display !== "none" }));
+  const afterFail = HIST_POSTS.length;
+  await p.click("#kui-plot-result-save"); await p.waitForTimeout(800);
+  const done = await p.evaluate(() => getComputedStyle(document.getElementById("kui-plot-result")).display === "none");
+  const hp = HIST_POSTS.slice(), used1 = await p.evaluate(`${VM}.plotSettings().settings.penUsedM`);
+  ok("D finish -> result -> history (dialog with four results and a note, POST history with result, note and stroke PNG)", dlg && dlg.vis && autoPosted === 0
+    && dlg.choices.join() === "clean:Etched clean,touched:Touched up,bridged:Bridged,pinholes:Pinholes" && dlg.icons === 4
+    && hp.length === 2 && hp.every(h => h.result === "touched" && h.note === "U1 pads touched up" && h.revision === 1 && h.layer === "top" && h.stroke_png_b64 === true && h.seconds === 812 && h.passes === maxPass && Math.abs(h.pen_mm - plan.pen) < 1)
+    && done, { dlg, autoPosted, hp: hp.map(h => Object.assign({}, h)) });
+  ok("D history save fails: plain error, no automatic retry, Save again works; pen metres counted by the server only", afterFail === 1 && /Couldn.t save/.test(fail.err) && /disk is full/i.test(fail.err) && /Save again/.test(fail.btn) && fail.vis
+    && Math.abs(used1 - (used0 + plan.pen / 1000)) < 0.002, { fail, afterFail, used0, used1, pen: plan.pen });
+
+  // ---------------- D Klipper restart mid-plot ----------------
+  await sim(p, { print_stats: { state: "standby", filename: "", print_duration: 0 }, virtual_sdcard: { progress: 0, is_active: false, file_path: null } }); await p.waitForTimeout(300);
+  const r3 = await startDraw(p);
+  await sim(p, running(r3.file, "printing", 0.62, 200)); await p.waitForTimeout(400);
+  HIST_POSTS = [];
+  await sim(p, { webhooks: { state: "shutdown", state_message: "MCU 'mcu' shutdown: Timer too close" } }); await p.waitForTimeout(400);
+  await sim(p, { webhooks: { state: "startup", state_message: "Printer is restarting" } }); await p.waitForTimeout(300);
+  await sim(p, { webhooks: { state: "ready", state_message: "Printer is ready" }, print_stats: { state: "standby", filename: "", print_duration: 0 }, virtual_sdcard: { progress: 0, is_active: false, file_path: null } }); await p.waitForTimeout(800);
+  const rh = HIST_POSTS.slice(), d5 = await dstate(p);
+  ok("D Klipper restart mid-plot (history posted once: stopped, 'Stopped at 62 %')", rh.length === 1 && rh[0].result === "stopped" && rh[0].note === "Stopped at 62 %" && Math.abs(rh[0].pen_mm - 0.62 * plan.pen) < 1
+    && !d5.shown && !d5.result, { rh: rh.map(h => Object.assign({}, h)), d5 });
+
+  // ---------------- D one recorder: a tab loaded later took the plot over, so this one doesn't record it ----------------
+  await sim(p, { print_stats: { state: "standby", filename: "", print_duration: 0 }, virtual_sdcard: { progress: 0, is_active: false, file_path: null } }); await p.waitForTimeout(300);
+  const r4 = await startDraw(p);
+  await sim(p, running(r4.file, "printing", 0.3, 60)); await p.waitForTimeout(400);
+  await p.evaluate(() => { const r = JSON.parse(localStorage.getItem("kobra_ui.plot.run")); r.owner = "tOtherTab"; localStorage.setItem("kobra_ui.plot.run", JSON.stringify(r)); });
+  HIST_POSTS = [];
+  await sim(p, running(r4.file, "cancelled", 0.3, 61)); await p.waitForTimeout(900);
+  const d6 = await dstate(p), own = await p.evaluate(() => JSON.parse(localStorage.getItem("kobra_ui.plot.run") || "null"));
+  ok("D one recorder (the tab that owns the plot records it; this one posts nothing)", HIST_POSTS.length === 0 && !d6.result && !d6.shown && own && own.owner === "tOtherTab", { hist: HIST_POSTS.length, d6, owner: own && own.owner });
+  await p.evaluate(() => localStorage.removeItem("kobra_ui.plot.run"));
+
+  // ---------------- D busy elsewhere ----------------
+  await sim(p, running("motor-driver-a1b2-r1-top.gcode", "printing", 0.62, 200)); await p.waitForTimeout(300);
+  await go(p, "printer"); await p.waitForTimeout(600);
+  const busy = await p.evaluate(`(function (v) {
+    var btn = function (t) { return [...document.querySelectorAll("#kui-canvas button")].filter(function (b) { return b.offsetParent && b.textContent.trim() === t; }); };
+    var tile = function (hints) { return { macro: "T", label: "T", key: "T", hints: hints }; };
+    return { running: v.plotRunning(), canMachine: v.canMachine(), canJog: v.canJog(), canHeat: v.canHeat(),
+      home: btn("Home").map(function (b) { return b.disabled; }), pla: btn("PLA").map(function (b) { return b.disabled; }), park: btn("Park").map(function (b) { return b.disabled; }),
+      tiles: { homes: v.quickBlocked(tile(["homes"])), heats: v.quickBlocked(tile(["heats"])), moves: v.quickBlocked(tile(["moves"])), plain: v.quickBlocked(tile([])) },
+      finding: (document.querySelector("#kui-h1-printer + .finding") || {}).textContent || "", icon: !!document.querySelector("#kui-plotjob i.im-running.im-draw"), live: !!document.querySelector("#kui-plotjob i.im-live") }; })(${VM})`);
+  await go(p, "tune"); await p.waitForTimeout(500);
+  const before = BLOCKED.length;
+  const tune = await p.evaluate(`(function (v) { v.wizStart("pid"); v.wizStart("zoffset"); return { block: v.wizBlock(), can: v.wizCanStart(), wiz: v.wiz(),
+    shown: ((document.getElementById("kui-wiz-block") || {}).offsetParent !== null), starts: [...document.querySelectorAll("#kui-wizlist button.wstart")].map(function (b) { return b.disabled; }) }; })(${VM})`);
+  await p.waitForTimeout(300); tune.posted = BLOCKED.slice(before);
+  await sim(p, { print_stats: { state: "standby", filename: "", print_duration: 0 }, virtual_sdcard: { progress: 0, is_active: false, file_path: null } }); await p.waitForTimeout(300);
+  const free = await p.evaluate(`(function (v) { return { running: v.plotRunning(), canMachine: v.canMachine(), canJog: v.canJog() }; })(${VM})`);
+  ok("D busy elsewhere (plot running: Home/Preheat/Park off, homing/heating tiles blocked, wizards refuse, 'Plotting' status)", busy.running && !busy.canMachine && !busy.canJog && !busy.canHeat
+    && busy.home.length >= 1 && busy.home.every(Boolean) && busy.pla.length && busy.pla.every(Boolean) && busy.park.every(Boolean)
+    && busy.tiles.homes && busy.tiles.heats && busy.tiles.moves && !busy.tiles.plain
+    && busy.finding.indexOf("Plotting Motor driver, 62 %") === 0 && busy.icon && busy.live
+    && /plot/i.test(tune.block) && !tune.can && tune.wiz === null && tune.shown && tune.starts.length && tune.starts.every(Boolean) && tune.posted.length === 0
+    && !free.running && free.canMachine && free.canJog, { busy, tune, free });
+  // OctoPrint's printer state asks GET /api/files/sdcard/<plot file> for the selected file; a 404 made it ask every second
+  const meta = [], onReq = r => { if (/\/api\/files\/sdcard\//.test(r.url())) meta.push(r.url()); };
+  p.on("request", onReq);
+  const md = await p.evaluate(() => { const ps = (OctoPrint.coreui && OctoPrint.coreui.viewmodels || {}).printerStateViewModel; if (!ps) return { none: true };
+    const job = { file: { origin: "sdcard", path: "plot/motor-driver-a1b2-r1-top.gcode", name: "plot/motor-driver-a1b2-r1-top.gcode" } };
+    ps._cachedFileKey = undefined; ps._syncMetadata(job);
+    return new Promise(res => setTimeout(() => { for (let i = 0; i < 3; i++) ps._syncMetadata(job); res({ patched: !!ps._kuiPatched, key: ps._cachedFileKey || "" }); }, 200)); });
+  await p.waitForTimeout(1500); p.off("request", onReq);
+  ok("D no metadata requests for Klipper's SD plot files (the once-a-second 404)", md.patched && /plot\/motor-driver-a1b2-r1-top\.gcode/.test(md.key) && meta.length === 0, { md, meta });
+  ok("D no page errors", p._errs.length === 0, p._errs.join(" | "));
+  await p.context().close();
+
+  // ---------------- D layouts while drawing ----------------
+  const one = await benchPage(b, 1366, 768); await readyBench(one, "motor-driver-a1b2", 2);
+  const ro = await startDraw(one); await sim(one, running(ro.file, "printing", 0.62, 300)); await one.waitForTimeout(600);
+  const fit = await one.evaluate(() => { const m = document.getElementById("kui-main"), bd = document.querySelector("#kui-plot-work .kp-board").getBoundingClientRect(), st = document.getElementById("kui-plot-stop").getBoundingClientRect();
+    const dock = (document.querySelector("#kui .dock") || { getBoundingClientRect: () => ({ top: innerHeight }) }).getBoundingClientRect().top, rd = document.getElementById("kui-plot-dread").getBoundingClientRect();
+    return { doc: document.documentElement.scrollHeight, inner: innerHeight, main: m.scrollHeight, mainH: m.clientHeight, boardH: Math.round(bd.height), stop: Math.round(st.bottom), dock: Math.round(dock), read: Math.round(rd.bottom), drawing: !!document.getElementById("kui-plot-drawing").offsetParent }; });
+  ok("D drawing one screen 1366×768 (no page scroll, progress and Pause/Stop above the dock)", fit.drawing && fit.doc === fit.inner && fit.main <= fit.mainH && fit.boardH > 300 && fit.stop <= fit.dock && fit.read <= fit.dock, fit);
+  ok("D one screen: no page errors", one._errs.length === 0, one._errs.join(" | "));
+  await one.context().close();
+
+  const ph = await benchPage(b, 390, 844); await readyBench(ph, "motor-driver-a1b2", 2);
+  const rp = await startDraw(ph); await sim(ph, running(rp.file, "printing", 0.62, 300)); await ph.waitForTimeout(600);
+  const phone = await ph.evaluate(() => { const m = document.getElementById("kui-main");
+    m.scrollTop += document.getElementById("kui-plot-bench").getBoundingClientRect().top - 300;
+    const ft = document.getElementById("kui-plot-stop").getBoundingClientRect(), kv = [...document.querySelectorAll("#kui-plot-dkv > div")].map(e => Math.round(e.getBoundingClientRect().width));
+    return { docW: document.documentElement.scrollWidth, mainW: m.scrollWidth, mainCW: m.clientWidth, sticky: getComputedStyle(document.querySelector("#kui-plot-bench .kp-pfoot")).position, stopBottom: Math.round(ft.bottom), inner: innerHeight, kv,
+      wide: [...document.querySelectorAll("#kui-plot-work *")].filter(e => e.getBoundingClientRect().right > innerWidth + 1 && e.offsetParent).slice(0, 6).map(e => (e.id || e.className.baseVal || e.className || e.tagName).toString().slice(0, 40)),
+      drawing: !!document.getElementById("kui-plot-drawing").offsetParent }; });
+  ok("D phone 390×844 (drawing panel, no sideways scroll, sticky Pause/Stop)", phone.drawing && phone.docW <= 390 && phone.mainW <= phone.mainCW && phone.sticky === "sticky" && phone.stopBottom <= phone.inner && !phone.wide.length && phone.kv.length === 3 && phone.kv.every(w => w > 60), phone);
+  ok("D phone: no page errors", ph._errs.length === 0, ph._errs.join(" | "));
+  await ph.context().close();
+  ok("D safety net: no command reached the printer (plot routes faked, G-code captured in the page)", BLOCKED.every(x => /\(plot fake\)$/.test(x)), BLOCKED.filter(x => !/\(plot fake\)$/.test(x)));
+}
+
 /* ------------------------------ screenshots (Step 5) ------------------------------ */
 async function shots(b) {
   const SIZES = [[1600, 900], [1366, 768], [900, 1100], [390, 844]];
@@ -689,9 +910,34 @@ async function shots(b) {
   console.log("shots written to " + SHOTS + " (ref-lib-*.png, plot-lib-*.png, ref-setup-*, plot-setup-*, ref-settings-*, plot-settings-*)");
 }
 
+/* the Drawing state at the four sizes, beside the reference's (Task 10): node plot.js drawshots */
+async function drawShots(b) {
+  const SIZES = [[1600, 900], [1366, 768], [900, 1100], [390, 844]];
+  await seedLibrary();
+  const S = "/home/navaz/kobra-printer/samples/boards/", sample = (dir, names) => Object.fromEntries(names.map(n => [n, fs.readFileSync(S + dir + "/" + n)]));
+  const files = sample("usbvil", ["pic18f14k50.gtl", "pic18f14k50.gbl", "pic18f14k50.txt", "pic18f14k50.gko"]);
+  design("motor-driver-a1b2", "Motor driver", "motor-driver-v3.zip", [[files, [52, 38], ["top", "bottom", "drill", "outline"], 30], [files, [52, 38], ["top", "bottom", "drill", "outline"], 9]], [], { created: NOW - 60 * DAY });
+  for (const [w, hh] of SIZES) {
+    const r = await b.newPage({ viewport: { width: w, height: hh } });
+    await r.goto("file://" + REF); await r.waitForTimeout(2500);
+    await r.click('.switch button[data-s="drawing"]'); await r.waitForTimeout(700);
+    await r.addStyleTag({ content: ".switch{visibility:hidden!important;height:0!important;padding:0!important;overflow:hidden!important}" });
+    await r.screenshot({ path: SHOTS + "ref-drawing-" + w + ".png" }); await r.close();
+    const q = await benchPage(b, w, hh); await readyBench(q, "motor-driver-a1b2", 2);
+    const st = await startDraw(q);
+    await sim(q, Object.assign(running(st.file, "printing", 0.62, 300), { gcode_move: { gcode_position: [41, 51, 0.7, 0] } })); await q.waitForTimeout(900);
+    if (process.env.PROBE) console.log(w, JSON.stringify(await q.evaluate(() => { const b = document.querySelector("#kui-plot-work .kp-board"), sv = document.getElementById("kui-plot-svg"); return { bw: b.clientWidth, bh: b.clientHeight, vb: sv.getAttribute("viewBox"), t: [...sv.querySelectorAll("text")].map(t => [t.getAttribute("font-size"), Math.round(t.getBoundingClientRect().height)]) }; })));
+    await q.mouse.move(1, hh - 1); await q.waitForTimeout(300);
+    await q.screenshot({ path: SHOTS + "plot-drawing-" + w + ".png" });
+    if (w === 1600) { await go(q, "printer"); await q.waitForTimeout(800); await q.screenshot({ path: SHOTS + "plot-printer-busy-" + w + ".png" }); }
+    await q.context().close();
+  }
+  console.log("shots written to " + SHOTS + " (ref-drawing-*.png, plot-drawing-*.png, plot-printer-busy-1600.png)");
+}
+
 (async () => {
   const b = await chromium.launch();
-  try { if (MODE === "shots") await shots(b); else if (MODE === "bench") await bench(b); else { await checks(b); await bench(b); } }
+  try { if (MODE === "shots") await shots(b); else if (MODE === "bench") await bench(b); else if (MODE === "draw") await draw(b); else if (MODE === "drawshots") await drawShots(b); else { await checks(b); await bench(b); await draw(b); } }
   catch (e) { ok("no exception", false, String(e && e.stack || e)); }
   finally { if (R.length) console.log(R.join("\n")); await b.close(); process.exitCode = R.some(x => /^FAIL/.test(x)) ? 1 : 0; }
 })();

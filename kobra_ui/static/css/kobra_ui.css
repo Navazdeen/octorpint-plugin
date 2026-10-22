@@ -1166,6 +1166,41 @@ html.kui-on #offline_overlay .btn:hover, html.kui-on #reloadui_overlay .btn:hove
 #kui .kp-stepsz button { font: 12px var(--mono); }
 #kui .kp-readout { display: flex; gap: 14px; font: 12px var(--mono); color: var(--muted); flex-wrap: wrap; }
 #kui .kp-readout b { color: var(--text); font-weight: 500; }
+/* drawing (Task 10): progress, time left, metres, live pen; drawn strokes bright on the preview, the rest dimmed */
+#kui .kp-dwrap { display: grid; gap: 12px; padding-top: 4px; }
+#kui .kp-dbar { height: 8px; border-radius: 999px; background: #232227; overflow: hidden; }
+#kui .kp-dbar i { display: block; height: 100%; background: var(--accent); border-radius: inherit; transition: width .4s var(--ease-out); }
+#kui .kp-kv { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+#kui .kp-kv > div { background: var(--kp-raised); border-radius: 6px; padding: 8px 10px; min-width: 0; }
+#kui .kp-kv b { display: block; font: 500 15px/22px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#kui .kp-kv span { font-size: 11px; line-height: 16px; color: var(--muted); }
+#kui .kp-note { display: flex; gap: 10px; padding: 10px 12px; border-radius: 6px; background: var(--kp-raised); font-size: 12px; line-height: 1.45; color: var(--muted); }
+#kui .kp-note > i { margin-top: 2px; flex: none; }
+#kui .kp-bench .kp-phead h2 > i { font-size: 14px; margin-left: 0; color: var(--accent-ink); }
+#kui .kp-drawing #kui-plot-g .kp-g-pen { opacity: .28; }
+#kui .kp-g-drawn { opacity: 1; }
+#kui .kp-v-travel .kp-g-drawn { opacity: .35; }
+/* the result dialog */
+#kui .kp-resdlg { --kp-field: #18171c; --kp-positive-ink: #6fcaa4; --kp-warning-ink: #e8c37a; }
+#kui .kp-resdlg h4 > i.fa-circle-check { color: var(--kp-positive-ink); }
+#kui .kp-ressum { color: var(--muted); font-size: 12px; margin: 0 0 12px; }
+#kui .kp-resopts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+#kui .kp-resopt { display: flex; gap: 8px; align-items: center; height: 40px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--control); background: var(--kp-field); color: var(--text); font: 13px var(--font); text-align: left; cursor: pointer; }
+#kui .kp-resopt i { font-size: 13px; color: var(--muted); }
+#kui .kp-resopt[aria-checked="true"] { border-color: var(--accent); background: #2a1d14; }
+#kui .kp-resopt.good[aria-checked="true"] i { color: var(--kp-positive-ink); } #kui .kp-resopt.warn[aria-checked="true"] i { color: var(--kp-warning-ink); }
+#kui .kp-resopt[aria-checked="true"] i { animation: kui-pop .5s var(--ease-out); }
+#kui .kp-reslbl { display: block; color: var(--muted); font-size: 12px; margin: 0 0 4px; }
+#kui .kp-resdlg .kblock { margin-top: 12px; }
+@media (prefers-reduced-motion: reduce) { #kui .kp-resopt[aria-checked="true"] i { animation-duration: .08s; } #kui .kp-dbar i { transition-duration: .08s; } }
+/* the Printer screen's job card while a plot runs */
+#kui .kplotjob { display: grid; gap: 0; }
+#kui .kplotjob .kpj-head { display: flex; gap: 10px; align-items: center; min-width: 0; margin-bottom: 10px; }
+#kui .kplotjob .kpj-head > i { color: var(--accent-ink); }
+#kui .kplotjob .name { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#kui .kplotjob .kpj-live { margin-left: auto; display: inline-flex; gap: 6px; align-items: center; color: var(--muted); font-size: 12px; white-space: nowrap; }
+#kui .kplotjob .kpj-live i { font-size: 7px; color: var(--accent); }
+#kui .kplotjob > .kb { justify-self: start; margin-top: 12px; }
 #kui #kui-plot-setorigin .fa-beat { --fa-beat-scale: 1.18; --fa-animation-duration: 1.8s; }
 #kui .kp-bench .kp-pfoot .kp-row .kb { height: 38px; }
 #kui .kp-drawwhy { text-align: center; }

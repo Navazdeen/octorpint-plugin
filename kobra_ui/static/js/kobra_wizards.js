@@ -138,6 +138,7 @@ window.KobraWizards = function (self, h) {
         if (!self.isConnected()) return "The printer isn't connected. Calibrations start once it is.";
         if (!self.klipperReady()) return "Klipper is " + self.klipperState() + ". Calibrations start once it is ready.";
         var ps = ((self.kstat().print_stats || {}).state) || "";
+        if (self.plotRunning && self.plotRunning()) return "Not while a plot is running. Calibrations start once the plot ends.";
         if (self.isPaused() || ps === "paused" || (self.kstat().pause_resume || {}).is_paused) return "Not while a print is paused. Calibrations start once the printer is idle.";
         if (self.isPrinting() || ps === "printing") return "Not while a print is running. Calibrations start once the printer is idle.";
         return "The printer is busy.";

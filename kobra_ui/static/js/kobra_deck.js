@@ -196,6 +196,9 @@ window.KobraDeck = function (self, h) {
         if (!self.klipperReady()) return "Klipper is " + self.klipperState() + ". " + (h.k("webhooks", "state_message", "") || "");
         if (t.hints.indexOf("printing_only") >= 0 && !self.isPrinting() && !self.isPaused()) return "Only while printing.";
         if (t.hints.indexOf("paused_only") >= 0 && !self.isPaused()) return "Only while paused.";
+        // a plot runs from Klipper's SD card (OctoPrint isn't printing): nothing that homes, heats or moves (spec §5.3)
+        if (self.plotRunning && self.plotRunning() && ["homes", "heats", "moves"].some(function (x) { return t.hints.indexOf(x) >= 0; }))
+            return "Not while a plot is running: " + t.label + " homes, heats or moves the printer. Wait for the plot to end, or stop it in the Plot tab.";
         return "";
     }
     self.selSentence = ko.pureComputed(function () {
@@ -212,7 +215,7 @@ window.KobraDeck = function (self, h) {
     // The print's own controls (PAUSE, RESUME, M600) are the exception.
     var MIDPRINT_OK = { PAUSE: 1, RESUME: 1, M600: 1 };
     function needsConfirm(t) {
-        var busy = self.isPrinting() || self.isPaused(), has = function (x) { return t.hints.indexOf(x) >= 0; };
+        var busy = self.isPrinting() || self.isPaused() || !!(self.plotRunning && self.plotRunning()), has = function (x) { return t.hints.indexOf(x) >= 0; };
         if (busy && !MIDPRINT_OK[t.macro]) {
             if (has("restarts")) return t.macro + " restarts Klipper. The running print would be lost.";
             if (has("ends")) return t.macro + " ends the running print.";

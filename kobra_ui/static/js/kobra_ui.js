@@ -99,6 +99,18 @@ $(function () {
         self.prettyVM = parameters[3];
         self.gcodeVM = parameters[4];
         self.klipperVM = parameters[5];
+        // OctoPrint's printer state view model fetches GET /api/files/<origin>/<path> for the selected file and, on a 404,
+        // fetches again on every push (once a second). Klipper's virtual SD files (the plot files) have no entry there:
+        // answer "no metadata" for origin sdcard instead of asking, so the cache key is set and the loop never starts.
+        (function (ps) {
+            if (!ps || typeof ps._loadFileData !== "function" || ps._kuiPatched) return;
+            var load = ps._loadFileData;
+            ps._kuiPatched = true;
+            ps._loadFileData = function (origin, path) {
+                if (origin === "sdcard") { if (ps.filedata) ps.filedata(undefined); return $.Deferred().resolve().promise(); }
+                return load.apply(ps, arguments);
+            };
+        })(parameters[6]);
 
         /* ====================== OctoPrint state ====================== */
         self.flags = ko.observable({});
@@ -192,10 +204,16 @@ $(function () {
         self.homedZ = ko.pureComputed(function () { return (k("toolhead", "homed_axes", "") || "").indexOf("z") >= 0; });
         self.fanSpeed = ko.pureComputed(function () { return k("fan", "speed", 0) || 0; });
 
-        self.canJog = ko.pureComputed(function () { return self.isOperational() && !self.isPrinting(); });
+        // Decision 5: a plot runs when Klipper prints (or holds paused) a file under plot/. OctoPrint doesn't see it (it runs
+        // from Klipper's virtual SD card), so everything that moves, homes or heats checks this too (spec §5.3).
+        self.plotRunning = ko.pureComputed(function () {
+            var st = k("print_stats", "state", ""), f = String(k("print_stats", "filename", "") || "");
+            return (st === "printing" || st === "paused") && f.indexOf("plot/") === 0;
+        });
+        self.canJog = ko.pureComputed(function () { return self.isOperational() && !self.isPrinting() && !self.plotRunning(); });
         self.canFilament = self.canJog;
         self.canHeat = self.canJog;
-        self.canMachine = ko.pureComputed(function () { return self.isOperational() && !self.isPrinting() && !self.isPaused(); });
+        self.canMachine = ko.pureComputed(function () { return self.isOperational() && !self.isPrinting() && !self.isPaused() && !self.plotRunning(); });
         self.canStartAny = self.canMachine;
         self.canStart = ko.pureComputed(function () { return self.canMachine() && !!self.filePath(); });
 
@@ -571,6 +589,7 @@ $(function () {
         self.printerFinding = ko.pureComputed(function () {
             if (!self.isConnected()) return "Not connected to the printer. Check that Klipper is running.";
             if (!self.klipperReady()) return "Klipper is " + esc(self.klipperState()) + ". " + esc(k("webhooks", "state_message", ""));
+            if (self.plotRunning() && self.plotRunText) return self.plotRunText();
             var name = "<b>" + esc(shortName(self.fileName())) + "</b>";
             var layer = self.layerTotal() > 0 ? ", layer " + bnum(self.layerCurrent()) + " of " + num(self.layerTotal()) : "";
             if (self.isPaused()) return "Paused " + name + layer + ".";
@@ -1277,7 +1296,7 @@ $(function () {
                 { k: ["Enter"], d: "Preview the selected file" }, { k: ["Ctrl", "A"], d: "Select all (in Select mode)" },
                 { k: ["Delete"], d: "Delete the selected files…" } ] }
         ];
-        function anyDialog() { return self.confirmVisible() || self.promptVisible() || self.diffVisible() || self.offsetVisible() || self.keysVisible() || self.popupVisible(); }
+        function anyDialog() { return self.confirmVisible() || self.promptVisible() || self.diffVisible() || self.offsetVisible() || self.keysVisible() || self.popupVisible() || !!(self.plotResVisible && self.plotResVisible()); }
         $(document).on("keydown.kui", function (ev) {
             if (!$("html").hasClass("kui-on") || $(".modal.in:visible").length) return;
             var e = ev.originalEvent || ev, key = e.key, tag = (e.target.tagName || "").toLowerCase();
@@ -1310,10 +1329,10 @@ $(function () {
                 case "4": self.go("klipper"); return false;
                 case "/": if (self.openPalette) { self.openPalette(); return false; } return true;
                 case "v": var modes = ["webcam", "3d", "2d"]; self.setViewMode(modes[(modes.indexOf(self.viewMode()) + 1) % 3]); return false;
-                case "S-p": if (self.isPaused()) self.resumePrint(); else if (self.isPrinting()) self.pausePrint(); return false;
-                case "S-m": if (self.isPrinting()) self.gcode("M600"); return false;
+                case "S-p": if (self.plotRunning()) { if (self.plotPauseClick) self.plotPauseClick(); } else if (self.isPaused()) self.resumePrint(); else if (self.isPrinting()) self.pausePrint(); return false;
+                case "S-m": if (self.isPrinting() && !self.plotRunning()) self.gcode("M600"); return false;
                 case "S-n": if (self.isOperational()) self.setPauseNextLayer(); return false;
-                case "S-c": if (self.isPrinting() || self.isPaused()) self.cancelPrint(); return false;
+                case "S-c": if (self.plotRunning()) { if (self.plotStopClick) self.plotStopClick(); } else if (self.isPrinting() || self.isPaused()) self.cancelPrint(); return false;
                 case "S-h": if (self.canMachine()) self.gcode("G28"); return false;
                 case "S-l": if (self.canFilament()) self.gcode("LOAD_FILAMENT"); return false;
                 case "S-u": if (self.canFilament()) self.gcode("UNLOAD_FILAMENT"); return false;
@@ -1810,13 +1829,14 @@ $(function () {
             if (data.progress) { self.progress(data.progress.completion || 0); self.printTime(data.progress.printTime); self.timeLeft(data.progress.printTimeLeft); }
             if (data.job && data.job.file) {
                 var changed = self.filePath() !== (data.job.file.path || "");
-                self.fileName(data.job.file.display || data.job.file.name || ""); self.filePath(data.job.file.path || ""); self.fileOrigin(data.job.file.origin || "local");
+                self.fileOrigin(data.job.file.origin || "local"); self.fileName(data.job.file.display || data.job.file.name || ""); self.filePath(data.job.file.path || "");
                 if (changed) schedulePack();
             }
         };
         self.fromHistoryData = self.fromCurrentData;
         self.loadFileLayers = function (path) {
-            if (!path) { self.fileLayers({ path: "", total: 0, z: [], tracking: false }); return; }
+            // no layers for Klipper's virtual SD files (the plot files): the plugin only reads OctoPrint's uploads
+            if (!path || self.fileOrigin() === "sdcard") { self.fileLayers({ path: "", total: 0, z: [], tracking: false }); return; }
             if (self.fileLayers().path === path) return;
             OctoPrint.get("plugin/" + PLUGIN + "/layers?path=" + encodeURIComponent(path)).done(function (r) {
                 if (self.filePath() === path) self.fileLayers({ path: path, total: r.total || 0, z: r.z || [], tracking: !!r.tracking });
@@ -1882,13 +1902,15 @@ $(function () {
         if (window.KobraPlot) window.KobraPlot(self, { PLUGIN: PLUGIN, store: store, esc: esc, num: num, k: k, schedulePack: schedulePack });
         // its workbench (placement, touch-off, frame, settings drawer, calibration) lives in kobra_plot_bench.js
         if (window.KobraPlotBench) window.KobraPlotBench(self, { PLUGIN: PLUGIN, store: store, esc: esc, num: num, k: k, schedulePack: schedulePack });
+        // drawing: Draw, progress, Pause / Stop, the result and the history (kobra_plot_draw.js)
+        if (window.KobraPlotDraw) window.KobraPlotDraw(self, { PLUGIN: PLUGIN, store: store, esc: esc, num: num, k: k, schedulePack: schedulePack });
     }
 
     OCTOPRINT_VIEWMODELS.push({
         construct: KobraUiViewModel,
         dependencies: ["settingsViewModel", "loginStateViewModel", "connectionViewModel",
-                       "prettyGCodeViewModel", "gcodeViewModel", "klipperViewModel"],
-        optional: ["prettyGCodeViewModel", "gcodeViewModel", "klipperViewModel"],
+                       "prettyGCodeViewModel", "gcodeViewModel", "klipperViewModel", "printerStateViewModel"],
+        optional: ["prettyGCodeViewModel", "gcodeViewModel", "klipperViewModel", "printerStateViewModel"],
         elements: ["#kui"]
     });
 });

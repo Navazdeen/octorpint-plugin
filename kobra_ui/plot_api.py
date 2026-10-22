@@ -56,6 +56,26 @@ def plot_running(status):
     return p.get("state") in ("printing", "paused") and str(p.get("filename") or "").startswith("plot/")
 
 
+def release_finished_plot(printer, status, connected, octoprint_busy):
+    """OctoPrint keeps a plot file selected (origin sdcard) after the plot ends, and polls M27 every second for as long as
+    an SD file is selected ("Not SD printing." forever). Unselect it once Klipper says that file isn't running any more.
+    Only a plot/ file, only while Klipper is connected and OctoPrint isn't printing. Returns True when it unselected."""
+    if not connected or octoprint_busy:
+        return False
+    try:
+        f = (printer.get_current_job() or {}).get("file") or {}
+        path, origin = str(f.get("path") or "").lstrip("/"), f.get("origin")
+        if origin != "sdcard" or not path.startswith("plot/"):
+            return False
+        p = (status or {}).get("print_stats") or {}
+        if p.get("state") in ("printing", "paused") and str(p.get("filename") or "").lstrip("/") == path:
+            return False
+        printer.unselect_file()
+        return True
+    except Exception:
+        return False
+
+
 def gcode_owner(name):
     """(design id, revision) of a plot file name, or None. The whole name is parsed, so one design's id being a
     prefix of another's file name ('foo-80fe' vs 'foo-80fe-r1-top-302f-r1-top.gcode') never mixes them up."""

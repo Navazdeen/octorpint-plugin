@@ -48,7 +48,7 @@ RUN_TIMEOUT = 30 * 60  # longest a button command may run (heat soak + mesh fits
 SUBSCRIBE_OBJECTS = {
     "webhooks": ["state", "state_message"],
     "idle_timeout": ["state"],
-    "print_stats": ["info", "state", "filename", "print_duration"],
+    "print_stats": ["info", "state", "filename", "print_duration", "total_duration"],
     "virtual_sdcard": ["progress", "file_path", "is_active"],
     "pause_resume": ["is_paused"],
     "gcode_macro PAUSE": ["reason", "m600", "extruder_temp"],
@@ -67,7 +67,7 @@ SUBSCRIBE_OBJECTS = {
 }
 
 # serial chatter that is not worth showing in the console
-QUIET_RECEIVED = re.compile(r"^\s*(ok\s*)?(T:|B:|T0:|wait\b)|^\s*$")
+QUIET_RECEIVED = re.compile(r"^\s*(ok\s*)?(T:|B:|T0:|wait\b)|^\s*$|^\s*(Not SD printing\.?|SD printing byte \d+/\d+)\s*$")
 # polling and OctoPrint's connection handshake
 QUIET_SENT = {"M105", "M27", "M155", "M114", "M110", "M115", "M21", "M20"}
 
@@ -300,6 +300,7 @@ class _SnapshotProxy(tornado.web.RequestHandler):
 
 class KobraUiPlugin(octoprint.plugin.StartupPlugin,
                     octoprint.plugin.ShutdownPlugin,
+                    octoprint.plugin.EventHandlerPlugin,
                     octoprint.plugin.SettingsPlugin,
                     octoprint.plugin.TemplatePlugin,
                     octoprint.plugin.AssetPlugin,
@@ -347,12 +348,26 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
             self._deck.flush_usage(force=True)
 
     def _push_klipper(self, payload):
+        if "status" in payload or "print_stats" in (payload.get("delta") or {}):
+            self._release_plot_file()
         # refresh the macro list first, so a browser reacting to this push already reads the new one
         for part in ("status", "delta"):
             settings = ((payload.get(part) or {}).get("configfile") or {}).get("settings")
             if settings:
                 self._refresh_macros(settings)
         self._plugin_manager.send_plugin_message(self._identifier, {"klipper": payload})
+
+    # a finished plot stays selected in OctoPrint (origin sdcard) and makes it poll M27 every second: let it go
+    def _release_plot_file(self):
+        if not self._watcher:
+            return
+        snap = self._watcher.snapshot()
+        if plot_api.release_finished_plot(self._printer, snap.get("status") or {}, bool(snap.get("connected")), self._octoprint_busy()):
+            self._logger.info("Unselected the finished plot file, so OctoPrint stops polling the SD card")
+
+    def on_event(self, event, payload):
+        if event in ("Connected", "FileSelected", "PrinterStateChanged", "PrintDone", "PrintCancelled", "PrintFailed"):
+            self._release_plot_file()
 
     def _refresh_macros(self, settings):
         """Rebuild the deck's macro list; Klipper re-sends configfile after every restart."""
@@ -1092,7 +1107,7 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
     def get_assets(self):
         return {"js": ["js/kobra_deck.js", "js/kobra_tune.js", "js/kobra_wizards.js", "js/plot/gerber.js",
                        "js/plot/paths.js", "js/plot/gcode.js", "js/kobra_plot.js",
-                       "js/kobra_plot_bench.js", "js/kobra_ui.js"], "css": ["css/kobra_ui.css"]}
+                       "js/kobra_plot_bench.js", "js/kobra_plot_draw.js", "js/kobra_ui.js"], "css": ["css/kobra_ui.css"]}
 
     def get_template_vars(self):
         # plugin_kobra_ui_version in the template: cache-buster for files the page loads itself (vendor/plotlibs.js)
@@ -1194,7 +1209,7 @@ def _history(name):
 
 
 __plugin_name__ = "Kobra UI"
-__plugin_version__ = "3.0.13"
+__plugin_version__ = "3.0.17"
 __plugin_description__ = "Full-screen console for the Kobra 2 Neo on OctoPrint + Klipper"
 __plugin_pythoncompat__ = ">=3.9,<4"
 __plugin_implementation__ = KobraUiPlugin()

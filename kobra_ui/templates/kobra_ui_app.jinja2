@@ -256,18 +256,27 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
           </section>
 
           <section class="card" aria-labelledby="kui-h-job">
-            <h2 id="kui-h-job">Print job<!-- ko if: isPrinting() || isPaused() --> <i class="fa-solid fa-print im-running" aria-hidden="true"></i><!-- /ko --> <span class="aside" data-bind="html: jobAside()"></span></h2>
-            <!-- ko if: fileName() -->
+            <h2 id="kui-h-job">Print job<!-- ko if: (isPrinting() || isPaused()) && !plotRunning() --> <i class="fa-solid fa-print im-running" aria-hidden="true"></i><!-- /ko --> <span class="aside" data-bind="html: jobAside()"></span></h2>
+            <!-- ko if: fileName() && !plotRunning() -->
             <div class="job">
               <!-- ko if: jobThumb() --><img data-bind="attr: { src: jobThumb() }" alt=""><!-- /ko -->
               <!-- ko ifnot: jobThumb() --><span class="noimg"><i class="fa-regular fa-file-code"></i></span><!-- /ko -->
               <div style="min-width:0"><div class="name" data-bind="text: shortName(fileName())"></div><div class="sub" data-bind="html: jobSubline()"></div></div>
             </div>
             <!-- /ko -->
-            <!-- ko ifnot: fileName() -->
+            <!-- ko if: plotRunning() -->
+            <div class="kplotjob" id="kui-plotjob">
+              <div class="kpj-head"><i class="fa-solid fa-pen-nib" aria-hidden="true" data-bind="css: { 'im-running im-draw': !plotPaused() }"></i><span class="name" data-bind="text: plotRunName()"></span>
+                <span class="kpj-live"><i class="fa-solid fa-circle im-live" aria-hidden="true"></i><span data-bind="text: plotPaused() ? 'Plot paused' : 'Plotting'"></span></span></div>
+              <div class="klead"><span class="big num" data-bind="text: plotRunPct() + '%'"></span><span class="sub">by file position · the pen is on</span></div>
+              <div class="kbar"><i data-bind="style: { width: plotRunPct() + '%' }"></i></div>
+              <button type="button" class="kb sm" id="kui-plotjob-open" data-bind="click: plotRunOpen"><i class="fa-solid fa-pen-nib" aria-hidden="true"></i>Open in the Plot tab</button>
+            </div>
+            <!-- /ko -->
+            <!-- ko ifnot: fileName() || plotRunning() -->
             <p class="empty">No file selected. Pick one from Recent files or Files.</p>
             <!-- /ko -->
-            <!-- ko if: isPrinting() || isPaused() -->
+            <!-- ko if: (isPrinting() || isPaused()) && !plotRunning() -->
             <div class="klead"><span class="big num" data-bind="text: progress().toFixed(1) + '%'"></span><span class="sub" data-bind="html: layerTotal() > 0 ? 'layer <span class=&quot;num&quot;>' + layerCurrent() + '</span> of <span class=&quot;num&quot;>' + layerTotal() + '</span>' : 'by file position'"></span></div>
             <div class="kbar"><i data-bind="style: { width: progress() + '%' }"></i></div>
             <div class="meta meta4">
@@ -277,6 +286,14 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
               <div>Done at<span class="num" data-bind="text: finishClock()"></span></div>
             </div>
             <!-- /ko -->
+            <!-- ko if: plotRunning() -->
+            <!-- OctoPrint sees the plot as an SD print, but its pause and cancel would leave the pen down: the plot's own routes -->
+            <div class="grid2" id="kui-plotjob-ctl" style="margin-top:14px">
+              <button class="kb" data-bind="enable: plotCtlOk(), click: plotPauseClick"><i class="fa-solid" aria-hidden="true" data-bind="css: plotPaused() ? 'fa-play' : 'fa-pause'"></i><span data-bind="text: plotPaused() ? 'Resume' : 'Pause, pen up'"></span></button>
+              <button class="kb danger" data-bind="enable: plotCtlOk(), click: plotStopClick"><i class="fa-solid fa-stop" aria-hidden="true"></i>Stop the plot…</button>
+            </div>
+            <!-- /ko -->
+            <!-- ko ifnot: plotRunning() -->
             <div class="grid2" data-bind="style: { marginTop: (isPrinting() || isPaused()) ? '0' : '14px' }">
               <!-- ko if: isPaused() -->
               <button class="kb primary im-print" data-bind="click: resumePrint"><i class="fa-solid fa-play"></i>Resume</button>
@@ -305,6 +322,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
               </div>
               <div class="armed" data-bind="visible: armedText()"><i class="fa-regular fa-bell"></i><span data-bind="html: armedText()"></span><button class="iconbtn sm" aria-label="Clear the armed pause" data-bind="click: clearPauseLayer"><i class="fa-solid fa-xmark"></i></button></div>
             </div>
+            <!-- /ko -->
           </section>
 
           <section class="card" id="kui-tunecard" aria-labelledby="kui-h-tunecard" data-bind="visible: tuneCardVisible()">
@@ -710,9 +728,10 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                 <button type="button" class="kb sm im-lift" id="kui-plot-load" data-bind="click: plotLoadGerber"><i class="fa-solid fa-arrow-up-from-bracket"></i>Load Gerber</button>
               </div>
             </div>
-            <div class="kp-board" data-bind="css: 'kp-v-' + plotView()">
+            <div class="kp-board" data-bind="css: 'kp-v-' + plotView() + (plotDrawingView() && plotHasMap() ? ' kp-drawing' : '')">
               <svg class="kp-pcb" id="kui-plot-svg" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Preview of the copper, the pen strokes and the plate" data-bind="attr: { viewBox: plotVB() }">
                 <g id="kui-plot-g"></g>
+                <path class="kp-g-pen kp-g-drawn" id="kui-plot-drawn" data-bind="attr: { d: plotDrawnD() }, visible: plotDrawingView() && plotHasMap()"></path>
                 <g data-bind="visible: !!plotPlan()">
                   <path class="kp-g-org" data-bind="attr: { d: plotOrgD() }"></path>
                   <text class="kp-g-lbl" data-bind="attr: { x: plotOrgLbl().x, y: plotOrgLbl().y, 'font-size': plotOrgLbl().fs }">origin</text>
@@ -751,12 +770,24 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
 
           <aside class="kp-panel kp-bench" id="kui-plot-bench" aria-labelledby="kui-plot-ptitle">
             <div class="kp-phead">
-              <h2 id="kui-plot-ptitle">Set up</h2>
-              <div class="kp-aside"><span id="kui-plot-pcount" data-bind="text: plotStepCount()"></span>
+              <h2 id="kui-plot-ptitle"><!-- ko if: plotDrawingView() --><i class="fa-solid fa-pen-nib" aria-hidden="true" data-bind="css: { 'im-running im-draw': !plotPaused() }"></i><span data-bind="text: plotPaused() ? 'Paused' : 'Drawing'"></span><!-- /ko --><!-- ko ifnot: plotDrawingView() -->Set up<!-- /ko --></h2>
+              <div class="kp-aside"><span id="kui-plot-pcount" data-bind="text: plotDrawingView() ? plotPassText() : plotStepCount()"></span>
                 <button type="button" class="kb sm kp-icon im-gear" id="kui-plot-gear" aria-label="Pen and job settings" title="Pen and job settings" data-bind="click: plotGear"><i class="fa-solid fa-gear"></i></button></div>
             </div>
             <div class="kp-pwrap">
-            <div class="kp-pbody" id="kui-plot-steps">
+            <div class="kp-pbody" id="kui-plot-drawing" data-bind="visible: plotDrawingView()">
+              <div class="kp-dwrap">
+                <div class="kp-dbar" id="kui-plot-dbar" role="progressbar" aria-label="Plot progress" aria-valuemin="0" aria-valuemax="100" data-bind="attr: { 'aria-valuenow': parseInt(plotDPct(), 10) }"><i data-bind="style: { width: plotDPct() }"></i></div>
+                <div class="kp-kv" id="kui-plot-dkv">
+                  <div><b class="num" data-bind="text: plotDPct()"></b> <span>done</span></div>
+                  <div><b class="num" data-bind="text: plotDLeft()"></b> <span>left</span></div>
+                  <div><b class="num" data-bind="text: plotDMetres()"></b> <span data-bind="text: plotDTotal()"></span></div>
+                </div>
+                <div class="kp-note"><i class="fa-solid fa-circle-info" aria-hidden="true"></i><span>Pause lifts the pen 2 mm and parks it off the plate, so you can check the ink or swap the pen. Resume touches down where it stopped.</span></div>
+                <div class="kp-readout" id="kui-plot-dread"><span>pen X <b data-bind="text: plotPenX()"></b></span> <span>Y <b data-bind="text: plotPenY()"></b></span> <span>Z <b data-bind="text: plotDZ()"></b></span> <span>pass <b data-bind="text: plotPassShort()"></b></span></div>
+              </div>
+            </div>
+            <div class="kp-pbody" id="kui-plot-steps" data-bind="visible: !plotDrawingView()">
               <!-- 1 -->
               <div data-step="1" data-bind="css: plotStepCss(1)">
                 <button type="button" class="kp-shead" data-bind="click: function () { plotToggleStep(1) }, attr: { 'aria-expanded': plotIsOpen(1) ? 'true' : 'false' }">
@@ -859,11 +890,15 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
               </div>
             </div>
             <div class="kp-pfoot">
-              <div class="kp-row">
-                <button type="button" class="kb" id="kui-plot-frame" data-bind="enable: !plotFrameBlock(), click: plotFrame, attr: { title: plotFrameBlock() || 'Trace the board outline in the air' }"><i class="fa-regular fa-square"></i>Frame</button>
-                <button type="button" class="kb primary im-draw" id="kui-plot-draw" data-bind="enable: !plotBlock(), click: plotDrawClick"><i class="fa-solid fa-pen-nib"></i><span data-bind="text: plotDrawText()"></span></button>
+              <div class="kp-row" data-bind="visible: !plotDrawingView()">
+                <button type="button" class="kb" id="kui-plot-frame" data-bind="enable: !plotFrameBlock() && !plotDrawBusy(), click: plotFrame, attr: { title: plotFrameBlock() || 'Trace the board outline in the air' }"><i class="fa-regular fa-square"></i>Frame</button>
+                <button type="button" class="kb primary im-draw" id="kui-plot-draw" data-bind="enable: !plotBlock() && !plotDrawBusy(), click: plotDrawClick, css: { 'is-busy': plotDrawStaging() }"><i class="fa-solid fa-pen-nib"></i><span data-bind="text: plotDrawLabel()"></span></button>
               </div>
-              <p class="kp-why kp-drawwhy" id="kui-plot-why" data-bind="visible: plotWhy(), text: plotWhy()"></p>
+              <div class="kp-row" data-bind="visible: plotDrawingView()">
+                <button type="button" class="kb" id="kui-plot-pause" data-bind="enable: plotCtlOk(), click: plotPauseClick"><i class="fa-solid" aria-hidden="true" data-bind="css: plotPaused() ? 'fa-play' : 'fa-pause'"></i><span data-bind="text: plotPaused() ? 'Resume' : 'Pause, pen up'"></span></button>
+                <button type="button" class="kb danger" id="kui-plot-stop" data-bind="enable: plotCtlOk(), click: plotStopClick"><i class="fa-solid fa-stop" aria-hidden="true"></i>Stop</button>
+              </div>
+              <p class="kp-why kp-drawwhy" id="kui-plot-why" data-bind="visible: plotWhy() && !plotDrawingView(), text: plotWhy()"></p>
             </div>
             </div>
 
@@ -1230,6 +1265,23 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
     </div>
   </div>
 
+  <div class="kmodalwrap" id="kui-plot-result" data-bind="visible: plotResVisible()" role="dialog" aria-modal="true" aria-labelledby="kui-plot-result-h">
+    <div class="kmodal kp-resdlg" data-bind="with: plotRes">
+      <h4 id="kui-plot-result-h"><i class="fa-solid" aria-hidden="true" data-bind="css: kind === 'complete' ? 'fa-circle-check im-pop' : 'fa-circle-stop'"></i><span data-bind="text: title"></span></h4>
+      <p class="kp-ressum num" data-bind="text: summary"></p>
+      <!-- ko if: kind === 'complete' -->
+      <div class="kp-resopts" role="radiogroup" aria-label="How it came out" data-bind="foreach: $root.plotResults">
+        <button type="button" role="radio" class="kp-resopt" data-bind="attr: { 'data-result': id, 'aria-checked': $parent.pick() === id ? 'true' : 'false' }, css: cls, click: function () { $root.plotResPick(id) }"><i class="fa-solid" aria-hidden="true" data-bind="css: icon"></i><span data-bind="text: text"></span></button>
+      </div>
+      <label class="kp-reslbl" for="kui-plot-result-note">Note</label>
+      <textarea class="kp-notes" id="kui-plot-result-note" maxlength="2000" rows="2" placeholder="What went well, what to change next time" data-bind="textInput: note"></textarea>
+      <!-- /ko -->
+      <p class="kblock" role="alert" id="kui-plot-result-err" data-bind="visible: err(), text: err()"></p>
+      <div class="foot">
+        <button type="button" class="kb primary" id="kui-plot-result-save" data-bind="click: $root.plotResSave, enable: !busy(), css: { 'is-busy': busy() }"><i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i><span data-bind="text: err() ? 'Save again' : 'Save to the history'"></span></button>
+      </div>
+    </div>
+  </div>
   <div class="kmodalwrap" id="kui-plot-up" data-bind="visible: !!plotUp()" role="dialog" aria-modal="true" aria-labelledby="kui-plot-up-h">
     <div class="kmodal kp-up" data-bind="with: plotUp">
       <button type="button" class="iconbtn sm kclose kp-icon" aria-label="Close" data-bind="click: $root.plotUpCancel"><i class="fa-solid fa-xmark"></i></button>
