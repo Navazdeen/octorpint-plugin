@@ -1,0 +1,329 @@
+"""Render tests for the plot macros in klipper/macros.cfg (spec §4, §5.3).
+
+The macros are rendered the way Klipper renders them (Jinja with `{` `}` variable
+delimiters, the macro's own variables, `params`/`rawparams`, a mocked `printer`), and
+calls to other macros in the file are expanded, so no G-code ever reaches a printer.
+`tests/fixtures/macros_before_plot.cfg` is macros.cfg as it was before the plot macros:
+with no pen mounted and no plot running, everything must render exactly as it did.
+"""
+import ast
+import configparser
+import copy
+import os
+import re
+
+import jinja2
+import pytest
+
+HERE = os.path.dirname(__file__)
+MACROS = os.path.join(os.path.dirname(HERE), "klipper", "macros.cfg")
+BEFORE = os.path.join(HERE, "fixtures", "macros_before_plot.cfg")
+CONFIG_COPY = os.path.expanduser("~/kobra-printer/config/macros.cfg")
+
+PEN_MSG = "Pen mounted: take it off first"
+E_MOVE = re.compile(r"\bE-?\d")
+HEATER_CHANGE = re.compile(r"^(M104|M109|M140|M190|SET_HEATER_TEMPERATURE|TURN_OFF_HEATERS)\b")
+# the guard wrappers rename the commands they wrap; map them back to compare with the old file
+RENAMED = {"G28.1": "G28", "M104.1": "M104", "M109.1": "M109", "M140.1": "M140", "M190.1": "M190",
+           "SET_HEATER_TEMPERATURE_BASE": "SET_HEATER_TEMPERATURE"}
+
+
+class Raised(Exception):
+    pass
+
+
+def _raise(msg):
+    raise Raised(msg)
+
+
+ENV = jinja2.Environment("{%", "%}", "{", "}")
+
+
+def load(path):
+    cp = configparser.RawConfigParser(strict=False, inline_comment_prefixes=(";", "#"))
+    with open(path) as f:
+        cp.read_file(f)
+    macros = {}
+    for sec in cp.sections():
+        if not sec.startswith("gcode_macro "):
+            continue
+        name = sec.split(None, 1)[1].upper()
+        opts = dict(cp.items(sec))
+        variables = {k[len("variable_"):]: ast.literal_eval(v) for k, v in opts.items() if k.startswith("variable_")}
+        macros[name] = {"gcode": opts.get("gcode", ""), "vars": variables, "rename": opts.get("rename_existing"),
+                        "template": ENV.from_string(opts.get("gcode", ""))}
+    return macros
+
+
+def is_traditional(cmd):
+    try:
+        float(cmd[1:])
+        return cmd[0].isalpha() and cmd[1].isdigit()
+    except (ValueError, IndexError):
+        return False
+
+
+def parse_params(cmd, raw):
+    if is_traditional(cmd):
+        return {t[0].upper(): t[1:] for t in raw.split()}
+    return {k.upper(): v.strip('"') for k, v in re.findall(r'(\S+?)=("[^"]*"|\S*)', raw)}
+
+
+def state(pen=0, filename="", pstate=None, ext_target=0.0, bed_target=0.0, homed="xyz", paused=False,
+          can_extrude=True, pos=(100.0, 120.0, 5.0)):
+    if pstate is None:
+        pstate = ("paused" if paused else "printing") if filename else "standby"
+    xyz = dict(zip("xyz", pos))
+    return {
+        "save_variables": {"variables": {} if pen is None else {"plot_pen": pen}},
+        "extruder": {"target": ext_target, "temperature": ext_target, "can_extrude": can_extrude},
+        "heater_bed": {"target": bed_target, "temperature": bed_target},
+        "toolhead": {"homed_axes": homed, "position": dict(xyz),
+                     "axis_minimum": {"x": -14.0, "y": -3.0, "z": -4.0}, "axis_maximum": {"x": 235.0, "y": 240.0, "z": 250.0}},
+        "gcode_move": {"homing_origin": {"x": 0.0, "y": 0.0, "z": 0.0}, "gcode_position": dict(xyz)},
+        "pause_resume": {"is_paused": paused},
+        "print_stats": {"filename": filename, "state": pstate},
+        "configfile": {"settings": {"pause_resume": {"recover_velocity": 100.0}, "idle_timeout": {"timeout": 600.0},
+                                    "extruder": {"min_extrude_temp": 170.0}}},
+    }
+
+
+def run(macros, name, raw="", st=None, macro_vars=None, expand=True):
+    """Rendered lines of NAME (callees expanded); a refusal ends it with 'action_raise_error(<msg>)'."""
+    st = copy.deepcopy(st or state())
+    for m, mac in macros.items():
+        st["gcode_macro " + m] = dict(mac["vars"], **(macro_vars or {}).get(m, {}))
+    out = []
+
+    def call(cmd, rawp, depth):
+        mac = macros[cmd]
+        ctx = dict(st["gcode_macro " + cmd])
+        ctx.update(printer=st, action_raise_error=_raise, action_respond_info=lambda m: "",
+                   params=parse_params(cmd, rawp), rawparams=rawp)
+        for line in mac["template"].render(ctx).splitlines():
+            line = line.split(";", 1)[0].strip()
+            if not line or line.startswith("#"):
+                continue
+            head, _, rest = line.partition(" ")
+            if expand and head.upper() in macros and depth < 8:
+                call(head.upper(), rest.strip(), depth + 1)
+            else:
+                out.append(line)
+
+    try:
+        call(name, raw, 0)
+    except Raised as e:
+        out.append("action_raise_error(%s)" % e)
+    return out
+
+
+NEW = load(MACROS)
+OLD = load(BEFORE)
+
+
+def render(name, pen=0, raw="", **kw):
+    return "\n".join(run(NEW, name, raw, state(pen=pen, **kw)))
+
+
+def refusal(lines):
+    m = re.search(r"action_raise_error\((.*)\)$", lines if isinstance(lines, str) else "\n".join(lines))
+    return m and m.group(1)
+
+
+def unrename(lines):
+    return [" ".join([RENAMED.get(l.split(" ", 1)[0], l.split(" ", 1)[0])] + l.split(" ", 1)[1:]) for l in lines]
+
+
+# --- the file itself -------------------------------------------------------------------------
+
+def test_config_copy_is_identical():
+    if not os.path.exists(CONFIG_COPY):
+        pytest.skip("no ~/kobra-printer/config on this machine")
+    with open(CONFIG_COPY, "rb") as a, open(MACROS, "rb") as b:
+        assert a.read() == b.read()
+
+
+def test_wrappers_rename_what_they_wrap():
+    assert {n: NEW[n]["rename"] for n in RENAMED.values()} == {v: k for k, v in RENAMED.items()}
+
+
+def test_other_macros_unchanged():
+    changed = {"PAUSE", "RESUME", "CANCEL_PRINT"}
+    for name, mac in OLD.items():
+        if name not in changed and name != "_PRINTER_SETTINGS":
+            assert NEW[name]["gcode"] == mac["gcode"], name
+    assert {k: v for k, v in NEW["_PRINTER_SETTINGS"]["vars"].items() if k in OLD["_PRINTER_SETTINGS"]["vars"]} \
+        == OLD["_PRINTER_SETTINGS"]["vars"]
+
+
+# --- G28 and heater guards ---------------------------------------------------------------------
+
+def test_g28_refused_when_pen_mounted():
+    out = render("G28", pen=1)
+    assert "action_raise_error" in out and "G28.1" not in out
+    assert refusal(out) == PEN_MSG
+    for raw in ("X Y", "Z", "X"):
+        assert refusal(render("G28", pen=1, raw=raw)) == PEN_MSG
+
+
+def test_g28_passes_through_otherwise():
+    assert render("G28", pen=0, raw="X Y").strip().endswith("G28.1 X Y")
+    assert render("G28", pen=0).strip() == "G28.1"
+    assert render("G28", pen=None, raw="Z").strip() == "G28.1 Z"   # plot_pen never saved yet
+
+
+def test_heaters_refused_when_pen_mounted():
+    for cmd, raw in [("M104", "S200"), ("M104", "T0 S210"), ("M109", "S200"), ("M140", "S60"), ("M190", "S60"),
+                     ("SET_HEATER_TEMPERATURE", "HEATER=extruder TARGET=200"),
+                     ("SET_HEATER_TEMPERATURE", "HEATER=heater_bed TARGET=60")]:
+        out = render(cmd, pen=1, raw=raw)
+        assert refusal(out) == PEN_MSG, (cmd, raw)
+        assert not any(l.startswith((cmd + ".1", cmd + "_BASE")) for l in out.splitlines()), (cmd, raw)
+
+
+def test_heaters_pass_through_otherwise():
+    for cmd, new in [("M104", "M104.1"), ("M109", "M109.1"), ("M140", "M140.1"), ("M190", "M190.1"),
+                     ("SET_HEATER_TEMPERATURE", "SET_HEATER_TEMPERATURE_BASE")]:
+        for raw in ("S200", "T0 S215.5", "HEATER=extruder TARGET=200", ""):
+            assert render(cmd, pen=0, raw=raw).splitlines() == [(new + " " + raw).strip()], (cmd, raw)
+
+
+def test_switching_heaters_off_is_allowed_with_the_pen_mounted():
+    # idle_timeout runs M104 S0 while paused; turning a heater off never needs the pen off
+    assert render("M104", pen=1, raw="S0").splitlines() == ["M104.1 S0"]
+    assert render("M140", pen=1, raw="S0").splitlines() == ["M140.1 S0"]
+    assert render("SET_HEATER_TEMPERATURE", pen=1, raw="HEATER=extruder").splitlines() == ["SET_HEATER_TEMPERATURE_BASE HEATER=extruder"]
+    assert render("SET_HEATER_TEMPERATURE", pen=1, raw="HEATER=extruder TARGET=0").splitlines() == \
+        ["SET_HEATER_TEMPERATURE_BASE HEATER=extruder TARGET=0"]
+
+
+def test_macros_that_home_or_heat_refused_when_pen_mounted():
+    for name, kw in [("_ENSURE_HOMED", {"homed": ""}), ("PREHEAT", {}), ("START_PRINT", {}), ("CLEAN_NOZZLE", {"homed": ""}),
+                     ("MESH_CALIBRATE", {}), ("DRY_FILAMENT", {}), ("_RECOVER_XY", {}), ("LOAD_FILAMENT", {})]:
+        assert refusal(render(name, pen=1, **kw)) == PEN_MSG, name
+
+
+CALLERS = ["START_PRINT", "_RECOVER_XY", "_ENSURE_HOMED", "CLEAN_NOZZLE", "MESH_CALIBRATE", "PREHEAT", "COOLDOWN",
+           "DRY_FILAMENT", "STOP_DRYING", "_HEAT_FOR_FILAMENT", "LOAD_FILAMENT", "UNLOAD_FILAMENT", "PURGE_FILAMENT",
+           "PRINT_END", "PID_HOTEND", "PID_BED", "PARK"]
+
+
+@pytest.mark.parametrize("name", CALLERS)
+@pytest.mark.parametrize("raw", ["", "TEMP=230", "BED_TEMP=70 EXTRUDER_TEMP=215", "MATERIAL=PETG"])
+@pytest.mark.parametrize("homed", ["", "xyz"])
+def test_callers_render_as_before_without_the_pen(name, raw, homed):
+    st = state(pen=0, homed=homed, ext_target=0.0)
+    assert unrename(run(NEW, name, raw, st)) == run(OLD, name, raw, st)
+
+
+# --- PLOT_PEN, _PLOT_START, _PLOT_END ----------------------------------------------------------
+
+def test_plot_pen_saves_the_flag():
+    assert "SAVE_VARIABLE VARIABLE=plot_pen VALUE=1" in render("PLOT_PEN", raw="VALUE=1").splitlines()
+    assert "SAVE_VARIABLE VARIABLE=plot_pen VALUE=0" in render("PLOT_PEN", pen=1, raw="VALUE=0").splitlines()
+    for raw in ("", "VALUE=2", "VALUE=yes"):
+        out = render("PLOT_PEN", raw=raw)
+        assert refusal(out) and "SAVE_VARIABLE" not in out, raw
+
+
+def test_plot_start_refusals():
+    assert refusal(render("_PLOT_START", pen=0)) == "Pen not mounted: confirm it in the Plot tab"
+    assert refusal(render("_PLOT_START", pen=None)) == "Pen not mounted: confirm it in the Plot tab"
+    assert refusal(render("_PLOT_START", pen=1, ext_target=200.0)) == "Hotend or bed is heating: turn them off first"
+    assert refusal(render("_PLOT_START", pen=1, bed_target=60.0)) == "Hotend or bed is heating: turn them off first"
+    assert refusal(render("_PLOT_START", pen=1, homed="xy")) == "Home first (with the pen off)"
+    assert refusal(render("_PLOT_START", pen=1, homed="")) == "Home first (with the pen off)"
+
+
+def test_plot_start_passes_and_moves_nothing():
+    out = run(NEW, "_PLOT_START", "", state(pen=1, filename="plot/a-r1-top.gcode", homed="xyz"))
+    assert not refusal(out)
+    assert not any(re.match(r"(G0|G1|G28|G91)\b", l) for l in out)
+    assert "SET_GCODE_VARIABLE MACRO=CANCEL_PRINT VARIABLE=cancelled VALUE=False" in out
+
+
+def test_plot_end_lifts_10_relative_then_parks():
+    out = run(NEW, "_PLOT_END", "", state(pen=1, filename="plot/a.gcode"))
+    moves = [l for l in out if re.match(r"(G90|G91|G1)\b", l)]
+    assert moves == ["G91", "G1 Z10.0 F480.0", "G90", "G1 X110.0 Y230.0 F9000.0"]
+    assert not any(E_MOVE.search(l) or HEATER_CHANGE.match(l) for l in out)
+
+
+# --- PAUSE / RESUME / CANCEL_PRINT -------------------------------------------------------------
+
+PLOT = "plot/motor-r2-top.gcode"
+
+
+def plot_lines(name, raw="", **kw):
+    return run(NEW, name, raw, state(pen=1, filename=PLOT, **kw), macro_vars={"PAUSE": {"plot_x": 42.5, "plot_y": 77.25}})
+
+
+def test_pause_resume_cancel_skip_e_moves_while_a_plot_runs():
+    cases = [("PAUSE", "", {}), ("PAUSE", "PARK=0", {}), ("RESUME", "", {"paused": True}),
+             ("CANCEL_PRINT", "", {}), ("CANCEL_PRINT", "", {"paused": True})]
+    for name, raw, kw in cases:
+        out = plot_lines(name, raw, **kw)
+        assert out and not refusal(out), (name, out)
+        assert not any(E_MOVE.search(l) for l in out), (name, out)
+        assert not any(HEATER_CHANGE.match(l) for l in out), (name, out)
+    # m600 or a hot extruder_temp left over from a print must not bring back purges or reheating
+    out = run(NEW, "RESUME", "", state(pen=1, filename=PLOT, paused=True),
+              macro_vars={"PAUSE": {"m600": True, "extruder_temp": 210.0}})
+    assert not any(E_MOVE.search(l) or HEATER_CHANGE.match(l) for l in out)
+
+
+def test_plot_pause_lifts_2_and_parks_off_the_plate():
+    out = plot_lines("PAUSE", pos=(42.5, 77.25, 1.4))
+    assert "PAUSE_BASE" in out
+    assert "SET_GCODE_VARIABLE MACRO=PAUSE VARIABLE=plot_x VALUE=42.5" in out
+    assert "SET_GCODE_VARIABLE MACRO=PAUSE VARIABLE=plot_y VALUE=77.25" in out
+    assert "SET_GCODE_VARIABLE MACRO=PAUSE VARIABLE=extruder_temp VALUE=0" in out
+    moves = [l for l in out if l.startswith("G1")]
+    assert moves == ["G1 Z3.4 F480.0", "G1 X110.0 Y230.0 F9000.0"]
+    assert out.index("PAUSE_BASE") < out.index(moves[0])
+
+
+def test_plot_resume_returns_then_touches_down():
+    out = plot_lines("RESUME", paused=True, pos=(110.0, 230.0, 3.4))
+    moves = [l for l in out if l.startswith(("G1", "RESUME_BASE"))]
+    # travel back at pen-up height, then RESUME_BASE restores the paused position: only Z goes down
+    assert moves == ["G1 X42.5 Y77.25 F9000.0", "RESUME_BASE VELOCITY=8.0"]
+
+
+def test_plot_cancel_lifts_10_and_parks():
+    out = plot_lines("CANCEL_PRINT", pos=(42.5, 77.25, 1.4))
+    assert [l for l in out if l.startswith("G1")] == ["G1 Z11.4 F480.0", "G1 X110.0 Y230.0 F9000.0"]
+    assert "CANCEL_PRINT_BASE" in out
+    out = plot_lines("CANCEL_PRINT", paused=True, pos=(110.0, 230.0, 3.4))
+    assert [l for l in out if l.startswith("G1")] == ["G1 Z13.4 F480.0", "G1 X110.0 Y230.0 F9000.0"]
+
+
+def test_plot_on_error_cancel_skips_extruding():   # on_error_gcode: CANCEL_PRINT, hotend cold
+    out = run(NEW, "CANCEL_PRINT", "", state(pen=1, filename=PLOT, can_extrude=False))
+    assert not any(E_MOVE.search(l) or l.startswith("RESPOND MSG=\"Nozzle too cold") for l in out)
+
+
+PRINT_CASES = [
+    ("PAUSE", "", {}, {}), ("PAUSE", "", {"paused": True}, {}), ("PAUSE", "X=10 Y=20 Z_MIN=50 REASON=m600", {}, {}),
+    ("PAUSE", "PARK=0", {}, {"PAUSE": {"layer_trigger": True}}), ("PAUSE", "", {"ext_target": 215.0}, {}),
+    ("RESUME", "", {}, {}), ("RESUME", "", {"paused": True, "homed": "xy"}, {}),
+    ("RESUME", "", {"paused": True}, {"PAUSE": {"extruder_temp": 215.0}}),
+    ("RESUME", "VELOCITY=50 KEEP_OFFSETS=1", {"paused": True, "ext_target": 215.0}, {"PAUSE": {"extruder_temp": 215.0, "m600": True}}),
+    ("CANCEL_PRINT", "", {}, {}), ("CANCEL_PRINT", "", {"paused": True}, {}),
+    ("CANCEL_PRINT", "", {}, {"CANCEL_PRINT": {"cancelled": True}}),
+    ("CANCEL_PRINT", "", {"paused": True}, {"CANCEL_PRINT": {"cancelled": True}}),
+    ("M600", "", {}, {}),
+]
+
+
+@pytest.mark.parametrize("filename,pstate", [
+    ("part.gcode", None), ("", "standby"),
+    ("plot/old.gcode", "complete"),    # a finished plot leaves its name in print_stats: an OctoPrint print after it is a print
+    ("plot/old.gcode", "cancelled"), ("plot/old.gcode", "error"), ("plots/part.gcode", None), ("myplot/x.gcode", None)])
+@pytest.mark.parametrize("case", PRINT_CASES, ids=lambda c: c[0] + ":" + c[1] + ":" + ",".join(sorted(c[2])))
+def test_pause_unchanged_for_prints(filename, pstate, case):
+    name, raw, kw, mv = case
+    for pen in (0, None):
+        st = state(pen=pen, filename=filename, pstate=pstate, **kw)
+        assert run(NEW, name, raw, st, mv, expand=False) == run(OLD, name, raw, st, mv, expand=False)
+        assert unrename(run(NEW, name, raw, st, mv)) == run(OLD, name, raw, st, mv)
