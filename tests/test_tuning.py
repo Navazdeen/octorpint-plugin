@@ -208,3 +208,17 @@ def test_queue_state_uses_the_lease():
         held_until = 200.0
     st = {"webhooks": {"state": "ready"}, "print_stats": {"state": "standby"}, "idle_timeout": {"state": "Idle"}}
     assert queue_state(st, T(), 100.0)["held"] is True and queue_state(st, T(), 200.0)["held"] is False
+
+
+def test_queue_blocks_on_sd_plot():
+    """A plot runs from Klipper's virtual SD (OctoPrint idle): print_stats alone keeps the queue from restarting."""
+    st = {"webhooks": {"state": "ready"}, "print_stats": {"state": "printing", "filename": "plot/x.gcode"},
+          "idle_timeout": {"state": "Ready"}, "configfile": {"save_config_pending": False}}
+    t = _T()
+    t.held = False
+    s = queue_state(st, t, 1.0, octoprint_busy=False)
+    assert restart_action(s) == "none" and blocked_reason(s) == "The printer is printing"
+    st["print_stats"]["state"] = "paused"
+    assert restart_action(queue_state(st, t, 1.0)) == "none"
+    st["print_stats"]["state"] = "complete"
+    assert restart_action(queue_state(st, t, 1.0)) == "restart"

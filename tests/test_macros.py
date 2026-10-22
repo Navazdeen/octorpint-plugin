@@ -101,7 +101,8 @@ def test_default_deck_groups():
     assert {"CLEAN_NOZZLE", "MESH_CALIBRATE", "PID_HOTEND", "PID_BED"} <= set(g["maintenance"])
     assert {"PARK", "PREHEAT", "COOLDOWN"} <= set(g["motion"])
     assert not any(i.startswith("_") for items in g.values() for i in items)
-    assert set(d["hidden"]) == {"START_PRINT", "PRINT_END", "SET_PRINT_STATS_INFO"}
+    from macros import COMMAND_WRAPPERS
+    assert set(d["hidden"]) == {"START_PRINT", "PRINT_END", "SET_PRINT_STATS_INFO"} | COMMAND_WRAPPERS
     assert d["pinned"] == [] and d["presets"] == {} and d["version"] == 0
 
 
@@ -154,3 +155,22 @@ def test_ends_and_pid_hints():
     assert "ends" in m["CANCEL_PRINT"]["hints"] and "ends" in m["PRINT_END"]["hints"]
     assert "heats" in m["PID_HOTEND"]["hints"] and "heats" in m["PID_BED"]["hints"]
     assert "ends" not in m["PAUSE"]["hints"] and "ends" not in m["COOLDOWN"]["hints"]
+
+
+def test_default_deck_keeps_command_wrappers_out_of_the_tiles():
+    """The plotter's pen-guard wrappers (G28, M104, PROBE, PLOT_PEN ...) are commands, not deck tiles; a user can
+    still show one (it is only in `hidden`, which the deck's eye toggle already undoes)."""
+    from macros import COMMAND_WRAPPERS
+    wrappers = ["G28", "M104", "M109", "M140", "M190", "SET_HEATER_TEMPERATURE", "PID_CALIBRATE", "PROBE",
+                "PROBE_ACCURACY", "PROBE_CALIBRATE", "BED_MESH_CALIBRATE", "PLOT_PEN"]
+    assert set(wrappers) <= COMMAND_WRAPPERS
+    ms = MS + [{"name": n, "description": "", "params": [], "hints": [], "internal": False, "slicer": False}
+               for n in wrappers] + [{"name": "_PEN_GUARD", "description": "", "params": [], "hints": [],
+                                      "internal": True, "slicer": False}]
+    d = default_deck(ms)
+    tiles = {i for g in d["groups"] for i in g["items"]}
+    assert not tiles & set(wrappers) and "_PEN_GUARD" not in tiles
+    assert set(wrappers) <= set(d["hidden"])
+    assert "PARK" in tiles  # ordinary macros still placed
+    d["hidden"].remove("G28")  # what the eye toggle does: validate_deck keeps the choice
+    assert "G28" not in validate_deck(d)["hidden"]

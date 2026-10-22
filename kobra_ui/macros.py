@@ -7,6 +7,9 @@ import re
 
 SETTINGS_SECTION = "gcode_macro _printer_settings"
 SLICER_MACROS = {"START_PRINT", "PRINT_END", "SET_PRINT_STATS_INFO"}
+# macros.cfg wrappers around Klipper commands (the plotter's pen guard): commands, not tiles, so a new deck hides them
+COMMAND_WRAPPERS = {"G28", "M104", "M109", "M140", "M190", "SET_HEATER_TEMPERATURE", "PID_CALIBRATE", "PROBE",
+                    "PROBE_ACCURACY", "PROBE_CALIBRATE", "BED_MESH_CALIBRATE", "PLOT_PEN"}
 # hints that the template alone doesn't show: M600 parks and waits, which only makes sense mid-print
 STATE_OVERRIDES = {"M600": "printing_only"}
 
@@ -217,9 +220,10 @@ def default_deck(macros):
         present = [n for n in items if n in names]
         used.update(present)
         groups.append({"id": gid, "name": gname, "items": present})
-    rest = sorted(m["name"] for m in macros if not m["internal"] and not m["slicer"] and m["name"] not in used)
+    rest = sorted(m["name"] for m in macros if not m["internal"] and not m["slicer"] and m["name"] not in used
+                  and m["name"] not in COMMAND_WRAPPERS)
     groups.append({"id": "other", "name": "Other", "items": rest})
-    return {"version": 0, "groups": groups, "pinned": [], "hidden": sorted(SLICER_MACROS),
+    return {"version": 0, "groups": groups, "pinned": [], "hidden": sorted(SLICER_MACROS | COMMAND_WRAPPERS),
             "colors": {}, "confirm": [], "presets": {}, "usage": {}}
 
 

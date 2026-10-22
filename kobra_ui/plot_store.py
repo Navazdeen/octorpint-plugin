@@ -328,3 +328,80 @@ class PlotStore:
                     return
             raise NotFound(hid)
         self._edit(did, fn)
+
+
+# --- plot settings (spec §2.3) ---------------------------------------------------------------------------------
+# Units: mm, mm/s, ms, fractions (overlap 0.25 = 25 %), metres for pen life. Keys match the browser's job/plan opts.
+PLOT_DEFAULTS = {
+    "tip": 0.4, "overlap": 0.25, "penOffset": None,          # penOffset [dx, dy] comes from calibration
+    "drawSpeed": 20, "travelSpeed": 120, "press": 0.5, "lift": 2.0, "dwellMs": 80, "zSpeed": 8,
+    "passes": 2, "fill": "hatch", "holeMin": 0.6, "plate": [70, 100], "mirror": True,
+    "penUsedM": 0, "penLifeM": 100,
+}
+# The spec gives no range for overlap, holes, plate and pen life: these are ours (spacing stays > 0, the plate
+# fits the 220 mm bed, a pen lasts up to 10 km).
+PLOT_LIMITS = {
+    "tip": {"min": 0.1, "max": 2.0}, "overlap": {"min": 0, "max": 0.75},
+    "penOffset": {"min": -60, "max": 60, "pair": True, "nullable": True},
+    "drawSpeed": {"min": 2, "max": 80}, "travelSpeed": {"min": 20, "max": 250}, "press": {"min": 0, "max": 1.5},
+    "lift": {"min": 0.5, "max": 10}, "dwellMs": {"min": 0, "max": 1000}, "zSpeed": {"min": 1, "max": 15},
+    "passes": {"min": 1, "max": 3, "integer": True}, "fill": {"choices": ["hatch", "rings"]},
+    "holeMin": {"min": 0, "max": 3}, "plate": {"min": 10, "max": 220, "pair": True}, "mirror": {"bool": True},
+    "penUsedM": {"min": 0, "max": 100000}, "penLifeM": {"min": 1, "max": 10000},
+}
+# what a design may override (fill and placement); rotate and origin exist only as overrides
+OVERRIDE_KEYS = ("passes", "fill", "holeMin", "plate", "mirror", "rotate", "origin")
+_OVERRIDE_LIMITS = dict(PLOT_LIMITS, rotate={"choices": [0, 90, 180, 270]},
+                        origin={"min": -20, "max": 260, "pair": True})
+
+
+def _num(key, v, lim):
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or v in (float("inf"), float("-inf")):
+        raise ValueError("%s must be a number." % key)
+    if lim.get("integer") and int(v) != v:
+        raise ValueError("%s must be a whole number." % key)
+    if not lim["min"] <= v <= lim["max"]:
+        raise ValueError("%s must be between %s and %s." % (key, lim["min"], lim["max"]))
+    return int(v) if lim.get("integer") else v
+
+
+def _check(key, v, lim):
+    if "choices" in lim:
+        if isinstance(v, bool) or v not in lim["choices"]:
+            raise ValueError("%s must be one of %s." % (key, ", ".join(str(c) for c in lim["choices"])))
+        return v
+    if lim.get("bool"):
+        if not isinstance(v, bool):
+            raise ValueError("%s must be true or false." % key)
+        return v
+    if lim.get("pair"):
+        if v is None and lim.get("nullable"):
+            return None
+        if not isinstance(v, (list, tuple)) or len(v) != 2:
+            raise ValueError("%s must be two numbers [x, y]." % key)
+        return [_num(key, x, lim) for x in v]
+    return _num(key, v, lim)
+
+
+def plot_settings_validate(d):
+    """Defaults merged with `d`, every value checked against spec §2.3; ValueError names the first bad key."""
+    if not isinstance(d, dict):
+        raise ValueError("Settings must be an object.")
+    out = copy.deepcopy(PLOT_DEFAULTS)
+    for key, v in d.items():
+        if key not in PLOT_LIMITS:
+            raise ValueError("%s is not a plot setting." % key)
+        out[key] = _check(key, v, PLOT_LIMITS[key])
+    return out
+
+
+def plot_overrides_validate(d):
+    """A design's overrides: only fill and placement keys, checked like the global settings."""
+    if not isinstance(d, dict):
+        raise ValueError("Settings must be an object.")
+    out = {}
+    for key, v in d.items():
+        if key not in OVERRIDE_KEYS:
+            raise ValueError("%s can't be set per design (only %s)." % (key, ", ".join(OVERRIDE_KEYS)))
+        out[key] = _check(key, v, _OVERRIDE_LIMITS[key])
+    return out

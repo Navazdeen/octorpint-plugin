@@ -5,12 +5,14 @@ is captured from OctoPrint's serial hooks; config files are read and saved
 here (with a backup of every previous version).
 """
 
+import copy
 import datetime
 import json
 import os
 import re
 import shutil
 import socket
+import tempfile
 import threading
 import time
 
@@ -22,6 +24,8 @@ from octoprint.access.permissions import Permissions
 
 from . import cfgedit
 from . import macros as kmacros
+from . import plot_api
+from . import plot_store
 from . import tuning
 from .deck_store import Conflict, DeckStore
 from .tune_state import TuneState
@@ -31,6 +35,8 @@ KLIPPY_LOG = os.path.expanduser("~/printer_data/logs/klippy.log")
 CONFIG_DIR = os.path.expanduser("~/printer_data/config")
 HISTORY_DIR = os.path.join(CONFIG_DIR, ".kui_history")
 UPLOADS_DIR = os.path.expanduser("~/.octoprint/uploads")
+PLOT_GCODE_DIR = os.path.expanduser("~/printer_data/gcodes/plot")  # Klipper's virtual SD: SDCARD_PRINT_FILE plot/<file>
+OCTOPRINT_BUSY = ("PRINTING", "PAUSED", "PAUSING", "RESUMING", "CANCELLING", "FINISHING", "STARTING")
 _LAYER_CACHE = {}
 SAVE_CONFIG_MARK = "#*#"
 MAX_CONFIG_BYTES = 1024 * 1024
@@ -42,7 +48,8 @@ RUN_TIMEOUT = 30 * 60  # longest a button command may run (heat soak + mesh fits
 SUBSCRIBE_OBJECTS = {
     "webhooks": ["state", "state_message"],
     "idle_timeout": ["state"],
-    "print_stats": ["info", "state"],
+    "print_stats": ["info", "state", "filename", "print_duration"],
+    "virtual_sdcard": ["progress", "file_path", "is_active"],
     "pause_resume": ["is_paused"],
     "gcode_macro PAUSE": ["reason", "m600", "extruder_temp"],
     "gcode_macro SET_PRINT_STATS_INFO": ["pause_next_layer", "pause_at_layer"],
@@ -293,6 +300,7 @@ class _SnapshotProxy(tornado.web.RequestHandler):
 
 class KobraUiPlugin(octoprint.plugin.StartupPlugin,
                     octoprint.plugin.ShutdownPlugin,
+                    octoprint.plugin.SettingsPlugin,
                     octoprint.plugin.TemplatePlugin,
                     octoprint.plugin.AssetPlugin,
                     octoprint.plugin.SimpleApiPlugin,
@@ -312,11 +320,16 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
         self._queue_action_lock = threading.Lock()  # one restart/save action at a time
         self._queue_backoff = 0.0
         self._probe_reset = False
+        self._plot = None
 
     # --- startup ----------------------------------------------------------
     def on_after_startup(self):
         self._deck = DeckStore(self.get_plugin_data_folder(), self._logger)
         self._tune = TuneState(self.get_plugin_data_folder())
+        data = self.get_plugin_data_folder()
+        self._plot = plot_api.PlotApi(plot_store.PlotStore(os.path.join(data, "plot")), PLOT_GCODE_DIR,
+                                      os.path.join(data, "plot_staging"), self._plot_settings_load,
+                                      self._plot_settings_save, self._klippy_script, self._plot_state)
         self._watcher = KlippyWatcher(self._logger, self._push_klipper)
         self._watcher.start()
         threading.Thread(target=self._restart_queue, daemon=True, name="kobra_ui-restart").start()
@@ -612,14 +625,16 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
 
     def _queue_snapshot(self):
         snap = self._watcher.snapshot() if self._watcher else {"status": {}}
-        try:
-            busy = self._printer.get_state_id() in ("PRINTING", "PAUSED", "PAUSING", "RESUMING", "CANCELLING",
-                                                    "FINISHING", "STARTING")
-        except Exception:
-            busy = True  # can't tell: don't restart
+        busy = self._octoprint_busy()
         with self._tune_lock:
             return tuning.queue_state(snap.get("status", {}), self._tune, time.time(),
                                       bool(snap.get("connected")), busy)
+
+    def _octoprint_busy(self):
+        try:
+            return self._printer.get_state_id() in OCTOPRINT_BUSY
+        except Exception:
+            return True  # can't tell: treat as busy
 
     def _run_queue_action(self, action, forced=False):
         """SAVE_CONFIG or RESTART now; on success clear what the Tune view caused. Returns ok.
@@ -829,6 +844,184 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
         self._push_tune()
         return flask.jsonify({"pending_ours": True})
 
+    # --- plot (spec §4, §5): CONTROL to read and run, SETTINGS to change settings and delete --------------------
+    def get_settings_defaults(self):
+        return {"plot": copy.deepcopy(plot_store.PLOT_DEFAULTS)}
+
+    def on_settings_save(self, data):
+        data = dict(data or {})
+        data.pop("plot", None)  # plot settings change only through /plot/settings, which checks the ranges
+        return octoprint.plugin.SettingsPlugin.on_settings_save(self, data)
+
+    def _plot_settings_load(self):
+        return self._settings.get(["plot"]) or {}
+
+    def _plot_settings_save(self, values):
+        self._settings.set(["plot"], values)
+        self._settings.save()
+
+    def _plot_state(self):
+        snap = self._watcher.snapshot() if self._watcher else {"connected": False, "status": {}}
+        return {"connected": bool(snap.get("connected")), "status": snap.get("status") or {},
+                "octoprint_busy": self._octoprint_busy()}
+
+    @staticmethod
+    def _need(permission):
+        if not permission.can():
+            flask.abort(403)
+
+    @staticmethod
+    def _reply(result):
+        if len(result) == 3:
+            code, data, mime = result
+            resp = flask.make_response(data, code)
+            resp.headers["Content-Type"] = mime
+            resp.headers["Cache-Control"] = "no-store"
+            if mime != "image/png":
+                resp.headers["Content-Disposition"] = "attachment"
+            return resp
+        code, body = result
+        return flask.make_response(flask.jsonify(body), code)
+
+    @staticmethod
+    def _json():
+        return flask.request.get_json(silent=True)
+
+    @octoprint.plugin.BlueprintPlugin.route("/plot/designs", methods=["GET"])
+    def plot_list(self):
+        self._need(Permissions.CONTROL)
+        return self._reply(self._plot.list())
+
+    @octoprint.plugin.BlueprintPlugin.route("/plot/designs/<did>", methods=["GET"])
+    def plot_get(self, did):
+        self._need(Permissions.CONTROL)
+        return self._reply(self._plot.get(did))
+
+    @octoprint.plugin.BlueprintPlugin.route("/plot/upload", methods=["POST"])
+    def plot_upload(self):
+        """multipart: one field per file, file0 .. file19 (OctoPrint keeps only the last part of a repeated name, so
+        files[] carries one file), plus as / design / token / name / meta."""
+        self._need(Permissions.CONTROL)
+        values = flask.request.values
+        files, upload_dir = [], os.path.realpath(tempfile.gettempdir())
+        fields = sorted({k[:-5] for k in values.keys() if re.fullmatch(r"(files\[\]|file\d{1,2})\.path", k)},
+                        key=lambda f: -1 if f == "files[]" else int(f[4:]))
+        for field in fields:
+            path = os.path.realpath(values.get(field + ".path", ""))
+            # OctoPrint's upload handler wrote it there; clients can't send *.path fields themselves
+            if os.path.dirname(path) != upload_dir or not os.path.basename(path).startswith("octoprint-file-upload-"):
+                return self._reply((400, {"error": "Upload the files as a normal form upload."}))
+            if os.path.getsize(path) > plot_api.UPLOAD_MAX:
+                return self._reply((400, {"error": "An upload can be up to %d MB." % (plot_api.UPLOAD_MAX // 1048576)}))
+            with open(path, "rb") as f:
+                files.append((values.get(field + ".name") or field, f.read()))
+        form = {k: values.get(k) for k in ("as", "design", "token", "name", "meta") if values.get(k) is not None}
+        return self._reply(self._plot.upload(files, form))
+
+    @octoprint.plugin.BlueprintPlugin.route("/plot/designs/<did>", methods=["POST"])
+    def plot_update(self, did):
+        body = self._json()
+        self._need(Permissions.SETTINGS if plot_api.PlotApi.update_needs_settings(body) else Permissions.CONTROL)
+        return self._reply(self._plot.update(did, body))
+
+    @octoprint.plugin.BlueprintPlugin.route("/plot/designs/<did>/duplicate", methods=["POST"])
+    def plot_duplicate(self, did):
+        self._need(Permissions.CONTROL)
+        return self._reply(self._plot.duplicate(did))
+
+    @octoprint.plugin.BlueprintPlugin.route("/plot/designs/<did>", methods=["DELETE"])
+    def plot_delete(self, did):
+        self._need(Permissions.SETTINGS)
+        return self._reply(self._plot.delete(did))
+
+    @octoprint.plugin.BlueprintPlugin.route("/plot/designs/<did>/revisions/<n>", methods=["DELETE"])
+    def plot_delete_revision(self, did, n):
+        self._need(Permissions.SETTINGS)
+        return self._reply(self._plot.delete_revision(did, n))
+
+    @octoprint.plugin.BlueprintPlugin.route("/plot/designs/<did>/revisions/<n>/files/<name>", methods=["GET"])
+    def plot_file(self, did, n, name):
+        self._need(Permissions.CONTROL)
+        return self._reply(self._plot.file(did, n, name))
+
+    @octoprint.plugin.BlueprintPlugin.route("/plot/designs/<did>/revisions/<n>/preview.png", methods=["GET"])
+    def plot_preview(self, did, n):
+        self._need(Permissions.CONTROL)
+        return self._reply(self._plot.preview(did, n))
+
+    @octoprint.plugin.BlueprintPlugin.route("/plot/designs/<did>/revisions/<n>/preview", methods=["POST"])
+    def plot_preview_save(self, did, n):
+        self._need(Permissions.CONTROL)
+        return self._reply(self._plot.save_preview(did, n, self._json()))
+
+    @octoprint.plugin.BlueprintPlugin.route("/plot/designs/<did>/revisions/<n>/gcode", methods=["POST"])
+    def plot_gcode(self, did, n):
+        self._need(Permissions.CONTROL)
+        return self._reply(self._plot.save_gcode(did, n, self._json()))
+
+    @octoprint.plugin.BlueprintPlugin.route("/plot/start", methods=["POST"])
+    def plot_start(self):
+        self._need(Permissions.CONTROL)
+        return self._reply(self._plot.start(self._json()))
+
+    @octoprint.plugin.BlueprintPlugin.route("/plot/pause", methods=["POST"])
+    def plot_pause(self):
+        self._need(Permissions.CONTROL)
+        return self._reply(self._plot.control("pause"))
+
+    @octoprint.plugin.BlueprintPlugin.route("/plot/resume", methods=["POST"])
+    def plot_resume(self):
+        self._need(Permissions.CONTROL)
+        return self._reply(self._plot.control("resume"))
+
+    @octoprint.plugin.BlueprintPlugin.route("/plot/stop", methods=["POST"])
+    def plot_stop(self):
+        self._need(Permissions.CONTROL)
+        return self._reply(self._plot.control("stop"))
+
+    @octoprint.plugin.BlueprintPlugin.route("/plot/designs/<did>/history", methods=["POST"])
+    def plot_history_add(self, did):
+        self._need(Permissions.CONTROL)
+        return self._reply(self._plot.add_history(did, self._json()))
+
+    @octoprint.plugin.BlueprintPlugin.route("/plot/designs/<did>/history/<hid>", methods=["POST"])
+    def plot_history_result(self, did, hid):
+        self._need(Permissions.CONTROL)
+        return self._reply(self._plot.set_result(did, hid, self._json()))
+
+    @octoprint.plugin.BlueprintPlugin.route("/plot/designs/<did>/history/<hid>.png", methods=["GET"])
+    def plot_history_image(self, did, hid):
+        self._need(Permissions.CONTROL)
+        return self._reply(self._plot.history_image(did, hid))
+
+    @octoprint.plugin.BlueprintPlugin.route("/plot/settings", methods=["GET"])
+    def plot_settings_get(self):
+        self._need(Permissions.CONTROL)
+        return self._reply(self._plot.settings_get())
+
+    @octoprint.plugin.BlueprintPlugin.route("/plot/settings", methods=["POST"])
+    def plot_settings_post(self):
+        self._need(Permissions.SETTINGS)
+        return self._reply(self._plot.settings_post(self._json()))
+
+    @octoprint.plugin.BlueprintPlugin.route("/plot/pen", methods=["POST"])
+    def plot_pen(self):
+        self._need(Permissions.CONTROL)
+        return self._reply(self._plot.pen(self._json()))
+
+    @octoprint.plugin.BlueprintPlugin.route("/plot/pen/new", methods=["POST"])
+    def plot_pen_new(self):
+        self._need(Permissions.SETTINGS)
+        return self._reply(self._plot.new_pen())
+
+    def plot_body_sizes(self, current_max_body_sizes, *args, **kwargs):
+        """OctoPrint caps request bodies at 100 KB; uploads, G-code and pictures need more."""
+        mb = 1024 * 1024
+        return [("POST", r"/plot/upload", plot_api.UPLOAD_MAX + 2 * mb),
+                ("POST", r"/plot/designs/[^/]+/revisions/[^/]+/gcode", plot_api.GCODE_MAX * 2 + 4 * mb),
+                ("POST", r"/plot/designs/[^/]+/revisions/[^/]+/preview", 4 * mb),
+                ("POST", r"/plot/designs/[^/]+/history", 4 * mb)]
+
     @octoprint.plugin.BlueprintPlugin.route("/config/<name>/history", methods=["GET"])
     def config_history(self, name):
         if not _config_path(name):
@@ -992,7 +1185,7 @@ def _history(name):
 
 
 __plugin_name__ = "Kobra UI"
-__plugin_version__ = "3.0.3"
+__plugin_version__ = "3.0.5"
 __plugin_description__ = "Full-screen console for the Kobra 2 Neo on OctoPrint + Klipper"
 __plugin_pythoncompat__ = ">=3.9,<4"
 __plugin_implementation__ = KobraUiPlugin()
@@ -1000,4 +1193,5 @@ __plugin_hooks__ = {
     "octoprint.comm.protocol.gcode.sent": __plugin_implementation__.on_gcode_sent,
     "octoprint.comm.protocol.gcode.received": __plugin_implementation__.on_gcode_received,
     "octoprint.server.http.routes": __plugin_implementation__.http_routes,
+    "octoprint.server.http.bodysize": __plugin_implementation__.plot_body_sizes,
 }
