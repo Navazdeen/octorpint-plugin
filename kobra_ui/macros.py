@@ -26,9 +26,10 @@ _HINTS = {
     "moves": re.compile(r"^\s*(G0|G1|G2|G3|G28)\b", re.M),
     "ends": re.compile(r"\b(M84|M18|CANCEL_PRINT_BASE|SDCARD_RESET_FILE)\b"),
     "restarts": re.compile(r"\b(SAVE_CONFIG|RESTART|FIRMWARE_RESTART)\b"),
+    "calibrates": re.compile(r"\b(PID_CALIBRATE|PROBE_CALIBRATE|BED_MESH_CALIBRATE|Z_ENDSTOP_CALIBRATE)\b"),
 }
 # hints that carry over to every macro that calls the one that has them
-_INHERITED = ("heats", "homes", "moves", "ends", "restarts")
+_INHERITED = ("heats", "homes", "moves", "ends", "restarts", "calibrates")
 _CALL = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)", re.M)
 
 

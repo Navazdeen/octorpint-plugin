@@ -11,7 +11,10 @@ import collections
 import os
 import time
 
-import rules as rules_mod
+try:
+    from . import rules as rules_mod
+except ImportError:  # run as a top-level module by the tests
+    import rules as rules_mod
 
 Fired = collections.namedtuple("Fired", "rule_id actions ctx skipped")
 
@@ -226,17 +229,23 @@ class RuleEngine(object):
         }
 
     def _skipped(self, rule, status):
-        macros = self._macros() or []
         plotting = _get(status, "print_stats", "state") in RUNNING and self._is_plot(status)
-        out = []
-        for i, a in enumerate(rule.get("actions") or []):
-            if a.get("type") != "macro":
-                continue
-            why = rules_mod.blocked_reason(a["name"], macros)
-            if why:
-                out.append((i, "%s now %s" % (a["name"], why)))
-            elif rules_mod.heats(a["name"], macros) and not rule.get("heat_ok"):
-                out.append((i, "%s heats, and this rule isn't allowed to heat" % a["name"]))
-            elif plotting:
-                out.append((i, "a plot is running"))
-        return out
+        return skipped_actions(rule, self._macros() or [], plotting)
+
+
+def skipped_actions(rule, macros, plotting=False, test=False):
+    """[(action index, reason)] for macro actions that must not run now: blocked, heating without heat_ok, a plot running."""
+    out = []
+    for i, a in enumerate(rule.get("actions") or []):
+        if a.get("type") != "macro":
+            continue
+        why = rules_mod.blocked_reason(a["name"], macros)
+        if why:
+            out.append((i, "%s now %s" % (a["name"], why)))
+        elif rules_mod.heats(a["name"], macros) and not rule.get("heat_ok"):
+            out.append((i, "%s heats, and this rule isn't allowed to heat" % a["name"]))
+        elif plotting:
+            out.append((i, "a plot is running"))
+        elif test:
+            out.append((i, "not run in a test"))
+    return out

@@ -65,6 +65,8 @@ def blocked_reason(name, macros):
         return "homes the printer"
     if "restarts" in hints:
         return "restarts Klipper or saves the config"
+    if "calibrates" in hints:
+        return "runs a calibration"
     return None
 
 

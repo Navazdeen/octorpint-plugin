@@ -13,6 +13,7 @@ MACROS = [
     {"name": "PARK", "hints": ["moves"]},
     {"name": "CLEAN_NOZZLE", "hints": ["heats", "homes", "moves"]},
     {"name": "PID_HOTEND", "hints": ["heats", "restarts"]},
+    {"name": "PID_BED", "hints": ["heats", "calibrates"]},
     {"name": "SET_PRESSURE_ADVANCE", "hints": []},
 ]
 
@@ -43,11 +44,11 @@ def test_starters_validate():
         validate_rule(dict(r, enabled=False), MACROS)
 
 
-@pytest.mark.parametrize("name", sorted(BLOCKED_NAMES) + ["_PLOT_START", "_ANYTHING", "PARK", "CLEAN_NOZZLE", "PID_HOTEND"])
+@pytest.mark.parametrize("name", sorted(BLOCKED_NAMES) + ["_PLOT_START", "_ANYTHING", "PARK", "CLEAN_NOZZLE", "PID_HOTEND", "PID_BED"])
 def test_blocked_macro_refused(name):
     with pytest.raises(RuleError) as e:
         validate_rule(rule(actions=macro(name)), MACROS)
-    assert name in str(e.value)
+    assert str(e.value).startswith("A rule can't run %s: it " % name)
 
 
 def test_cooldown_allowed():

@@ -26,6 +26,10 @@ from . import cfgedit
 from . import macros as kmacros
 from . import plot_api
 from . import plot_store
+from . import notify
+from . import rules as krules
+from . import rules_api
+from .rule_engine import RuleEngine
 from . import tuning
 from .deck_store import Conflict, DeckStore
 from .tune_state import TuneState
@@ -322,6 +326,9 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
         self._queue_backoff = 0.0
         self._probe_reset = False
         self._plot = None
+        self._rules = None
+        self._rule_engine = None
+        self._rules_lock = threading.Lock()  # the engine is fed from the watcher, events and the tick
 
     # --- startup ----------------------------------------------------------
     def on_after_startup(self):
@@ -331,11 +338,54 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
         self._plot = plot_api.PlotApi(plot_store.PlotStore(os.path.join(data, "plot")), PLOT_GCODE_DIR,
                                       os.path.join(data, "plot_staging"), self._plot_settings_load,
                                       self._plot_settings_save, self._klippy_script, self._plot_state)
+        self._start_rules(data)
         self._watcher = KlippyWatcher(self._logger, self._push_klipper)
         self._watcher.start()
         threading.Thread(target=self._restart_queue, daemon=True, name="kobra_ui-restart").start()
         threading.Thread(target=self._console_flusher, daemon=True, name="kobra_ui-console").start()
         threading.Thread(target=self._usage_flusher, daemon=True, name="kobra_ui-usage").start()
+
+    # --- rules (spec: 2026-10-22-rules-design) -----------------------------------------------------------------
+    def _start_rules(self, data):
+        s = self._rules_settings_load()
+        if not s.get("topic"):
+            s["topic"] = notify.new_topic()
+            s["click_url"] = s.get("click_url") or "http://%s:5000/" % socket.gethostname()
+            self._rules_settings_save(s)
+        self._rules = rules_api.RulesApi(krules.RuleStore(os.path.join(data, "rules.json")), self._macro_list,
+                                         self._rules_settings_load, self._rules_settings_save,
+                                         lambda script: self._klippy_script(script, QUEUE_TIMEOUT), logger=self._logger)
+        self._rules.on_change = lambda d: self._plugin_manager.send_plugin_message(self._identifier, {"rules_last": d})
+        self._rules.worker.start()
+        self._rule_engine = RuleEngine(self._rules.rules, self._macro_list)
+        threading.Thread(target=self._rules_ticker, daemon=True, name="kobra_ui-rules").start()
+
+    def _macro_list(self):
+        with self._macros_lock:
+            return list(self._macros)
+
+    def _rules_settings_load(self):
+        return dict(self._settings.get(["rules"], merged=True) or {})
+
+    def _rules_settings_save(self, values):
+        self._settings.set(["rules"], values)
+        self._settings.save()
+
+    def _rules_run(self, call):
+        if not self._rule_engine:
+            return
+        try:
+            with self._rules_lock:
+                fired = call()
+            for f in fired:
+                self._rules.worker.submit(f)
+        except Exception:
+            self._logger.exception("A rule check failed")
+
+    def _rules_ticker(self):
+        while True:
+            time.sleep(30)
+            self._rules_run(lambda: self._rule_engine.tick())
 
     def _usage_flusher(self):
         while True:  # run counts are written lazily; this makes sure a quiet period still saves them
@@ -355,6 +405,9 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
             settings = ((payload.get(part) or {}).get("configfile") or {}).get("settings")
             if settings:
                 self._refresh_macros(settings)
+        if self._watcher:
+            snap = self._watcher.snapshot()
+            self._rules_run(lambda: self._rule_engine.feed(snap.get("status") or {}, bool(snap.get("connected"))))
         self._plugin_manager.send_plugin_message(self._identifier, {"klipper": payload})
 
     # a finished plot stays selected in OctoPrint (origin sdcard) and makes it poll M27 every second: let it go
@@ -366,6 +419,8 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
             self._logger.info("Unselected the finished plot file, so OctoPrint stops polling the SD card")
 
     def on_event(self, event, payload):
+        if event in ("PrintDone", "PrintFailed", "PrintCancelled"):
+            self._rules_run(lambda: self._rule_engine.event(event, payload or {}))
         if event == "PrintStarted" and self._watcher:
             notice = plot_api.refuse_print_with_pen(self._printer, payload, self._watcher.snapshot().get("status") or {})
             if notice:
@@ -867,11 +922,16 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
 
     # --- plot (spec §4, §5): CONTROL to read and run, SETTINGS to change settings and delete --------------------
     def get_settings_defaults(self):
-        return {"plot": copy.deepcopy(plot_store.PLOT_DEFAULTS)}
+        return {"plot": copy.deepcopy(plot_store.PLOT_DEFAULTS),
+                "rules": dict(notify.DEFAULTS)}
+
+    def get_settings_restricted_paths(self):
+        return {"never": [["rules", "token"]]}
 
     def on_settings_save(self, data):
         data = dict(data or {})
         data.pop("plot", None)  # plot settings change only through /plot/settings, which checks the ranges
+        data.pop("rules", None)  # ntfy settings change only through /rules/notify, which checks them
         return octoprint.plugin.SettingsPlugin.on_settings_save(self, data)
 
     def _plot_settings_load(self):
@@ -907,6 +967,50 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
     @staticmethod
     def _json():
         return flask.request.get_json(silent=True)
+
+    # --- rules routes: CONTROL to read, SETTINGS to change, test or see the topic -------------------------------
+    def _rules_need(self, name):
+        self._need(Permissions.SETTINGS if rules_api.PERMISSIONS[name] == "SETTINGS" else Permissions.CONTROL)
+
+    @octoprint.plugin.BlueprintPlugin.route("/rules", methods=["GET"])
+    def rules_list(self):
+        self._rules_need("list")
+        return self._reply(self._rules.list(Permissions.SETTINGS.can()))
+
+    @octoprint.plugin.BlueprintPlugin.route("/rules", methods=["POST"])
+    def rules_save(self):
+        self._rules_need("save")
+        return self._reply(self._rules.save(self._json() or {}))
+
+    @octoprint.plugin.BlueprintPlugin.route("/rules/<rid>", methods=["DELETE"])
+    def rules_delete(self, rid):
+        self._rules_need("delete")
+        return self._reply(self._rules.delete(rid))
+
+    @octoprint.plugin.BlueprintPlugin.route("/rules/<rid>/test", methods=["POST"])
+    def rules_test(self, rid):
+        self._rules_need("test")
+        return self._reply(self._rules.test(rid, bool((self._json() or {}).get("run_macros"))))
+
+    @octoprint.plugin.BlueprintPlugin.route("/rules/notify", methods=["GET"])
+    def rules_notify_get(self):
+        self._rules_need("notify_get")
+        return self._reply(self._rules.notify_get())
+
+    @octoprint.plugin.BlueprintPlugin.route("/rules/notify", methods=["POST"])
+    def rules_notify_save(self):
+        self._rules_need("notify_save")
+        return self._reply(self._rules.notify_save(self._json() or {}))
+
+    @octoprint.plugin.BlueprintPlugin.route("/rules/notify/test", methods=["POST"])
+    def rules_notify_test(self):
+        self._rules_need("notify_test")
+        return self._reply(self._rules.notify_test(self._json() or {}))
+
+    @octoprint.plugin.BlueprintPlugin.route("/rules/notify/topic", methods=["POST"])
+    def rules_notify_topic(self):
+        self._rules_need("notify_topic")
+        return self._reply(self._rules.notify_topic())
 
     @octoprint.plugin.BlueprintPlugin.route("/plot/designs", methods=["GET"])
     def plot_list(self):
@@ -1215,7 +1319,7 @@ def _history(name):
 
 
 __plugin_name__ = "Kobra UI"
-__plugin_version__ = "3.0.18"
+__plugin_version__ = "3.1.2"
 __plugin_description__ = "Full-screen console for the Kobra 2 Neo on OctoPrint + Klipper"
 __plugin_pythoncompat__ = ">=3.9,<4"
 __plugin_implementation__ = KobraUiPlugin()

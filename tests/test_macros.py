@@ -174,3 +174,13 @@ def test_default_deck_keeps_command_wrappers_out_of_the_tiles():
     assert "PARK" in tiles  # ordinary macros still placed
     d["hidden"].remove("G28")  # what the eye toggle does: validate_deck keeps the choice
     assert "G28" not in validate_deck(d)["hidden"]
+
+
+def test_calibrates_hint_is_inherited():
+    ms = {m["name"]: m for m in parse_macros({
+        "gcode_macro PID_BED": {"gcode": "PID_CALIBRATE HEATER=heater_bed TARGET=60"},
+        "gcode_macro TUNE_ALL": {"gcode": "PID_BED\nM117 done"},
+        "gcode_macro COOLDOWN": {"gcode": "TURN_OFF_HEATERS"},
+    })}
+    assert "calibrates" in ms["PID_BED"]["hints"] and "calibrates" in ms["TUNE_ALL"]["hints"]
+    assert "calibrates" not in ms["COOLDOWN"]["hints"]

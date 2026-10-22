@@ -18,7 +18,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from rules import RuleError
+try:
+    from .rules import RuleError
+except ImportError:  # run as a top-level module by the tests
+    from rules import RuleError
 
 SNAPSHOT_URL = "http://127.0.0.1:8080/?action=snapshot"
 SNAPSHOT_MAX = 2 * 1024 * 1024
@@ -27,6 +30,7 @@ SNAPSHOT_TIMEOUT = 5
 QUEUE_MAX = 50
 RATE_MAX, RATE_WINDOW = 20, 3600
 PRIORITY = {"low": "2", "normal": "3", "high": "5"}
+DEFAULTS = {"server": "https://ntfy.sh", "topic": "", "token": "", "click_url": ""}
 TOPIC_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}\Z")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
 _PLACEHOLDER = re.compile(r"\{(\w+)\}")
@@ -187,7 +191,7 @@ class ActionWorker(object):
         except NotifyError as e:
             return "failed: %s" % e
 
-    def run(self, fired):
+    def run(self, fired, record=True):
         skipped = dict(fired.skipped or [])
         results = []
         for i, a in enumerate(fired.actions or []):
@@ -207,6 +211,7 @@ class ActionWorker(object):
                 ok, err = self._run_script("TURN_OFF_HEATERS")
                 results.append("turned heaters off" if ok else "failed: %s" % (err or "TURN_OFF_HEATERS"))
         text = ", ".join(results)
-        self._set_last(fired.rule_id, self._clock(), text)
+        if record:
+            self._set_last(fired.rule_id, self._clock(), text)
         self._log.info("Rule %s: %s", fired.rule_id, text)
         return text
