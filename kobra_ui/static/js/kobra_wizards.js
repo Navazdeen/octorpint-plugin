@@ -282,6 +282,8 @@ window.KobraWizards = function (self, h) {
     self.wizPhase = ko.pureComputed(function () { var w = self.wiz(); return w ? w.phase : ""; });
     self.wizTitle = ko.pureComputed(function () { var c = cur(); return c ? c.def.title : ""; });
     self.wizOf = ko.pureComputed(function () { var c = cur(); return c ? "Step " + (c.w.step + 1) + " of " + c.def.steps.length : ""; });
+    // the step icon rings only while the step is the live one (not on the resume prompt or the final, done card)
+    self.wizLive = ko.pureComputed(function () { var c = cur(); return !!c && c.w.phase !== "resume" && !finalStep(c.def, c.w.step); });
     self.wizBars = ko.pureComputed(function () {
         var c = cur(); if (!c) return [];
         return c.def.steps.map(function (s, i) { return i < c.w.step ? "done" : i === c.w.step ? "now" : ""; });

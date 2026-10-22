@@ -950,7 +950,8 @@ html.kui-on #offline_overlay .btn:hover, html.kui-on #reloadui_overlay .btn:hove
 #kui i.im-running { animation: kui-bob .9s ease-in-out infinite; }
 #kui i.im-running.im-draw { animation-name: kui-write; animation-duration: 1.2s; }
 #kui .kchip > i.im-warn { font-size: 12px; }
-#kui .wizcard h3 > i.im-live { font-size: 9px; margin-right: 9px; vertical-align: 2px; color: var(--accent); }
+#kui h2 > i.im-running { font-size: 12px; margin-left: 6px; color: var(--accent-ink); }
+#kui .wizcard h3 > i { font-size: 9px; margin-right: 9px; vertical-align: 2px; color: var(--accent); }
 @media (prefers-reduced-motion: reduce) {
   #kui :is(.im-nudge, .im-shake, .im-spin, .im-lift, .im-gear, .im-edit, .im-draw, .im-print, .im-jog-up, .im-jog-down, .im-jog-left, .im-jog-right) i,
   #kui i:is(.im-pop, .im-warn, .im-live, .im-running) { animation-duration: .08s !important; animation-iteration-count: 1 !important; }
