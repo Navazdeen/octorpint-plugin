@@ -46,6 +46,7 @@ def test_list_has_starters_and_safe_macros_only(rig):
     assert [m for m in body["macros"] if m["name"] == "PREHEAT"][0]["heats"] is True
     assert body["notify"]["topic"] == "kobra-abcdefghijklmnopqrst" and body["notify"]["has_token"] is True
     assert "token" not in body["notify"]
+    assert body["blocked"] == ["PARK"]   # what the editor says it left out (internal macros aren't named)
 
 
 def test_list_hides_topic_without_settings(rig):

@@ -67,7 +67,10 @@ class RulesApi(object):
         info = {"configured": bool(s.get("topic")), "has_token": bool(s.get("token")), "click_url": s.get("click_url", "")}
         if can_settings:
             info.update(server=s.get("server", ""), topic=s.get("topic", ""))
-        return 200, {"rules": self.rules(), "macros": self._picker(), "notify": info}
+        macros = self._macros() or []
+        blocked = sorted(m["name"] for m in macros if not m.get("internal") and not m["name"].startswith("_")
+                         and not m.get("slicer") and rules_mod.blocked_reason(m["name"], macros))
+        return 200, {"rules": self.rules(), "macros": self._picker(), "blocked": blocked, "notify": info}
 
     def save(self, body):
         try:

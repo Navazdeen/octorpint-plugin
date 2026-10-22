@@ -781,7 +781,7 @@ $(function () {
         self.route = ko.observable("printer");
         // OctoPrint owns location.hash for its tabs, so the app routes on ?kui=<view>[&cfg=<file>]
         // (the Plot tab adds &design=<id>&rev=<n> for the workbench, kobra_plot.js)
-        var ROUTES = ["printer", "macros", "tune", "plot", "files", "mesh", "klipper", "editor"];
+        var ROUTES = ["printer", "macros", "tune", "plot", "insight", "files", "mesh", "klipper", "editor"];
         function readUrl() {
             var q = new URLSearchParams(window.location.search);
             var r = q.get("kui");
@@ -830,7 +830,8 @@ $(function () {
             if (r === "mesh") setTimeout(function () { self.drawMesh3d(true); }, 50);
             if (r === "klipper" || r === "editor") self.refreshExtras();
             if (r === "plot" && self.plotEnter) self.plotEnter();
-            document.title = { printer: "Kobra 2 Neo", macros: "Macros", tune: "Tune", plot: "Plot", files: "Files", mesh: "Bed mesh", klipper: "Klipper", editor: self.edName() }[r] + " · OctoPrint";
+            if (r === "insight" && self.insightEnter) self.insightEnter();
+            document.title = { printer: "Kobra 2 Neo", macros: "Macros", tune: "Tune", plot: "Plot", insight: "Insight", files: "Files", mesh: "Bed mesh", klipper: "Klipper", editor: self.edName() }[r] + " · OctoPrint";
         });
 
         /* ====================== files =============================== */
@@ -1863,6 +1864,7 @@ $(function () {
         self.onDataUpdaterPluginMessage = function (plugin, data) {
             if (plugin !== PLUGIN) return;
             if (data.klipper) self.applyKlipper(data.klipper);
+            if (data.rules_last && self.rulesLast) self.rulesLast(data.rules_last);
             if (data.console) self.addConsole(data.console);
             if (data.run) finishRun(data.run);
             if (data.notice) self.toast(String(data.notice.title || ""), data.notice.kind || "bad", String(data.notice.text || ""));
@@ -1912,6 +1914,7 @@ $(function () {
         if (window.KobraPlotBench) window.KobraPlotBench(self, { PLUGIN: PLUGIN, store: store, esc: esc, num: num, k: k, schedulePack: schedulePack });
         // drawing: Draw, progress, Pause / Stop, the result and the history (kobra_plot_draw.js)
         if (window.KobraPlotDraw) window.KobraPlotDraw(self, { PLUGIN: PLUGIN, store: store, esc: esc, num: num, k: k, schedulePack: schedulePack });
+        if (window.KobraRules) window.KobraRules(self, { PLUGIN: PLUGIN, store: store, esc: esc });
     }
 
     OCTOPRINT_VIEWMODELS.push({

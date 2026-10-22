@@ -167,6 +167,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
       <a class="im-nudge" href="?kui=macros" data-bind="click: nav, attr: { 'aria-current': route() === 'macros' ? 'page' : null }"><i class="fa-solid fa-table-cells-large"></i>Macros</a>
       <a class="im-nudge" href="?kui=tune" data-bind="click: nav, attr: { 'aria-current': route() === 'tune' ? 'page' : null }"><i class="fa-solid fa-sliders"></i>Tune</a>
       <a class="im-nudge" href="?kui=plot" data-bind="click: nav, attr: { 'aria-current': route() === 'plot' ? 'page' : null }"><i class="fa-solid fa-pen-nib"></i>Plot</a>
+      <a class="im-nudge" href="?kui=insight" data-bind="click: nav, attr: { 'aria-current': route() === 'insight' ? 'page' : null }"><i class="fa-solid fa-chart-line"></i>Insight</a>
       <a class="im-nudge" href="?kui=files" data-bind="click: nav, attr: { 'aria-current': route() === 'files' ? 'page' : null }"><i class="fa-regular fa-folder-open"></i>Files</a>
       <a class="im-nudge" href="?kui=mesh" data-bind="click: nav, attr: { 'aria-current': route() === 'mesh' ? 'page' : null }"><i class="fa-solid fa-chart-area"></i>Mesh</a>
       <a class="im-nudge" href="?kui=klipper" data-bind="click: nav, attr: { 'aria-current': (route() === 'klipper' || route() === 'editor') ? 'page' : null }"><i class="fa-solid fa-microchip"></i>Klipper</a>
@@ -1077,6 +1078,73 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
               </aside>
             </div>
           </div>
+        </div>
+      </section>
+
+      <!-- ================= INSIGHT (rules: kobra_rules.js) ================= -->
+      <section id="kui-insight" data-bind="visible: route() === 'insight'" aria-labelledby="kui-h1-insight">
+        <header class="top kr-top"><h1 id="kui-h1-insight">Insight</h1>
+          <span class="kr-finding"><b data-bind="text: rulesOn() + (rulesOn() === 1 ? ' rule on' : ' rules on')"></b><!-- ko if: rulesLastSent() --> · last sent <span data-bind="text: rulesLastSent()"></span><!-- /ko --></span>
+          <div class="right" data-bind="template: { name: 'kui-topright' }"></div>
+        </header>
+        <div class="kr-tabs">
+          <button type="button" class="on" aria-pressed="true"><i class="kr-ico fa-solid fa-bolt" aria-hidden="true"></i>Rules</button>
+          <button type="button" disabled><i class="kr-ico fa-solid fa-chart-area" aria-hidden="true"></i>Charts <span class="kr-later">later</span></button>
+          <button type="button" disabled><i class="kr-ico fa-solid fa-clock-rotate-left" aria-hidden="true"></i>History <span class="kr-later">later</span></button>
+        </div>
+        <section class="kr-ntfy" id="kui-ntfy" aria-label="Phone notifications">
+          <div class="kr-nhead">
+            <h2><i class="kr-ico fa-solid fa-mobile-screen-button" aria-hidden="true"></i>Phone notifications</h2>
+            <span class="kr-sum" id="kui-ntfy-sum"></span>
+            <div class="kr-tools">
+              <span class="kr-result" id="kui-ntfy-result" hidden></span>
+              <label class="kr-check"><input type="checkbox" id="kui-ntfy-snap" checked><i class="kr-ico fa-solid fa-camera" aria-hidden="true"></i>Snapshot</label>
+              <button type="button" class="kb sm" id="kui-ntfy-test"><i class="kr-ico fa-solid fa-paper-plane" aria-hidden="true"></i>Send test</button>
+              <button type="button" class="kb sm kr-icon" id="kui-ntfy-fold" aria-expanded="false" aria-controls="kui-ntfy-body" aria-label="Notification settings"><i class="kr-ico fa-solid fa-chevron-down" aria-hidden="true"></i></button>
+            </div>
+          </div>
+          <div class="kr-nbody" id="kui-ntfy-body" hidden>
+            <div class="kr-qr"><canvas id="kui-ntfy-qr" width="29" height="29" aria-label="QR code for the topic address"></canvas></div>
+            <div class="kr-ncol">
+              <div class="kr-f"><label for="kui-ntfy-topic">Topic</label>
+                <div class="kr-inrow"><input class="kr-in mono" id="kui-ntfy-topic" spellcheck="false" autocomplete="off">
+                  <button type="button" class="kb sm kr-icon" id="kui-ntfy-copy" aria-label="Copy the topic address"><i class="kr-ico fa-regular fa-copy" aria-hidden="true"></i></button>
+                  <button type="button" class="kb sm kr-icon" id="kui-ntfy-newtopic" aria-label="New topic"><i class="kr-ico fa-solid fa-rotate" aria-hidden="true"></i></button></div>
+                <span class="kr-h">Open the ntfy app, tap +, and scan the code or paste this topic. Anyone who knows it can read your notifications.</span></div>
+              <div class="kr-f"><label for="kui-ntfy-server">Server</label><input class="kr-in mono" id="kui-ntfy-server" spellcheck="false"></div>
+            </div>
+            <div class="kr-ncol">
+              <div class="kr-f"><label for="kui-ntfy-token">Access token <span class="kr-h">(optional)</span></label><input class="kr-in mono" id="kui-ntfy-token" type="password" autocomplete="off"></div>
+              <div class="kr-f"><label for="kui-ntfy-click">Tapping a notification opens</label><input class="kr-in mono" id="kui-ntfy-click" spellcheck="false"></div>
+              <div class="kr-f"><button type="button" class="kb sm" id="kui-ntfy-save"><i class="kr-ico fa-solid fa-check" aria-hidden="true"></i>Save settings</button></div>
+            </div>
+          </div>
+        </section>
+        <div class="kr-work">
+          <section class="kr-listcard" id="kui-rules-listcard" aria-labelledby="kui-rules-h">
+            <div class="kr-lhead"><h2 id="kui-rules-h">Rules</h2><span class="kr-count" id="kui-rules-count"></span>
+              <div class="kr-tools"><button type="button" class="kb sm" id="kui-rule-new2"><i class="kr-ico fa-solid fa-plus" aria-hidden="true"></i>New rule</button></div></div>
+            <div class="kr-list" id="kui-rules-list"></div>
+          </section>
+          <section class="kr-editor" id="kui-rules-editor" aria-label="Rule editor">
+            <div class="kr-ehead">
+              <button type="button" class="kb sm kr-icon kr-back" id="kui-rule-back" aria-label="Back to rules"><i class="kr-ico fa-solid fa-arrow-left" aria-hidden="true"></i></button>
+              <input class="kr-title" id="kui-rule-name" aria-label="Rule name" maxlength="60">
+              <div class="kr-tools">
+                <button type="button" class="kb sm kr-icon" id="kui-rule-dup" aria-label="Duplicate"><i class="kr-ico fa-regular fa-clone" aria-hidden="true"></i></button>
+                <button type="button" class="kb sm kr-icon danger" id="kui-rule-del" aria-label="Delete"><i class="kr-ico fa-regular fa-trash-can" aria-hidden="true"></i></button>
+              </div>
+            </div>
+            <div class="kr-ebody" id="kui-rules-editor-body"></div>
+            <div class="kr-efoot">
+              <div class="kr-status" id="kui-rule-status" role="status"></div>
+              <div class="kr-frow">
+                <label class="kr-check"><input type="checkbox" id="kui-rule-runmac">also run the macro</label>
+                <button type="button" class="kb kr-grow" id="kui-rule-test"><i class="kr-ico fa-solid fa-flask" aria-hidden="true"></i>Test now</button>
+                <button type="button" class="kb primary kr-grow" id="kui-rule-save"><i class="kr-ico fa-solid fa-check" aria-hidden="true"></i>Save</button>
+              </div>
+            </div>
+          </section>
         </div>
       </section>
 
