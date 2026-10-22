@@ -1332,6 +1332,7 @@ $(function () {
                 if (self.diffVisible()) { self.diffVisible(false); return false; }
                 if (self.offsetVisible()) { self.offsetVisible(false); return false; }
                 if (self.plotUp && self.plotUp()) { self.plotUpCancel(); return false; }
+                if (self.plotDrawerOpen && self.plotDrawerOpen()) { self.plotDrawerOpen(false); return false; }
                 if (self.openMenu()) { self.openMenu(null); return false; }
             }
             if (e.key === "Escape" && self.dockOpen()) { self.dockOpen(false); $("#kui-cmd").trigger("blur"); return false; }
@@ -1879,6 +1880,8 @@ $(function () {
         if (window.KobraWizards) window.KobraWizards(self, { PLUGIN: PLUGIN, store: store, esc: esc, num: num, k: k, schedulePack: schedulePack });
         // PCB pen plotter (Library, workbench) lives in kobra_plot.js
         if (window.KobraPlot) window.KobraPlot(self, { PLUGIN: PLUGIN, store: store, esc: esc, num: num, k: k, schedulePack: schedulePack });
+        // its workbench (placement, touch-off, frame, settings drawer, calibration) lives in kobra_plot_bench.js
+        if (window.KobraPlotBench) window.KobraPlotBench(self, { PLUGIN: PLUGIN, store: store, esc: esc, num: num, k: k, schedulePack: schedulePack });
     }
 
     OCTOPRINT_VIEWMODELS.push({

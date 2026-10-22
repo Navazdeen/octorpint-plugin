@@ -1,10 +1,13 @@
 // Runs from ~/kobra-printer/tools/shot (needs its .session.json login and playwright install; libs/ for LD_LIBRARY_PATH):
 //   cd ~/kobra-printer/tools/shot && LD_LIBRARY_PATH=$PWD/libs/root/usr/lib/x86_64-linux-gnu node plot.js
 // The repo copy (tests/live_plot.js) is a mirror of ~/kobra-printer/tools/shot/plot.js.
-// Plot tab checks (Task 8: Library) against the deployed plugin. Harmless only: every non-GET under /api/ and
-// /plugin/kobra_ui/ is intercepted by the safety net below and never reaches the printer or the plugin. The plot library
-// itself is faked in the browser (designs, revisions, files, previews, history pictures), so nothing is stored on the Cubie.
+// Plot tab checks (Task 8: Library "L", Task 9: workbench "W") against the deployed plugin. Harmless only: every non-GET
+// under /api/ and /plugin/kobra_ui/ is intercepted by the safety net below and never reaches the printer or the plugin. The
+// plot library itself is faked in the browser (designs, revisions, files, previews, history pictures, settings), so nothing
+// is stored on the Cubie. The workbench checks also replace vm.gcode with a recorder and keep Klipper's pushes out of the
+// page (sim() decides homing, position, pen flag and heaters), so no G28, probe, jog, frame or cross reaches the printer.
 //   node plot.js            the checks
+//   node plot.js bench      only the workbench checks (Task 9)
 //   node plot.js shots      Library screenshots at the four sizes next to the reference (~/kobra-printer/shots/)
 // Sample boards from ~/kobra-printer/samples/ are only used for "shots", served from here; they are never uploaded.
 const { chromium } = require("playwright"); const fs = require("fs"); const path = require("path");
@@ -67,20 +70,42 @@ function multipart(req) {
   });
   return out;
 }
-let UPLOAD_PROPOSAL = null;
+let UPLOAD_PROPOSAL = null, SETTINGS = null;
+// /plot/settings: the real GET once (defaults and ranges), then a copy held here; posts are checked against its ranges
+function settingsFake(route, req, json) {
+  const method = req.method();
+  if (method === "GET") {
+    if (SETTINGS) return json(200, SETTINGS);
+    return route.fetch().then(r => r.json()).then(j => {
+      SETTINGS = j; SETTINGS.settings = Object.assign({}, j.defaults, { penOffset: null, penUsedM: 41, penLifeM: 100 });   // known state: defaults, not calibrated
+      return json(200, SETTINGS);
+    });
+  }
+  const ch = (JSON.parse(req.postData() || "{}").settings) || {};
+  for (const k of Object.keys(ch)) {
+    const lim = SETTINGS.limits[k], v = ch[k];
+    if (!lim) return json(400, { error: k + " is not a plot setting." });
+    const nums = lim.pair ? (v === null && lim.nullable ? [] : v) : [v];
+    if (lim.min !== undefined && !nums.every(x => typeof x === "number" && x >= lim.min && x <= lim.max)) return json(400, { error: k + " must be between " + lim.min + " and " + lim.max + "." });
+  }
+  delete ch.penUsedM; Object.assign(SETTINGS.settings, ch);
+  return json(200, { settings: SETTINGS.settings });
+}
 function plotFake(route, req) {
   const url = new URL(req.url()), p = url.pathname.replace(/^.*\/plugin\/kobra_ui\/plot/, ""), method = req.method();
   const json = (status, body) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
   let m;
-  if (p === "/settings" && method === "GET") return route.continue();   // the real settings (read only)
   if (method !== "GET") PLOT_CALLS.push(method + " " + p + " " + (/upload$/.test(p) ? JSON.stringify(multipart(req)) : (req.postData() || "").slice(0, 300)));
+  if (p === "/settings") return settingsFake(route, req, json);
+  if (p === "/pen/new" && method === "POST") { if (SETTINGS) SETTINGS.settings.penUsedM = 0; return json(200, { penUsedM: 0 }); }
+  if (p === "/pen" && method === "POST") return json(200, { mounted: JSON.parse(req.postData() || "{}").mounted });
   if (p === "/designs" && method === "GET") return json(200, { designs: Object.values(FAKE).map(summary) });
   if ((m = /^\/designs\/([^/]+)$/.exec(p))) {
     const d = FAKE[m[1]]; if (!d) return json(404, { error: "Not found." });
     if (method === "GET") return json(200, d);
     if (method === "DELETE") { delete FAKE[m[1]]; return json(200, { deleted: m[1] }); }
     const body = JSON.parse(req.postData() || "{}");
-    if (body.name !== undefined) d.name = body.name; if (body.notes !== undefined) d.notes = body.notes;
+    if (body.name !== undefined) d.name = body.name; if (body.notes !== undefined) d.notes = body.notes; if (body.settings !== undefined) d.settings = body.settings;
     return json(200, d);
   }
   if ((m = /^\/designs\/([^/]+)\/duplicate$/.exec(p))) {
@@ -369,6 +394,246 @@ async function checks(b) {
   await ph.context().close();
 }
 
+/* ------------------------------ workbench (Task 9) ------------------------------ */
+// The workbench sends real G-code (G28, BED_MESH_CALIBRATE, jogs, frame, the calibration cross). Here none of it leaves the
+// page: vm.gcode is replaced by a recorder that answers "ok", Klipper's pushes are kept out (sim() alone decides what the page
+// sees: homing, position, pen flag, heaters), and the safety net above still fakes every non-GET.
+const BASE = { webhooks: { state: "ready", state_message: "Printer is ready" }, toolhead: { homed_axes: "" },
+  gcode_move: { gcode_position: [100, 100, 10, 0], homing_origin: [0, 0, 0, 0] }, save_variables: { variables: { plot_pen: 0 } },
+  print_stats: { state: "standby", filename: "" }, extruder: { target: 0, temperature: 24 }, heater_bed: { target: 0, temperature: 24 },
+  virtual_sdcard: { progress: 0, is_active: false, file_path: null }, bed_mesh: { probed_matrix: [[0, 0], [0, 0]] } };
+const sim = (p, d) => p.evaluate(`(function (v, d) { v._simW = true; try { v.applyKlipper({ connected: true, delta: d }); } finally { v._simW = false; } })(${VM}, ${JSON.stringify(d)})`);
+const GC = p => p.evaluate(`(function (v) { var c = (v._gc || []).slice(); v._gc = []; return c; })(${VM})`);
+async function benchPage(b, w, h, opts) {
+  SETTINGS = null;
+  const p = await open(b, w, h, "printer", opts);
+  await p.evaluate(`(function (v) {
+    v._akW = v.applyKlipper; v.applyKlipper = function (m) { if (v._simW) return v._akW.call(v, m); };
+    var cd = v.fromCurrentData; v._simFlags = { operational: true, ready: true };
+    v.fromCurrentData = function (d) { if (d && d.state) d = Object.assign({}, d, { state: Object.assign({}, d.state, { flags: v._simFlags }) }); return cd.call(v, d); };
+    v.flags(v._simFlags);
+    v._gc = []; v.gcode = function (cmd, after) { v._gc.push(cmd); if (after) setTimeout(function () { after(true); }, 30); };
+  })(${VM})`);
+  await sim(p, BASE);
+  return p;
+}
+async function openBench(p, id, rev) {
+  await p.evaluate(`${VM}.plotOpen(${JSON.stringify(id)}, ${rev})`);
+  await p.waitForFunction(`(function (v) { return !!(v.plotPlan && v.plotPlan()); })(${VM})`, null, { timeout: 30000 }).catch(() => {});
+  await p.waitForTimeout(500);
+}
+const bstate = p => p.evaluate(`(function (v) { var q = function (s) { return document.querySelector(s); };
+  return { step: v.plotStep && v.plotStep(), block: v.plotBlock && v.plotBlock(), job: v.plotJob && v.plotJob(),
+    steps: [...document.querySelectorAll("#kui-plot-steps .kp-step")].map(function (s) { return s.dataset.step + ":" + (s.classList.contains("done") ? "done" : s.classList.contains("now") ? "now" : "later") + ":" + ((s.querySelector(".kp-r") || {}).textContent || "").trim(); }),
+    why: (q("#kui-plot-why") || {}).textContent, drawOff: !!(q("#kui-plot-draw") || {}).disabled, frameOff: !!(q("#kui-plot-frame") || {}).disabled,
+    readout: ((q("#kui-plot-steps .kp-step.now .kp-readout") || {}).textContent || "").replace(/\\s+/g, " ").trim() }; })(${VM})`);
+const setField = async (p, id, v) => { await p.fill(id, String(v)); await p.press(id, "Enter"); await p.waitForTimeout(400); };
+const zOf = l => { const m = /\bZ(-?[\d.]+)/.exec(l); return m ? parseFloat(m[1]) : null; };
+
+async function bench(b) {
+  await seedLibrary();
+  const p = await benchPage(b, 1600, 900);
+  ok("W safety net active", await p.evaluate(() => fetch(BASEURL + "plugin/kobra_ui/__netcheck", { method: "POST", headers: { "Content-Type": "application/json", "X-Api-Key": UI_API_KEY }, body: "{}" }).then(r => r.status)) === 200 && /__netcheck/.test(BLOCKED.splice(0).join()));
+  await openBench(p, "motor-driver-a1b2", 1); calls();
+  const s0 = await bstate(p);
+  ok("W opens on the workbench (plan, steps 1-7, step 1 current)", !!s0.job && s0.step === 1 && s0.steps.length === 7 && /^1:now/.test(s0.steps[0]) && /^7:later/.test(s0.steps[6])
+    && await p.evaluate(() => !!document.querySelector("#kui-plot-work .kp-board svg") && document.querySelector("#kui-plot-lib").offsetParent === null), s0);
+
+  // ---------------- W steps: 1 -> 6 ----------------
+  const steps = {};
+  await p.click("#kui-plot-home"); await p.waitForTimeout(300); steps.home = await GC(p);
+  await sim(p, { toolhead: { homed_axes: "xyz" } }); await p.waitForTimeout(300); steps.s1 = await bstate(p);
+  const plan = await p.evaluate(`${VM}.plotPlan().bounds`);
+  await p.click("#kui-plot-probe"); await p.waitForTimeout(300); steps.probe = await GC(p);
+  await sim(p, { bed_mesh: { probed_matrix: [[0.10, 0.20, 0.15], [0.31, 0.05, 0.12]] } }); await p.waitForTimeout(400); steps.s2 = await bstate(p);
+  await p.click("#kui-plot-mount"); await p.waitForTimeout(400); steps.mount = calls();
+  await sim(p, { save_variables: { variables: { plot_pen: 1 } } }); await p.waitForTimeout(300); steps.s3 = await bstate(p);
+  // the pen offset (drawer) and a jog to the plate corner
+  await p.click("#kui-plot-gear"); await p.waitForTimeout(400);
+  await setField(p, "#kui-plot-set-offx", "28"); await setField(p, "#kui-plot-set-offy", "-4.5"); steps.offset = calls();
+  await p.click("#kui-plot-drawer-close"); await p.waitForTimeout(400);
+  await p.click('#kui-plot-steps .kp-stepsz button[data-size="10"]'); await p.click('#kui-plot-steps .kp-pad button[data-jog="x+"]'); await p.waitForTimeout(200);
+  await p.click('#kui-plot-steps .kp-stepsz button[data-size="0.1"]'); await p.click('#kui-plot-steps .kp-pad button[data-jog="y-"]'); await p.waitForTimeout(200); steps.jog = await GC(p);
+  await sim(p, { gcode_move: { gcode_position: [14, 36, 10, 0] } }); await p.waitForTimeout(300); steps.s4a = await bstate(p);
+  await p.click("#kui-plot-setorigin"); await p.waitForTimeout(400); steps.s4 = await bstate(p); calls();
+  await p.click('#kui-plot-steps .kp-pad button[data-jog="z-"]'); await p.waitForTimeout(200); steps.zjog = await GC(p);
+  await sim(p, { gcode_move: { gcode_position: [14, 36, 1.2, 0] } }); await p.waitForTimeout(300);
+  await p.click("#kui-plot-setz"); await p.waitForTimeout(400); steps.s5 = await bstate(p);
+  await p.click("#kui-plot-frame"); await p.waitForTimeout(500); steps.frame = await GC(p); steps.s6 = await bstate(p);
+  const fr = (steps.frame[0] || "").split("\n"), fz = fr.map(zOf).filter(z => z !== null), touch = 1.2, lift = 2;
+  const box = [Math.max(14, 42 + 3), Math.max(11, 31.5 + 3), Math.min(210, 42 + 3 + plan[2]), Math.min(215, 31.5 + 3 + plan[3])].map(v => v.toFixed(1));
+  // the probe box is planned from the pen position at the time (no origin yet: the pen at 100, 100 with no offset)
+  const pbox = [103, 103, 103 + plan[2], 103 + plan[3]].map(v => Math.min(v, 210).toFixed(1));
+  ok("W steps (each step's button sends or posts the right thing, results shown)", steps.home.join() === "G28" && /^1:done/.test(steps.s1.steps[0]) && steps.s1.step === 2
+    && steps.probe.length === 1 && steps.probe[0] === "BED_MESH_CALIBRATE MESH_MIN=" + pbox[0] + "," + pbox[1] + " MESH_MAX=" + pbox[2] + "," + pbox[3] + " PROBE_COUNT=5,5"
+    && /^2:done:0\.26 mm$/.test(steps.s2.steps[1]) && steps.s2.step === 3
+    && steps.mount.length === 1 && steps.mount[0] === 'POST /pen {"mounted":true}' && /^3:done/.test(steps.s3.steps[2]) && steps.s3.step === 4
+    && steps.offset.length === 1 && steps.offset[0] === 'POST /settings {"settings":{"penOffset":[28,-4.5]}}'
+    && steps.jog.length === 2 && /^G91\nG0 X10 F\d+\nG90$/.test(steps.jog[0]) && /^G91\nG0 Y-0\.1 F\d+\nG90$/.test(steps.jog[1])
+    && /pen X 42\.0 Y 31\.5/.test(steps.s4a.readout) && JSON.stringify(steps.s4.job.origin) === "[42,31.5]" && /^4:done:X 42 Y 31\.5$/.test(steps.s4.steps[3]) && steps.s4.step === 5
+    && steps.zjog.length === 1 && /^G91\nG0 Z-0\.1 F480\nG90$/.test(steps.zjog[0])
+    && steps.s5.job.touchZ === 1.2 && /^5:done:Z 1\.20$/.test(steps.s5.steps[4]) && steps.s5.step === 6
+    && steps.frame.length === 1 && fr[0] === "; KOBRA_PLOT v1 frame" && fz.length >= 1 && fz.every(z => z >= touch + lift - 0.001) && fr.filter(l => /^G[01] X/.test(l)).length === 5
+    && steps.s6.step === 7 && /^6:done/.test(steps.s6.steps[5]) && steps.s6.block === "" && !steps.s6.drawOff && !steps.s6.frameOff, Object.assign({ box, pbox }, steps));
+  // the generator Task 10 uses: the same job, a full file, Z never below touch - press, no E words
+  const gen = await p.evaluate(`(function (v) { try { var g = v.plotGenerate(); return { head: g.text.split("\\n").slice(0, 2), zmin: Math.min.apply(null, g.text.split("\\n").filter(function (l) { return /^G1 Z/.test(l); }).map(function (l) { return parseFloat(/Z(-?[\\d.]+)/.exec(l)[1]); })), e: /\\sE-?\\d/.test(g.text), est: g.estSeconds > 0 }; } catch (e) { return { err: String(e && (e.message || e.code) || e) }; } })(${VM})`);
+  ok("W plotGenerate (header, Z floor, no E)", gen.head && gen.head[0] === "; KOBRA_PLOT v1" && Math.abs(gen.zmin - 0.7) < 1e-6 && !gen.e && gen.est, gen);
+
+  // ---------------- W pen guard ----------------
+  await sim(p, { toolhead: { homed_axes: "" } }); await p.waitForTimeout(300);
+  const g1 = await p.evaluate(() => ({ off: document.querySelector("#kui-plot-home").disabled, why: (document.querySelector("#kui-plot-home-why") || {}).textContent || "" }));
+  await p.click("#kui-plot-home", { force: true }).catch(() => {}); await p.evaluate(`${VM}.plotHome()`); await p.waitForTimeout(200); const g2 = await GC(p);
+  ok("W pen guard (pen mounted: Home disabled, says take the pen off, sends no G28)", g1.off && /Take the pen off first/.test(g1.why) && g2.length === 0, { g1, g2 });
+  await sim(p, { toolhead: { homed_axes: "xyz" } }); await p.waitForTimeout(200);
+
+  // ---------------- W Draw disabled with the reason ----------------
+  const reasons = [];
+  const why = async (label, apply, undo) => { await apply(); await p.waitForTimeout(300); const s = await bstate(p); reasons.push({ label, why: (s.why || "").trim(), block: s.block, off: s.drawOff }); await undo(); await p.waitForTimeout(200); };
+  const vmSet = code => () => p.evaluate(`(function (v) { ${code} })(${VM})`);
+  await why("Klipper is shutdown", () => sim(p, { webhooks: { state: "shutdown" } }), () => sim(p, { webhooks: { state: "ready" } }));
+  await why("A print or plot is running", () => sim(p, { print_stats: { state: "printing", filename: "plot/x-r1-top.gcode" } }), () => sim(p, { print_stats: { state: "standby", filename: "" } }));
+  await why("Home first (with the pen off)", () => sim(p, { toolhead: { homed_axes: "xy" } }), () => sim(p, { toolhead: { homed_axes: "xyz" } }));
+  await why("Mount the pen and confirm it", () => sim(p, { save_variables: { variables: { plot_pen: 0 } } }), () => sim(p, { save_variables: { variables: { plot_pen: 1 } } }));
+  await why("Calibrate the pen offset", vmSet("v._po = v.plotSettings(); var s = JSON.parse(JSON.stringify(v._po)); s.settings.penOffset = null; v.plotSettings(s);"), vmSet("v.plotSettings(v._po);"));
+  await why("Set the origin", vmSet("v._or = v.plotOrigin(); v.plotOrigin(null);"), vmSet("v.plotOrigin(v._or);"));
+  await why("Set the pen Z", vmSet("v._tz = v.plotTouchZ(); v.plotTouchZ(null);"), vmSet("v.plotTouchZ(v._tz);"));
+  await why("Turn the hotend and bed off", () => sim(p, { extruder: { target: 200 } }), () => sim(p, { extruder: { target: 0 } }));
+  await why("Turn the hotend and bed off", () => sim(p, { heater_bed: { target: 60 } }), () => sim(p, { heater_bed: { target: 0 } }));
+  await why("Board is off the plate", vmSet("v._pl = v.plotSettings(); var s = JSON.parse(JSON.stringify(v._pl)); s.settings.plate = [20, 20]; v.plotSettings(s);"), vmSet("v.plotSettings(v._pl);"));
+  await why("Out of reach at X max: move the origin", vmSet("v._or = v.plotOrigin(); v.plotOrigin([240, 50]);"), vmSet("v.plotOrigin(v._or);"));
+  await why("Out of reach at Y min: move the origin", vmSet("v._or = v.plotOrigin(); v.plotOrigin([42, -12]);"), vmSet("v.plotOrigin(v._or);"));
+  const back = await bstate(p);
+  ok("W Draw disabled with the reason (each reason by simulation)", reasons.every(r => r.off && r.why === r.label && r.block === r.label) && back.block === "" && !back.drawOff, reasons);
+
+  // ---------------- W settings drawer ----------------
+  calls(); await p.click("#kui-plot-gear"); await p.waitForTimeout(500);
+  const dr = await p.evaluate(() => { const d = document.getElementById("kui-plot-drawer"), r = d.getBoundingClientRect(), pn = document.getElementById("kui-plot-bench").getBoundingClientRect();
+    const val = id => (document.getElementById(id) || {}).value;
+    return { open: d.classList.contains("open"), over: Math.abs(r.left - pn.left) < 2 && Math.abs(r.width - pn.width) < 2, vis: getComputedStyle(d).visibility,
+      vals: ["tip", "overlap", "offx", "offy", "drawSpeed", "travelSpeed", "press", "lift", "dwellMs", "zSpeed", "passes", "holeMin", "plateW", "plateH"].map(k => k + "=" + val("kui-plot-set-" + k)),
+      fill: [...document.querySelectorAll("#kui-plot-set-fill button")].map(b => b.dataset.fill + ":" + b.getAttribute("aria-pressed")), mirror: (document.getElementById("kui-plot-set-mirror") || {}).checked,
+      life: (document.getElementById("kui-plot-life") || {}).textContent, meter: (document.querySelector("#kui-plot-meter i") || { style: {} }).style.width,
+      groups: [...d.querySelectorAll(".kp-grp h3")].map(h => h.textContent.trim()) }; });
+  await setField(p, "#kui-plot-set-tip", "5"); const bad = await p.evaluate(() => ({ err: ((document.querySelector("#kui-plot-set-tip").closest(".kp-f") || document).querySelector(".kp-ferr") || {}).textContent || "" })); bad.calls = calls();
+  await setField(p, "#kui-plot-set-tip", "0.5"); const good = calls(), chg = await p.evaluate(() => document.querySelector("#kui-plot-set-tip").closest(".kp-inp").classList.contains("chg"));
+  await setField(p, "#kui-plot-set-passes", "1"); const pass = calls();
+  await p.click("#kui-plot-defaults"); await p.waitForTimeout(300);
+  const cv = await p.evaluate(`(function (v) { return { vis: v.confirmVisible(), title: v.confirmTitle(), errs: document.querySelectorAll("#kui .kmodalwrap").length }; })(${VM})`);
+  await p.click('#kui .kmodalwrap:visible button.kb.primary', { timeout: 3000 }).catch(e => ok("W defaults confirm shows", false, cv)); await p.waitForTimeout(800);
+  const defs = calls(), tipAfter = await p.inputValue("#kui-plot-set-tip");
+  await p.click("#kui-plot-drawer-close"); await p.waitForTimeout(500);
+  const closed = await p.evaluate(() => { const d = document.getElementById("kui-plot-drawer"); return !d.classList.contains("open") && getComputedStyle(d).visibility === "hidden"; });
+  await p.click("#kui-plot-gear"); await p.waitForTimeout(400); await p.keyboard.press("Escape"); await p.waitForTimeout(500);
+  const escClosed = await p.evaluate(() => !document.getElementById("kui-plot-drawer").classList.contains("open"));
+  ok("W settings drawer (opens over the panel, all fields, out-of-range refused inline, Defaults, closes)", dr.open && dr.over && dr.vis === "visible"
+    && dr.vals.join() === "tip=0.40,overlap=25,offx=+28.0,offy=\u22124.5,drawSpeed=20,travelSpeed=120,press=0.5,lift=2.0,dwellMs=80,zSpeed=8,passes=2,holeMin=0.6,plateW=70,plateH=100"
+    && dr.fill.join() === "hatch:true,rings:false" && dr.mirror === true && /41 m drawn of about 100 m/.test(dr.life || "") && dr.meter === "41%" && dr.groups.join() === "Pen,Motion,Fill,This pen"
+    && /0\.1.*2/.test(bad.err) && bad.calls.length === 0 && good.length === 1 && good[0] === 'POST /settings {"settings":{"tip":0.5}}' && chg
+    && pass.length === 1 && /^POST \/designs\/motor-driver-a1b2 \{"settings":\{.*"passes":1/.test(pass[0])
+    && defs.some(c => /^POST \/settings \{"settings":\{.*"tip":0.4/.test(c) && !/penOffset/.test(c)) && defs.some(c => /^POST \/designs\/motor-driver-a1b2 \{"settings":\{/.test(c) && !/passes/.test(c)) && tipAfter === "0.40"
+    && closed && escClosed, { dr, bad, good, chg, pass, defs, tipAfter, closed, escClosed });
+
+  // ---------------- W calibrate ----------------
+  await p.click("#kui-plot-gear"); await p.waitForTimeout(400); await GC(p); calls();
+  await p.click("#kui-plot-calib"); await p.waitForTimeout(400);
+  const before = await GC(p), conf = await p.evaluate(() => { const w = [...document.querySelectorAll("#kui .kmodalwrap")].find(e => getComputedStyle(e).display !== "none"); return w ? w.textContent.replace(/\s+/g, " ") : null; });
+  await p.click('#kui .kmodalwrap:visible button.kb.primary'); await p.waitForTimeout(500);
+  const cross = await GC(p), cl = (cross[0] || "").split("\n"), cz = cl.map(zOf).filter(z => z !== null);
+  const cx = 42 + 35 - 28, cy = 31.5 + 50 + 4.5, xs = cl.filter(l => /^G[01] X/.test(l)).map(l => [parseFloat(/X(-?[\d.]+)/.exec(l)[1]), parseFloat(/Y(-?[\d.]+)/.exec(l)[1])]);
+  const inputs = await p.evaluate(() => !!document.getElementById("kui-plot-cal-dx") && document.getElementById("kui-plot-cal-dx").offsetParent !== null);
+  await p.fill("#kui-plot-cal-dx", "1.5"); await p.fill("#kui-plot-cal-dy", "-0.5"); await p.click("#kui-plot-cal-save"); await p.waitForTimeout(500); const saved = calls();
+  // a press deeper than the 1 mm floor: the cross is refused, nothing is sent
+  await p.evaluate(`(function (v) { var s = JSON.parse(JSON.stringify(v.plotSettings())); s.settings.press = 1.2; v.plotSettings(s); })(${VM})`); await p.waitForTimeout(300);
+  const floor = await p.evaluate(() => ({ off: document.getElementById("kui-plot-calib").disabled, why: (document.getElementById("kui-plot-calib-why") || {}).textContent || "" }));
+  await p.evaluate(`${VM}.plotCalibrate()`); await p.waitForTimeout(300); const none = await GC(p);
+  await p.evaluate(`(function (v) { var s = JSON.parse(JSON.stringify(v.plotSettings())); s.settings.press = 0.5; v.plotSettings(s); })(${VM})`);
+  await p.click("#kui-plot-drawer-close"); await p.waitForTimeout(300);
+  ok("W calibrate (confirm first, 10 mm cross at the plate centre, Z floor, offset saved)", before.length === 0 && /cross/i.test(conf || "") && cross.length === 1
+    && cz.every(z => z >= touch - 1 - 1e-9) && Math.min(...cz) === 0.7 && Math.max(...cz) === 3.2
+    && xs.some(q => Math.abs(q[0] - (cx - 5)) < 1e-6 && Math.abs(q[1] - cy) < 1e-6) && xs.some(q => Math.abs(q[0] - (cx + 5)) < 1e-6) && xs.some(q => Math.abs(q[1] - (cy + 5)) < 1e-6 && Math.abs(q[0] - cx) < 1e-6)
+    && inputs && saved.length === 1 && saved[0] === 'POST /settings {"settings":{"penOffset":[29.5,-5]}}' && floor.off && /1 mm/.test(floor.why) && none.length === 0,
+    { before, conf, cross: cl, saved, floor, none });
+
+  // ---------------- W motion ----------------
+  await p.evaluate(`${VM}.plotOrigin(null)`); await p.waitForTimeout(300);   // back on step 4: Set origin beats
+  const anim = sel => p.evaluate(s => { const e = document.querySelector(s); return e ? getComputedStyle(e).animationName : "missing"; }, sel);
+  const mo = { beat: await anim("#kui-plot-setorigin i"), ring: await anim("#kui-plot-work circle.kp-penring") };
+  const icons = await p.evaluate(() => { const all = [...document.querySelectorAll("#kui-plot-work .kp-icon, #kui-plot-work .kp-pad button")];
+    return { n: all.length, bad: all.filter(e => !e.querySelector("i[class*='fa-']") || e.textContent.trim() !== "" || !e.getAttribute("aria-label")).map(e => e.outerHTML.slice(0, 120)),
+      glyphs: [...document.querySelectorAll("#kui-plot-work *")].filter(e => e.children.length === 0 && /^[←-⇿⌀-➿⬀-⯿\u{1F300}-\u{1FAFF}✓✔✕✖×+−]$/u.test(e.textContent.trim())).map(e => e.outerHTML.slice(0, 80)) }; });
+  ok("W icons are Font Awesome, icon buttons labelled", icons.n >= 8 && !icons.bad.length && !icons.glyphs.length, icons);
+
+  await p.hover("#kui-plot-gear"); await p.waitForTimeout(150); mo.gear = await anim("#kui-plot-gear i");
+  await p.evaluate(`${VM}.plotOrigin([42, 31.5])`); await p.waitForTimeout(300);
+  await p.hover("#kui-plot-draw"); await p.waitForTimeout(150); mo.draw = await anim("#kui-plot-draw i");
+  await sim(p, { extruder: { target: 200 } }); await p.waitForTimeout(300); await p.mouse.move(1, 1); await p.hover("#kui-plot-draw", { force: true }); await p.waitForTimeout(150); mo.drawOff = await anim("#kui-plot-draw i");
+  await sim(p, { extruder: { target: 0 } });
+  mo.roles = await p.evaluate(() => ({ gear: document.getElementById("kui-plot-gear").classList.contains("im-gear"), draw: document.getElementById("kui-plot-draw").classList.contains("im-draw"),
+    rot: document.getElementById("kui-plot-rotate").classList.contains("im-spin"), load: document.getElementById("kui-plot-load").classList.contains("im-lift"),
+    jog: [...document.querySelectorAll("#kui-plot-work .kp-pad button[data-jog]")].every(b => /\bim-jog-(up|down|left|right)\b/.test(b.className)),
+    pop: [...document.querySelectorAll("#kui-plot-steps .kp-step.done .kp-dot i")].every(i => i.classList.contains("im-pop")) && document.querySelectorAll("#kui-plot-steps .kp-step.done").length > 0 }));
+  ok("W motion (Set origin beat, pen ring, gear quarter-turn, Draw wiggle on hover, not when disabled)", /fa-beat|kui-beat/.test(mo.beat) && mo.ring === "kui-ring" && mo.gear === "kui-gear" && mo.draw === "kui-write" && mo.drawOff === "none"
+    && Object.values(mo.roles).every(Boolean), mo);
+  ok("W no page errors", p._errs.length === 0, p._errs.join(" | "));
+  await p.context().close();
+
+  // ---------------- W warnings: a 0.30 mm gap ----------------
+  const gl = GTL.split("\n"), gm = gl.lastIndexOf("M02*");
+  design("gap-board-9g9g", "Gap board", "gap-board.zip", [[{ "Gerber_TopLayer.GTL": Buffer.from(gl.slice(0, gm).concat(["G54D12*", "X1090000Y1700000D03*", "M02*", ""]).join("\n")) }, [30, 20], ["top"], 1]], [], { created: NOW - 5 * DAY });
+  const w = await benchPage(b, 1600, 900); await openBench(w, "gap-board-9g9g", 1);
+  const warn = await w.evaluate(() => ({ badges: [...document.querySelectorAll("#kui-plot-work .kp-badge")].filter(e => e.offsetParent).map(e => ({ t: e.textContent.trim(), fade: (e.querySelector("i") || {}).className || "" })),
+    circles: document.querySelectorAll("#kui-plot-work svg circle.kp-warncircle").length,
+    gap: [...document.querySelectorAll("#kui-plot-strip > div")].map(d => ({ t: d.textContent.replace(/\s+/g, " ").trim(), warn: d.classList.contains("warn") })) }));
+  ok("W warnings (0.30 mm gap: badge that fades, circle on the preview, numbers row)", warn.badges.some(x => /gap.*narrower than the pen/i.test(x.t) && /im-warn/.test(x.fade)) && warn.circles >= 1
+    && warn.gap.some(g => /^0\.30 narrowest gap, mm$/.test(g.t) && g.warn), warn);
+  ok("W warnings: no page errors", w._errs.length === 0, w._errs.join(" | "));
+  await w.context().close();
+
+  // ---------------- layouts ----------------
+  const ready = async q => { await sim(q, { toolhead: { homed_axes: "xyz" }, save_variables: { variables: { plot_pen: 1 } }, bed_mesh: { probed_matrix: [[0.1, 0.3]] } }); await q.evaluate(`${VM}.plotProbeSkip && ${VM}.plotProbeSkip()`); await q.waitForTimeout(300); };
+  const one = await benchPage(b, 1366, 768); await openBench(one, "motor-driver-a1b2", 2); await ready(one);
+  const fit = await one.evaluate(() => { const m = document.getElementById("kui-main"), pb = document.querySelector("#kui-plot-bench .kp-pbody"), bd = document.querySelector("#kui-plot-work .kp-board").getBoundingClientRect();
+    return { doc: document.documentElement.scrollHeight, inner: innerHeight, main: m.scrollHeight, mainH: m.clientHeight, pbody: getComputedStyle(pb).overflowY, boardH: Math.round(bd.height),
+      foot: document.getElementById("kui-plot-draw").getBoundingClientRect().bottom, strip: document.getElementById("kui-plot-strip").getBoundingClientRect().bottom,
+      dock: (document.querySelector("#kui .dock") || { getBoundingClientRect: () => ({ top: innerHeight }) }).getBoundingClientRect().top }; });
+  ok("W one screen 1366×768 (no page scroll, board and panel fit above the dock)", fit.doc === fit.inner && fit.main <= fit.mainH && fit.pbody === "auto" && fit.boardH > 300 && fit.foot <= fit.dock && fit.strip <= fit.dock, fit);
+  ok("W one screen: no page errors", one._errs.length === 0, one._errs.join(" | "));
+  await one.context().close();
+
+  const tb = await benchPage(b, 900, 1100); await openBench(tb, "motor-driver-a1b2", 2); await ready(tb);
+  const tab = await tb.evaluate(() => { const m = document.getElementById("kui-main"), card = document.querySelector("#kui-plot-work .kp-boardcard").getBoundingClientRect(), pn = document.getElementById("kui-plot-bench");
+    m.scrollTop += pn.getBoundingClientRect().top - (innerHeight - 260);
+    const ft = document.querySelector("#kui-plot-bench .kp-pfoot").getBoundingClientRect(), hd = document.querySelector("#kui-plot-bench .kp-phead").getBoundingClientRect();
+    const dock = (document.querySelector("#kui .dock") || { getBoundingClientRect: () => ({ top: innerHeight }) }).getBoundingClientRect().top;
+    return { stacked: card.bottom <= pn.getBoundingClientRect().top + m.scrollTop + 1 || card.bottom <= 1100, cardBottom: Math.round(card.bottom), sticky: getComputedStyle(document.querySelector("#kui-plot-bench .kp-pfoot")).position,
+      footIn: ft.bottom <= dock + 1 && ft.top >= hd.bottom - 0.5, foot: [Math.round(ft.top), Math.round(ft.bottom)], dock: Math.round(dock), docW: document.documentElement.scrollWidth }; });
+  await tb.evaluate(() => { document.getElementById("kui-main").scrollTop = 0; }); await tb.click("#kui-plot-gear"); await tb.waitForTimeout(500);
+  tab.sheet = await tb.evaluate(() => { const d = document.getElementById("kui-plot-drawer"), r = d.getBoundingClientRect(); return { pos: getComputedStyle(d).position, bottom: Math.round(r.bottom), left: Math.round(r.left), w: Math.round(r.width) }; });
+  ok("W tablet 900×1100 (board above the panel, sticky actions, settings as a bottom sheet)", tab.stacked && tab.sticky === "sticky" && tab.footIn && tab.docW <= 900 && tab.sheet.pos === "fixed" && Math.abs(tab.sheet.bottom - 1100) <= 1 && tab.sheet.w >= 880, tab);
+  await tb.context().close();
+
+  const ph = await benchPage(b, 390, 844); await openBench(ph, "motor-driver-a1b2", 2); await ready(ph);
+  const phone = await ph.evaluate(() => { const m = document.getElementById("kui-main"), bd = document.querySelector("#kui-plot-work .kp-board").getBoundingClientRect(), st = document.getElementById("kui-plot-strip");
+    m.scrollTop += document.getElementById("kui-plot-bench").getBoundingClientRect().top - 300;
+    const ft = document.querySelector("#kui-plot-bench .kp-pfoot").getBoundingClientRect();
+    return { docW: document.documentElement.scrollWidth, mainW: m.scrollWidth, mainCW: m.clientWidth, ratio: Math.round(bd.width / bd.height * 100) / 100, cols: getComputedStyle(st).gridTemplateColumns.split(" ").length,
+      sticky: getComputedStyle(document.querySelector("#kui-plot-bench .kp-pfoot")).position, footBottom: Math.round(ft.bottom), inner: innerHeight,
+      wide: [...document.querySelectorAll("#kui-plot-work *")].filter(e => e.getBoundingClientRect().right > innerWidth + 1 && e.offsetParent).slice(0, 6).map(e => (e.id || e.className.baseVal || e.className || e.tagName).toString().slice(0, 40)) }; });
+  ok("W phone 390×844 (no sideways scroll, board 4:3, numbers in 2 columns, sticky actions)", phone.docW <= 390 && phone.mainW <= phone.mainCW && Math.abs(phone.ratio - 1.33) < 0.03 && phone.cols === 2
+    && phone.sticky === "sticky" && phone.footBottom <= phone.inner && !phone.wide.length, phone);
+  ok("W phone: no page errors", ph._errs.length === 0, ph._errs.join(" | "));
+  await ph.context().close();
+
+  // reduced motion: every status motion is a fade of 80 ms or less
+  const rm = await benchPage(b, 1600, 900, { reducedMotion: "reduce" }); await openBench(rm, "motor-driver-a1b2", 1);
+  await sim(rm, { toolhead: { homed_axes: "xyz" }, save_variables: { variables: { plot_pen: 1 } } }); await rm.evaluate(`${VM}.plotProbeSkip && ${VM}.plotProbeSkip()`); await rm.waitForTimeout(400);
+  const red = await rm.evaluate(() => ["#kui-plot-setorigin i", "#kui-plot-work circle.kp-penring", "#kui-plot-steps .kp-step.done .kp-dot i"].map(s => { const e = document.querySelector(s); if (!e) return s + " missing";
+    const cs = getComputedStyle(e), d = parseFloat(cs.animationDuration) * (/ms$/.test(cs.animationDuration) ? 0.001 : 1); return { s, name: cs.animationName, d, it: cs.animationIterationCount }; }));
+  ok("W reduced motion (≤ 80 ms, once)", red.every(r => typeof r === "object" && (r.name === "none" || (r.d <= 0.08 && r.it === "1"))), red);
+  await rm.context().close();
+  ok("W safety net: no command reached the printer (G-code captured in the page, plot routes faked)", BLOCKED.every(x => /\(plot fake\)$/.test(x)), BLOCKED.filter(x => !/\(plot fake\)$/.test(x)));
+}
+
 /* ------------------------------ screenshots (Step 5) ------------------------------ */
 async function shots(b) {
   const SIZES = [[1600, 900], [1366, 768], [900, 1100], [390, 844]];
@@ -377,7 +642,7 @@ async function shots(b) {
     const p = await b.newPage({ viewport: { width: w, height: h } });
     await p.goto("file://" + REF); await p.waitForTimeout(2500);
     await p.click('.switch button[data-s="library"]'); await p.waitForTimeout(600);
-    await p.addStyleTag({ content: ".switch{display:none!important}" });   // the draft switcher is not part of the design
+    await p.addStyleTag({ content: ".switch{visibility:hidden!important;height:0!important;padding:0!important;overflow:hidden!important}" });   // the draft switcher is not part of the design (kept in the grid, so the rows stay as designed)
     await p.screenshot({ path: SHOTS + "ref-lib-" + w + ".png" }); await p.close();
   }
   // the product: six designs like the reference's, thumbnails from real boards (samples, served from here only)
@@ -401,12 +666,32 @@ async function shots(b) {
     await p.screenshot({ path: SHOTS + "plot-lib-" + w + ".png" });
     await p.context().close();
   }
-  console.log("shots written to " + SHOTS + " (ref-lib-*.png, plot-lib-*.png)");
+  // the workbench: the reference's Setting up and Settings open states, and the product in the same state (homed, plate
+  // probed, pen mounted, step 4 current) with the motor driver (usbvil sample)
+  for (const [w, hh] of SIZES) {
+    for (const st of ["setup", "settings"]) {
+      const r = await b.newPage({ viewport: { width: w, height: hh } });
+      await r.goto("file://" + REF); await r.waitForTimeout(2500);
+      await r.click('.switch button[data-s="' + st + '"]'); await r.waitForTimeout(700);
+      await r.addStyleTag({ content: ".switch{visibility:hidden!important;height:0!important;padding:0!important;overflow:hidden!important}" });
+      await r.screenshot({ path: SHOTS + "ref-" + st + "-" + w + ".png" }); await r.close();
+      const q = await benchPage(b, w, hh);
+      await sim(q, { toolhead: { homed_axes: "xyz" }, save_variables: { variables: { plot_pen: 1 } }, gcode_move: { gcode_position: [14, 36, 10, 0] }, bed_mesh: { probed_matrix: [[0.02, 0.11], [0.23, 0.08]] } });
+      await openBench(q, "motor-driver-a1b2", 2);
+      await q.evaluate(`(function (v) { var s = JSON.parse(JSON.stringify(v.plotSettings())); s.settings.penOffset = [28, -4.5]; v.plotSettings(s); })(${VM})`);
+      await q.evaluate(`${VM}.plotProbe({ probed: true })`); await q.waitForTimeout(800);
+      if (st === "settings") { await q.click("#kui-plot-gear"); await q.waitForTimeout(600); }
+      await q.mouse.move(1, hh - 1); await q.waitForTimeout(300);
+      await q.screenshot({ path: SHOTS + "plot-" + st + "-" + w + ".png" });
+      await q.context().close();
+    }
+  }
+  console.log("shots written to " + SHOTS + " (ref-lib-*.png, plot-lib-*.png, ref-setup-*, plot-setup-*, ref-settings-*, plot-settings-*)");
 }
 
 (async () => {
   const b = await chromium.launch();
-  try { if (MODE === "shots") await shots(b); else await checks(b); }
+  try { if (MODE === "shots") await shots(b); else if (MODE === "bench") await bench(b); else { await checks(b); await bench(b); } }
   catch (e) { ok("no exception", false, String(e && e.stack || e)); }
   finally { if (R.length) console.log(R.join("\n")); await b.close(); process.exitCode = R.some(x => /^FAIL/.test(x)) ? 1 : 0; }
 })();

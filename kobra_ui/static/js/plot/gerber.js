@@ -409,7 +409,7 @@
             features = features.concat(darkFeatures(op));
         });
         applyClear();
-        return { features: features, bbox: layerBox(features) };
+        return { features: features, bbox: layerBox(features), name: name };
     }
 
     function dedupeOpen(pts) {

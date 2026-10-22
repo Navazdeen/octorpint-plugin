@@ -100,6 +100,7 @@ window.KobraPlot = function (self, h) {
     };
 
     /* ====================== state ====================== */
+    self.plotLoadImport = function (id, n) { return loadImport(id, n); };   // the workbench (kobra_plot_bench.js) shares the cached imports
     self.plotDesigns = ko.observableArray([]);          // summaries (GET /plot/designs)
     self.plotLoaded = ko.observable(false);
     self.plotError = ko.observable("");
@@ -607,6 +608,7 @@ window.KobraPlot = function (self, h) {
             var d = self.plotDesigns().filter(function (x) { return x.id === r.design; })[0];
             self.toast(mode === "new" ? "Added " + self.plotUpName().trim() : "Added r" + r.revision + " to " + (d ? d.name : "the design"), "good");
             self.plotLoad(r.design);
+            if (self.plotSub().design) self.plotOpen(r.design, r.revision);   // added from the workbench: open what was added
         }, function (x) {
             self.plotUpErr(errText(x, "OctoPrint didn't answer") + (/\.$/.test(errText(x, "")) ? "" : "."));
         }).then(function () { self.plotUpBusy(false); });
