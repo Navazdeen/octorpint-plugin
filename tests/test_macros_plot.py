@@ -25,7 +25,10 @@ E_MOVE = re.compile(r"\bE-?\d")
 HEATER_CHANGE = re.compile(r"^(M104|M109|M140|M190|SET_HEATER_TEMPERATURE|TURN_OFF_HEATERS)\b")
 # the guard wrappers rename the commands they wrap; map them back to compare with the old file
 RENAMED = {"G28.1": "G28", "M104.1": "M104", "M109.1": "M109", "M140.1": "M140", "M190.1": "M190",
-           "SET_HEATER_TEMPERATURE_BASE": "SET_HEATER_TEMPERATURE"}
+           "SET_HEATER_TEMPERATURE_BASE": "SET_HEATER_TEMPERATURE", "PID_CALIBRATE_BASE": "PID_CALIBRATE",
+           "PROBE_BASE": "PROBE", "PROBE_ACCURACY_BASE": "PROBE_ACCURACY", "PROBE_CALIBRATE_BASE": "PROBE_CALIBRATE",
+           "BED_MESH_CALIBRATE_BASE": "BED_MESH_CALIBRATE"}
+PROBING = ["PROBE", "PROBE_ACCURACY", "PROBE_CALIBRATE", "BED_MESH_CALIBRATE"]
 
 
 class Raised(Exception):
@@ -148,7 +151,7 @@ def test_wrappers_rename_what_they_wrap():
 
 
 def test_other_macros_unchanged():
-    changed = {"PAUSE", "RESUME", "CANCEL_PRINT"}
+    changed = {"PAUSE", "RESUME", "CANCEL_PRINT", "Z_ENDSTOP_HIT"}
     for name, mac in OLD.items():
         if name not in changed and name != "_PRINTER_SETTINGS":
             assert NEW[name]["gcode"] == mac["gcode"], name
@@ -166,6 +169,33 @@ def test_g28_refused_when_pen_mounted():
         assert refusal(render("G28", pen=1, raw=raw)) == PEN_MSG
 
 
+def test_probing_refused_when_pen_mounted():
+    for cmd in PROBING:
+        for raw in ("", "ADAPTIVE=1", "SAMPLES=10"):
+            out = render(cmd, pen=1, raw=raw)
+            assert refusal(out) == PEN_MSG and not any(l.startswith(cmd + "_BASE") for l in out.splitlines()), (cmd, raw)
+    out = render("Z_ENDSTOP_HIT", pen=1)
+    assert refusal(out) == PEN_MSG and not any(l.startswith(("G1", "SAVE_VARIABLE")) for l in out.splitlines())
+
+
+def test_probing_passes_through_otherwise():
+    for cmd in PROBING:
+        for raw in ("", "ADAPTIVE=1", "SAMPLES=10 SAMPLE_RETRACT_DIST=2"):
+            for pen in (0, None):
+                assert render(cmd, pen=pen, raw=raw).splitlines() == [(cmd + "_BASE " + raw).strip()], (cmd, raw)
+
+
+def test_guard_refusal_stops_the_wrapper():
+    # Klipper re-raises a nested macro's error (gcode.py _process_commands, need_ack=False): the wrapper's
+    # pass-through line after _PEN_GUARD never runs. The renderer here aborts the same way.
+    for name in ["G28", "M104", "PID_CALIBRATE"] + PROBING:
+        first, second = NEW[name]["gcode"].strip().splitlines()[:2]
+        assert first.strip().startswith("_PEN_GUARD") and second.strip() == NEW[name]["rename"] + " {rawparams}", name
+    assert run(NEW, "_PEN_GUARD", "", state(pen=1)) == ["action_raise_error(%s)" % PEN_MSG]
+    assert run(NEW, "_PEN_GUARD", "TARGET=0", state(pen=1)) == []
+    assert run(NEW, "_PEN_GUARD", "", state(pen=0)) == []
+
+
 def test_g28_passes_through_otherwise():
     assert render("G28", pen=0, raw="X Y").strip().endswith("G28.1 X Y")
     assert render("G28", pen=0).strip() == "G28.1"
@@ -175,7 +205,8 @@ def test_g28_passes_through_otherwise():
 def test_heaters_refused_when_pen_mounted():
     for cmd, raw in [("M104", "S200"), ("M104", "T0 S210"), ("M109", "S200"), ("M140", "S60"), ("M190", "S60"),
                      ("SET_HEATER_TEMPERATURE", "HEATER=extruder TARGET=200"),
-                     ("SET_HEATER_TEMPERATURE", "HEATER=heater_bed TARGET=60")]:
+                     ("SET_HEATER_TEMPERATURE", "HEATER=heater_bed TARGET=60"),
+                     ("PID_CALIBRATE", "HEATER=extruder TARGET=220"), ("PID_CALIBRATE", "HEATER=heater_bed TARGET=60 WRITE_FILE=1")]:
         out = render(cmd, pen=1, raw=raw)
         assert refusal(out) == PEN_MSG, (cmd, raw)
         assert not any(l.startswith((cmd + ".1", cmd + "_BASE")) for l in out.splitlines()), (cmd, raw)
@@ -183,8 +214,8 @@ def test_heaters_refused_when_pen_mounted():
 
 def test_heaters_pass_through_otherwise():
     for cmd, new in [("M104", "M104.1"), ("M109", "M109.1"), ("M140", "M140.1"), ("M190", "M190.1"),
-                     ("SET_HEATER_TEMPERATURE", "SET_HEATER_TEMPERATURE_BASE")]:
-        for raw in ("S200", "T0 S215.5", "HEATER=extruder TARGET=200", ""):
+                     ("SET_HEATER_TEMPERATURE", "SET_HEATER_TEMPERATURE_BASE"), ("PID_CALIBRATE", "PID_CALIBRATE_BASE")]:
+        for raw in ("S200", "T0 S215.5", "HEATER=extruder TARGET=200", "HEATER=heater_bed TARGET=60 WRITE_FILE=1", ""):
             assert render(cmd, pen=0, raw=raw).splitlines() == [(new + " " + raw).strip()], (cmd, raw)
 
 
@@ -199,21 +230,39 @@ def test_switching_heaters_off_is_allowed_with_the_pen_mounted():
 
 def test_macros_that_home_or_heat_refused_when_pen_mounted():
     for name, kw in [("_ENSURE_HOMED", {"homed": ""}), ("PREHEAT", {}), ("START_PRINT", {}), ("CLEAN_NOZZLE", {"homed": ""}),
-                     ("MESH_CALIBRATE", {}), ("DRY_FILAMENT", {}), ("_RECOVER_XY", {}), ("LOAD_FILAMENT", {})]:
+                     ("MESH_CALIBRATE", {}), ("DRY_FILAMENT", {}), ("_RECOVER_XY", {}), ("LOAD_FILAMENT", {}),
+                     ("PID_HOTEND", {}), ("PID_BED", {}), ("Z_ENDSTOP_HIT", {})]:
         assert refusal(render(name, pen=1, **kw)) == PEN_MSG, name
 
 
 CALLERS = ["START_PRINT", "_RECOVER_XY", "_ENSURE_HOMED", "CLEAN_NOZZLE", "MESH_CALIBRATE", "PREHEAT", "COOLDOWN",
            "DRY_FILAMENT", "STOP_DRYING", "_HEAT_FOR_FILAMENT", "LOAD_FILAMENT", "UNLOAD_FILAMENT", "PURGE_FILAMENT",
-           "PRINT_END", "PID_HOTEND", "PID_BED", "PARK"]
+           "PRINT_END", "PID_HOTEND", "PID_BED", "PARK", "Z_ENDSTOP_HIT"]
 
 
 @pytest.mark.parametrize("name", CALLERS)
-@pytest.mark.parametrize("raw", ["", "TEMP=230", "BED_TEMP=70 EXTRUDER_TEMP=215", "MATERIAL=PETG"])
+@pytest.mark.parametrize("raw", ["", "TEMP=230", "BED_TEMP=70 EXTRUDER_TEMP=215", "MATERIAL=PETG", "MESH=adaptive", "MESH=saved"])
 @pytest.mark.parametrize("homed", ["", "xyz"])
 def test_callers_render_as_before_without_the_pen(name, raw, homed):
     st = state(pen=0, homed=homed, ext_target=0.0)
     assert unrename(run(NEW, name, raw, st)) == run(OLD, name, raw, st)
+
+
+# what the live-tuning wizards and the Kobra UI send (kobra_wizards.js, kobra_ui.js)
+WIZARD = ["PID_HOTEND TEMP=220", "PID_BED TEMP=60", "PID_HOTEND TEMP=245.5", "M140 S60", "M104 S200", "M104 S0",
+          "G28", "PROBE_CALIBRATE", "TESTZ Z=-0.1", "ACCEPT", "TURN_OFF_HEATERS",
+          "PID_CALIBRATE HEATER=extruder TARGET=220", "BED_MESH_CALIBRATE", "PROBE"]
+
+
+@pytest.mark.parametrize("line", WIZARD)
+def test_wizard_commands_render_as_before_without_the_pen(line):
+    def lines(macros):
+        cmd, _, raw = line.partition(" ")
+        if cmd not in macros:
+            return [line]
+        return run(macros, cmd, raw, state(pen=0))
+    assert unrename(lines(NEW)) == lines(OLD)
+    assert NEW["PID_HOTEND"]["gcode"] == OLD["PID_HOTEND"]["gcode"]
 
 
 # --- PLOT_PEN, _PLOT_START, _PLOT_END ----------------------------------------------------------
@@ -240,6 +289,9 @@ def test_plot_start_passes_and_moves_nothing():
     assert not refusal(out)
     assert not any(re.match(r"(G0|G1|G28|G91)\b", l) for l in out)
     assert "SET_GCODE_VARIABLE MACRO=CANCEL_PRINT VARIABLE=cancelled VALUE=False" in out
+    assert "SET_GCODE_VARIABLE MACRO=PAUSE VARIABLE=plot_x VALUE=None" in out
+    assert "SET_GCODE_VARIABLE MACRO=PAUSE VARIABLE=plot_y VALUE=None" in out
+    assert NEW["PAUSE"]["vars"]["plot_x"] is None and NEW["PAUSE"]["vars"]["plot_y"] is None
 
 
 def test_plot_end_lifts_10_relative_then_parks():
@@ -288,6 +340,12 @@ def test_plot_resume_returns_then_touches_down():
     moves = [l for l in out if l.startswith(("G1", "RESUME_BASE"))]
     # travel back at pen-up height, then RESUME_BASE restores the paused position: only Z goes down
     assert moves == ["G1 X42.5 Y77.25 F9000.0", "RESUME_BASE VELOCITY=8.0"]
+
+
+def test_plot_resume_without_a_saved_position_only_touches_down():
+    out = run(NEW, "RESUME", "", state(pen=1, filename=PLOT, paused=True), macro_vars={"PAUSE": {"plot_x": None, "plot_y": None}})
+    assert [l for l in out if l.startswith(("G1", "RESUME_BASE"))] == ["RESUME_BASE VELOCITY=8.0"]
+    assert not any(E_MOVE.search(l) or HEATER_CHANGE.match(l) for l in out)
 
 
 def test_plot_cancel_lifts_10_and_parks():
