@@ -236,6 +236,16 @@ $(function () {
         /* ====================== formatting ========================== */
         self.shortName = shortName;
         self.pct = function (v, max) { return Math.max(0, Math.min(100, (v / max) * 100)).toFixed(1) + "%"; };
+        // temperature bar: fill revealed by clip-path over a cold→hot gradient, state drives the animation
+        function heatBar(actual, target, max) {
+            return ko.pureComputed(function () {
+                var a = actual(), t = target(), f = Math.max(0, Math.min(1, a / max));
+                var state = t > 0 ? (Math.abs(a - t) <= 3 ? "holding" : (a < t ? "heating" : "cooling")) : (a > 40 ? "cooling" : "off");
+                return { state: state, clip: "inset(0 " + ((1 - f) * 100).toFixed(1) + "% 0 0 round 4px)", edge: (f * 100).toFixed(1) + "%" };
+            });
+        }
+        self.toolBar = heatBar(self.toolActual, self.toolTarget, 280);
+        self.bedBar = heatBar(self.bedActual, self.bedTarget, 120);
         self.fmtDur = function (s) {
             if (s === null || s === undefined || isNaN(s)) return "—";
             var m = Math.round(s / 60);
@@ -882,7 +892,11 @@ $(function () {
         self.onEventFileRemoved = function () { self.loadFiles(); };
 
         self.recentFiles = ko.pureComputed(function () {
-            return self.allFiles().slice().sort(function (a, b) { return b.date - a.date; }).slice(0, 4);
+            // the loaded file always leads, so a file previewed from the Files tab can be deselected from here
+            var p = self.filePath(), list = self.allFiles().slice().sort(function (a, b) { return b.date - a.date; });
+            var loaded = p ? list.filter(function (f) { return f.path === p; })[0] : null;
+            if (loaded) list = [loaded].concat(list.filter(function (f) { return f !== loaded; }));
+            return list.slice(0, 4);
         });
         var FORTNIGHT = 14 * 24 * 3600;
         self.recentCount = ko.pureComputed(function () { var t = self.now() / 1000; return self.allFiles().filter(function (f) { return f.last && t - f.last.date < FORTNIGHT; }).length; });
@@ -961,6 +975,18 @@ $(function () {
                 setTimeout(function () { var m = document.getElementById("kui-main"); if (m) m.scrollTo({ top: 0 }); }, 50);
             }).fail(function (x) { self.toast("Couldn't load the file: " + (x.responseJSON && x.responseJSON.error || x.statusText), "bad"); });
         };
+        // the file OctoPrint has selected (loaded in the preview); clicking it again unloads it
+        self.isLoaded = function (f) { return !!f && f.type !== "folder" && !!self.filePath() && self.filePath() === f.path; };
+        self.canUnload = ko.pureComputed(function () { return !!self.filePath() && !self.isPrinting() && !self.isPaused(); });
+        self.unloadFile = function () {
+            self.openMenu(null);
+            if (!self.canUnload()) { if (self.filePath()) self.toast("The file can't be deselected while it's printing.", "bad"); return; }
+            var name = shortName(self.fileName());
+            OctoPrint.files.issueEntryCommand(self.fileOrigin() || "local", self.filePath(), "unselect").done(function () {
+                self.toast("Deselected " + name + ".", "good");
+            }).fail(function (x) { self.toast("Couldn't deselect the file: " + (x.responseJSON && x.responseJSON.error || x.statusText), "bad"); });
+        };
+        self.togglePreview = function (f) { if (self.isLoaded(f)) self.unloadFile(); else self.previewFile(f); };
         function folderOf(p) { return p.indexOf("/") >= 0 ? p.slice(0, p.lastIndexOf("/")) : ""; }
         self.renameFile = function (f) {
             self.openMenu(null);

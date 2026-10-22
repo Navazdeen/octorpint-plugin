@@ -334,9 +334,36 @@ html.kui-on .modal .table-bordered { border-color: var(--rule); }
 #kui .heater .val { font: 500 20px/24px var(--mono); }
 #kui .heater .val small { color: var(--muted); font-size: 13px; font-weight: 400; }
 #kui .heater .tgt { color: var(--muted); font-size: 12px; text-align: right; align-self: end; }
-#kui .heater .tk { grid-column: 1 / -1; height: 4px; background: #2a2930; border-radius: 4px; position: relative; }
-#kui .heater .tk i { position: absolute; left: 0; top: 0; bottom: 0; background: #cfd0d4; border-radius: 4px; transition: width .6s; }
-#kui .heater .tk b { position: absolute; top: -3px; width: 1px; height: 10px; background: var(--accent); }
+#kui .heater .val { transition: color .6s; }
+#kui .heater .val[data-heat="heating"] { color: var(--accent-ink); }
+#kui .heater .val[data-heat="cooling"] { color: #a9c4ea; }
+/* the fill is a full-width cold→hot gradient; clip-path reveals it up to the reading, so its colour follows the temperature */
+#kui .heater .tk { --glow: var(--accent); grid-column: 1 / -1; height: 6px; background: #2a2930; border-radius: 4px; position: relative; }
+#kui .heater .tk i { position: absolute; inset: 0; border-radius: 4px; overflow: hidden;
+  background: linear-gradient(90deg, #4f7fc4 0%, #8f9bb3 22%, #d9a441 52%, #e8792f 74%, #e5566f 100%);
+  transition: clip-path .9s cubic-bezier(.2,.8,.2,1), filter .6s; }
+#kui .heater .tk i::after { content: ""; position: absolute; inset: 0; opacity: 0; transition: opacity .6s;
+  background: repeating-linear-gradient(110deg, transparent 0 14px, rgba(255,255,255,.32) 14px 20px, transparent 20px 34px);
+  background-size: 68px 100%; }
+#kui .heater .tk em { position: absolute; top: 50%; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%;
+  background: radial-gradient(circle, #fff 0 18%, var(--glow) 40%, transparent 72%); opacity: 0;
+  transition: left .9s cubic-bezier(.2,.8,.2,1), opacity .6s; pointer-events: none; }
+#kui .heater .tk b { position: absolute; top: -3px; width: 2px; height: 12px; margin-left: -1px; border-radius: 1px; background: var(--accent); transition: left .6s; }
+#kui .heater .tk[data-heat="off"] i { filter: saturate(.35) brightness(.75); }
+#kui .heater .tk[data-heat="heating"] i::after { opacity: 1; animation: kui-heat-flow .9s linear infinite; }
+#kui .heater .tk[data-heat="heating"] em { opacity: 1; animation: kui-heat-ember 1.1s ease-in-out infinite; }
+#kui .heater .tk[data-heat="heating"] b { animation: kui-heat-target 1.1s ease-in-out infinite; }
+#kui .heater .tk[data-heat="holding"] i { animation: kui-heat-breathe 3.2s ease-in-out infinite; }
+#kui .heater .tk[data-heat="holding"] em { opacity: .8; animation: kui-heat-ember 3.2s ease-in-out infinite; }
+#kui .heater .tk[data-heat="cooling"] { --glow: #6fa0e6; }
+#kui .heater .tk[data-heat="cooling"] i { filter: saturate(.6); }
+#kui .heater .tk[data-heat="cooling"] i::after { opacity: .55; animation: kui-heat-flow 2.6s linear infinite reverse; }
+#kui .heater .tk[data-heat="cooling"] em { opacity: .7; }
+@keyframes kui-heat-flow { to { background-position: 68px 0; } }
+@keyframes kui-heat-ember { 0%, 100% { transform: scale(.8); opacity: .65; } 50% { transform: scale(1.35); opacity: 1; } }
+@keyframes kui-heat-breathe { 0%, 100% { filter: brightness(.92); } 50% { filter: brightness(1.18) saturate(1.15); } }
+@keyframes kui-heat-target { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { #kui .heater .tk i, #kui .heater .tk i::after, #kui .heater .tk em, #kui .heater .tk b { animation: none !important; } }
 #kui .jog { display: grid; grid-template-columns: repeat(3, 40px) 16px 40px; gap: 6px; }
 #kui .jog .kb { width: 40px; height: 34px; padding: 0; font-size: 11px; gap: 4px; }
 #kui .kv { display: flex; justify-content: space-between; align-items: center; padding: 10px 0 0; margin-top: 12px; border-top: 1px solid var(--rule); }
@@ -1441,3 +1468,14 @@ html.kui-on #offline_overlay .btn:hover, html.kui-on #reloadui_overlay .btn:hove
   #kui .kr-tog[aria-checked="true"]::after { transform: translateX(18px); }
 }
 @media (prefers-reduced-motion: reduce) { #kui .kr-editor, #kui .kr-tog::after { transition-duration: .08s; } }
+
+/* ---------- loaded file (selected in OctoPrint, shown in the preview): highlighted; clicking it again deselects ---------- */
+#kui .shot.loaded, #kui .tile.loaded .shot { outline: 2px solid var(--accent); outline-offset: 2px; animation: kui-loaded-glow 2.8s ease-in-out infinite; }
+#kui .lbadge { position: absolute; left: 8px; top: 8px; height: 22px; padding: 0 8px; border-radius: 999px; background: var(--accent); color: #111; font-size: 11px; font-weight: 600; display: inline-flex; gap: 5px; align-items: center; pointer-events: none; animation: kui-loaded-in .35s cubic-bezier(.2,.8,.2,1); }
+#kui .lbadge i { color: #111; }
+#kui .job .junload { margin-left: auto; flex: none; width: 34px; padding: 0; justify-content: center; }
+#kui .job .junload:hover i { animation: kui-unload-spin .35s ease-out; }
+@keyframes kui-loaded-glow { 0%, 100% { filter: drop-shadow(0 0 2px rgba(232,121,47,.25)); } 50% { filter: drop-shadow(0 0 10px rgba(232,121,47,.6)); } }
+@keyframes kui-loaded-in { from { transform: scale(.6); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes kui-unload-spin { from { transform: rotate(-90deg) scale(.7); } to { transform: none; } }
+@media (prefers-reduced-motion: reduce) { #kui .shot.loaded, #kui .tile.loaded .shot, #kui .lbadge, #kui .job .junload:hover i { animation: none; } }

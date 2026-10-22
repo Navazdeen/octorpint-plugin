@@ -263,6 +263,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
               <!-- ko if: jobThumb() --><img data-bind="attr: { src: jobThumb() }" alt=""><!-- /ko -->
               <!-- ko ifnot: jobThumb() --><span class="noimg"><i class="fa-regular fa-file-code"></i></span><!-- /ko -->
               <div style="min-width:0"><div class="name" data-bind="text: shortName(fileName())"></div><div class="sub" data-bind="html: jobSubline()"></div></div>
+              <button type="button" class="kb sm junload" id="kui-job-unload" aria-label="Deselect this file" title="Deselect this file" data-bind="visible: canUnload(), click: unloadFile"><i class="fa-solid fa-xmark"></i></button>
             </div>
             <!-- /ko -->
             <!-- ko if: plotRunning() -->
@@ -344,10 +345,11 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
             <h2 id="kui-h-recent">Recent files <a class="aside" href="?kui=files" data-bind="click: nav">All <span class="num" data-bind="text: fileCount()"></span> files</a></h2>
             <ul class="gallery" data-bind="foreach: recentFiles">
               <li>
-                <div class="shot clickable" role="button" tabindex="0" data-bind="click: function() { $root.previewFile($data) }, event: { keydown: function(d, e) { if (e.key === 'Enter') $root.previewFile($data); return true } }, attr: { title: 'Load ' + $data.short + ' and preview it' }">
+                <div class="shot clickable" role="button" tabindex="0" data-bind="css: { loaded: $root.isLoaded($data) }, click: function() { $root.togglePreview($data) }, event: { keydown: function(d, e) { if (e.key === 'Enter') $root.togglePreview($data); return true } }, attr: { title: $root.isLoaded($data) ? $data.short + ' is loaded. Click to deselect it' : 'Load ' + $data.short + ' and preview it', 'aria-pressed': $root.isLoaded($data) ? 'true' : 'false' }">
                   <!-- ko if: $data.thumb --><img data-bind="attr: { src: $data.thumb, alt: $data.short }" loading="lazy"><!-- /ko -->
                   <!-- ko ifnot: $data.thumb --><span class="noimg"><i class="fa-regular fa-file-code"></i></span><!-- /ko -->
-                  <span class="peek"><i class="fa-solid fa-eye"></i>Preview</span>
+                  <!-- ko if: $root.isLoaded($data) --><span class="lbadge"><i class="fa-solid fa-circle-check" aria-hidden="true"></i>Loaded</span><span class="peek"><i class="fa-solid fa-xmark"></i>Deselect</span><!-- /ko -->
+                  <!-- ko ifnot: $root.isLoaded($data) --><span class="peek"><i class="fa-solid fa-eye"></i>Preview</span><!-- /ko -->
                   <button class="kb sm im-print" data-bind="enable: $root.canStartAny(), click: function(d, e) { $root.printFile($data); e.stopPropagation() }, clickBubble: false"><i class="fa-solid fa-play"></i>Print</button>
                 </div>
                 <div class="fn" data-bind="text: $data.short, attr: { title: $data.name }"></div>
@@ -360,11 +362,11 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
           <section class="card" aria-labelledby="kui-h-temp">
             <h2 id="kui-h-temp">Temperatures</h2>
             <div class="heater"><span class="hlabel">Nozzle</span><span class="tgt" data-bind="html: toolTarget() > 0 ? 'target <span class=&quot;num&quot;>' + Math.round(toolTarget()) + '</span>' : 'off'"></span>
-              <span class="val num"><span data-bind="text: toolActual().toFixed(1)"></span><small>°C</small></span><span></span>
-              <span class="tk"><i data-bind="style: { width: pct(toolActual(), 280) }"></i><b data-bind="visible: toolTarget() > 0, style: { left: pct(toolTarget(), 280) }"></b></span></div>
+              <span class="val num" data-bind="attr: { 'data-heat': toolBar().state }"><span data-bind="text: toolActual().toFixed(1)"></span><small>°C</small></span><span></span>
+              <span class="tk" data-bind="attr: { 'data-heat': toolBar().state }"><i data-bind="style: { clipPath: toolBar().clip }"></i><em data-bind="style: { left: toolBar().edge }"></em><b data-bind="visible: toolTarget() > 0, style: { left: pct(toolTarget(), 280) }"></b></span></div>
             <div class="heater"><span class="hlabel">Bed</span><span class="tgt" data-bind="html: bedTarget() > 0 ? 'target <span class=&quot;num&quot;>' + Math.round(bedTarget()) + '</span>' : 'off'"></span>
-              <span class="val num"><span data-bind="text: bedActual().toFixed(1)"></span><small>°C</small></span><span></span>
-              <span class="tk"><i data-bind="style: { width: pct(bedActual(), 120) }"></i><b data-bind="visible: bedTarget() > 0, style: { left: pct(bedTarget(), 120) }"></b></span></div>
+              <span class="val num" data-bind="attr: { 'data-heat': bedBar().state }"><span data-bind="text: bedActual().toFixed(1)"></span><small>°C</small></span><span></span>
+              <span class="tk" data-bind="attr: { 'data-heat': bedBar().state }"><i data-bind="style: { clipPath: bedBar().clip }"></i><em data-bind="style: { left: bedBar().edge }"></em><b data-bind="visible: bedTarget() > 0, style: { left: pct(bedTarget(), 120) }"></b></span></div>
             <div class="glabel" style="margin-top:12px">Preheat</div>
             <div class="grid3">
               <button class="kb sm" data-bind="enable: canHeat(), click: function() { gcode('PREHEAT MATERIAL=PLA') }"><i class="fa-solid fa-fire-flame-simple"></i>PLA</button>
@@ -1026,7 +1028,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
             <div class="split">
               <div>
                 <div class="tiles" data-bind="foreach: tiles">
-                  <div class="tile" data-bind="css: { sel: $root.selectedPath() === $data.path, picked: $root.isPicked($data) }, click: function() { $root.tileClick($data) }, event: { dragstart: $root.dragStart, dragover: $root.dragOverTile, drop: $root.dropOnTile }, attr: { draggable: $data.type === 'folder' ? 'false' : 'true' }">
+                  <div class="tile" data-bind="css: { sel: $root.selectedPath() === $data.path, picked: $root.isPicked($data), loaded: $root.isLoaded($data) }, click: function() { $root.tileClick($data) }, event: { dragstart: $root.dragStart, dragover: $root.dragOverTile, drop: $root.dropOnTile }, attr: { draggable: $data.type === 'folder' ? 'false' : 'true' }">
                     <!-- ko if: $data.type === 'folder' -->
                     <div class="folder"><i class="fa-regular fa-folder"></i></div>
                     <div class="fn" data-bind="text: $data.name"></div><div class="fm" data-bind="text: $data.count + ' files'"></div>
@@ -1036,12 +1038,14 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                       <!-- ko if: $data.thumb --><img data-bind="attr: { src: $data.thumb, alt: $data.short }" loading="lazy" draggable="false"><!-- /ko -->
                       <!-- ko ifnot: $data.thumb --><span class="noimg"><i class="fa-regular fa-file-code"></i></span><!-- /ko -->
                       <span class="chk" data-bind="visible: $root.selectMode()"><i class="fa-solid fa-check" data-bind="visible: $root.isPicked($data)"></i></span>
-                      <button class="peekbtn kb sm" aria-label="Load and preview" data-bind="visible: !$root.selectMode(), click: function(d, e) { $root.previewFile($data); e.stopPropagation() }, clickBubble: false"><i class="fa-solid fa-eye"></i>Preview</button>
+                      <!-- ko if: $root.isLoaded($data) && !$root.selectMode() --><span class="lbadge"><i class="fa-solid fa-circle-check" aria-hidden="true"></i>Loaded</span><!-- /ko -->
+                      <button class="peekbtn kb sm" data-bind="visible: !$root.selectMode(), click: function(d, e) { $root.togglePreview($data); e.stopPropagation() }, clickBubble: false, attr: { 'aria-label': $root.isLoaded($data) ? 'Deselect' : 'Load and preview' }"><i class="fa-solid fa-xmark" data-bind="visible: $root.isLoaded($data)"></i><i class="fa-solid fa-eye" data-bind="visible: !$root.isLoaded($data)"></i><span data-bind="text: $root.isLoaded($data) ? 'Deselect' : 'Preview'"></span></button>
                       <button class="kebab" aria-label="File menu" data-bind="visible: !$root.selectMode(), click: function(d, e) { $root.toggleMenu('file:' + $data.path); e.stopPropagation() }, clickBubble: false"><i class="fa-solid fa-ellipsis"></i></button>
                     </div>
                     <div class="menu" role="menu" data-bind="visible: $root.openMenu() === 'file:' + $data.path, click: function(d, e) { e.stopPropagation(); return true }">
                       <button class="im-print" data-bind="enable: $root.canStartAny(), click: function() { $root.printFile($data) }"><i class="fa-solid fa-play"></i>Print</button>
-                      <button data-bind="enable: $root.canStartAny(), click: function() { $root.previewFile($data) }"><i class="fa-solid fa-eye"></i>Load &amp; preview</button>
+                      <!-- ko ifnot: $root.isLoaded($data) --><button data-bind="enable: $root.canStartAny(), click: function() { $root.previewFile($data) }"><i class="fa-solid fa-eye"></i>Load &amp; preview</button><!-- /ko -->
+                      <!-- ko if: $root.isLoaded($data) --><button data-bind="enable: $root.canUnload(), click: $root.unloadFile"><i class="fa-solid fa-xmark"></i>Deselect</button><!-- /ko -->
                       <button class="im-edit" data-bind="click: function() { $root.renameFile($data) }"><i class="fa-solid fa-pen"></i>Rename…</button>
                       <button data-bind="click: function() { $root.moveFiles([$data]) }"><i class="fa-solid fa-folder-open"></i>Move to…</button>
                       <button data-bind="click: function() { $root.downloadFiles([$data]) }"><i class="fa-solid fa-download"></i>Download</button>
@@ -1069,7 +1073,8 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                 </dl>
                 <div class="grid2">
                   <button class="kb primary im-print" data-bind="enable: $root.canStartAny(), click: function() { $root.printFile($data) }"><i class="fa-solid fa-play"></i>Print now</button>
-                  <button class="kb" data-bind="enable: $root.canStartAny(), click: function() { $root.previewFile($data) }"><i class="fa-solid fa-eye"></i>Preview</button>
+                  <!-- ko ifnot: $root.isLoaded($data) --><button class="kb" data-bind="enable: $root.canStartAny(), click: function() { $root.previewFile($data) }"><i class="fa-solid fa-eye"></i>Preview</button><!-- /ko -->
+                  <!-- ko if: $root.isLoaded($data) --><button class="kb" data-bind="enable: $root.canUnload(), click: $root.unloadFile"><i class="fa-solid fa-xmark"></i>Deselect</button><!-- /ko -->
                   <button class="kb im-edit" data-bind="click: function() { $root.renameFile($data) }"><i class="fa-solid fa-pen"></i>Rename…</button>
                   <button class="kb" data-bind="click: function() { $root.downloadFiles([$data]) }"><i class="fa-solid fa-download"></i>Download</button>
                   <button class="kb" data-bind="click: function() { $root.moveFiles([$data]) }"><i class="fa-solid fa-folder-open"></i>Move to…</button>
