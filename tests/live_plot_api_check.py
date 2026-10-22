@@ -6,6 +6,7 @@ never called here (pytest covers them with Klipper mocked). Everything it create
 that the designs list and ~/printer_data/gcodes/plot are back to how they were.
 
 usage: python3 live_plot_api_check.py <path to Gerber_PCB_555 timer_2026-10-21.zip>"""
+import io
 import json
 import os
 import secrets
@@ -14,6 +15,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 
 sys.path.insert(0, __file__.rsplit("/", 1)[0])
 import testprint as t  # noqa: E402
@@ -146,6 +148,25 @@ def main(zip_path):
     ok("tiny G-code stored", gfile == "%s-r1-top.gcode" % did, (code, r))
     ok("it is on the virtual SD", gfile in plot_dir(), plot_dir())
 
+    # bodies above OctoPrint's default 100 KB cap: only the plugin's bodysize hook lets these through
+    big = "; KOBRA_PLOT v1\n" + "".join("; live check padding line %07d, nothing to draw\n" % i for i in range(21000))
+    code, r = call("POST", P + "/designs/%s/revisions/1/gcode" % did, {"layer": "bottom", "text": big})
+    bfile = r.get("file") if code == 200 else None
+    ok("%.1f MB G-code -> 200 (bodysize hook)" % (len(big) / 1e6), len(big) > 1000000 and bfile == "%s-r1-bottom.gcode" % did,
+       (code, str(r)[:120]))
+    ok("big G-code is on the virtual SD", bfile in plot_dir(), plot_dir())
+    buf = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(data)) as src, zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as dst:
+        for info in src.infolist():
+            dst.writestr(info, src.read(info))
+        dst.writestr("padding.bin", secrets.token_bytes(200 * 1024))
+    padded = buf.getvalue()
+    code, r = upload([(zip_name, padded)], {"as": "revision", "design": did})
+    ok("%d KB padded zip upload -> r3 (bodysize hook)" % (len(padded) // 1024),
+       code == 200 and r == {"design": did, "revision": 3} and len(padded) > 200 * 1024, (code, r))
+    code, body = raw_get(P + "/designs/%s/revisions/3/files/%s" % (did, urllib.parse.quote(zip_name)))
+    ok("padded zip comes back byte-identical", code == 200 and body == padded, (code, len(body)))
+
     code, r = call("GET", P + "/designs")
     ok("list shows the design", code == 200 and any(d["id"] == did and d["name"] == "Live check 555" for d in r["designs"]),
        (code, str(r)[:160]))
@@ -168,7 +189,8 @@ def main(zip_path):
 
 def cleanup(before_designs, before_files):
     for did in made:
-        call("DELETE", P + "/designs/%s/revisions/2" % did)
+        for n in (3, 2):
+            call("DELETE", P + "/designs/%s/revisions/%d" % (did, n))
         code, r = call("DELETE", P + "/designs/" + did)
         ok("delete design", code == 200, (code, r))
     code, r = call("GET", P + "/designs")

@@ -902,7 +902,7 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
         """multipart: one field per file, file0 .. file19 (OctoPrint keeps only the last part of a repeated name, so
         files[] carries one file), plus as / design / token / name / meta."""
         self._need(Permissions.CONTROL)
-        values = flask.request.values
+        values = flask.request.form  # not .values: query args must never supply a file path
         files, upload_dir = [], os.path.realpath(tempfile.gettempdir())
         fields = sorted({k[:-5] for k in values.keys() if re.fullmatch(r"(files\[\]|file\d{1,2})\.path", k)},
                         key=lambda f: -1 if f == "files[]" else int(f[4:]))
@@ -911,10 +911,13 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
             # OctoPrint's upload handler wrote it there; clients can't send *.path fields themselves
             if os.path.dirname(path) != upload_dir or not os.path.basename(path).startswith("octoprint-file-upload-"):
                 return self._reply((400, {"error": "Upload the files as a normal form upload."}))
-            if os.path.getsize(path) > plot_api.UPLOAD_MAX:
-                return self._reply((400, {"error": "An upload can be up to %d MB." % (plot_api.UPLOAD_MAX // 1048576)}))
-            with open(path, "rb") as f:
-                files.append((values.get(field + ".name") or field, f.read()))
+            try:
+                if os.path.getsize(path) > plot_api.UPLOAD_MAX:
+                    return self._reply((400, {"error": "An upload can be up to %d MB." % (plot_api.UPLOAD_MAX // 1048576)}))
+                with open(path, "rb") as f:
+                    files.append((values.get(field + ".name") or field, f.read()))
+            except OSError:
+                return self._reply((400, {"error": "The uploaded file went missing. Upload it again."}))
         form = {k: values.get(k) for k in ("as", "design", "token", "name", "meta") if values.get(k) is not None}
         return self._reply(self._plot.upload(files, form))
 
@@ -1185,7 +1188,7 @@ def _history(name):
 
 
 __plugin_name__ = "Kobra UI"
-__plugin_version__ = "3.0.5"
+__plugin_version__ = "3.0.6"
 __plugin_description__ = "Full-screen console for the Kobra 2 Neo on OctoPrint + Klipper"
 __plugin_pythoncompat__ = ">=3.9,<4"
 __plugin_implementation__ = KobraUiPlugin()

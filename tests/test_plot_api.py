@@ -477,3 +477,56 @@ def test_zip_layers_read_only_headers():
         z.writestr("readme.txt", "hello")
     meta = plot_api.read_meta([("b.zip", buf.getvalue())])
     assert meta["layers"] == ["bottom", "drill", "outline"] and meta["generated"] == "2026-02-03 04:05:06"
+
+
+# --- fix round 1 ------------------------------------------------------------------------------------------------
+def _put(rig, name):
+    os.makedirs(rig.gdir, exist_ok=True)
+    with open(os.path.join(rig.gdir, name), "w") as f:
+        f.write(GCODE)
+
+
+def _design_with_id(rig, did):
+    """A design whose id is chosen, so one id can be a prefix of another's G-code name."""
+    root = rig.api.store.root
+    os.makedirs(os.path.join(root, did, "r1"), exist_ok=True)
+    with open(os.path.join(root, did, "design.json"), "w") as f:
+        json.dump({"id": did, "name": did, "original": "", "notes": "", "settings": {}, "created": 1,
+                   "revisions": [{"n": 1, "files": []}], "history": []}, f)
+
+
+def test_gcode_owner_parses_the_whole_name():
+    assert plot_api.gcode_owner("foo-80fe-r1-top.gcode") == ("foo-80fe", 1)
+    assert plot_api.gcode_owner("foo-80fe-r1-top-302f-r1-top.gcode") == ("foo-80fe-r1-top-302f", 1)
+    assert plot_api.gcode_owner("foo-80fe-r12-bottom.gcode") == ("foo-80fe", 12)
+    assert plot_api.gcode_owner("foo-80fe-r1-top.gcode\n") is None and plot_api.gcode_owner("x.gcode") is None
+
+
+def test_delete_revision_keeps_another_designs_gcode_with_a_prefix_name(rig):
+    _design_with_id(rig, "foo-80fe")
+    _design_with_id(rig, "foo-80fe-r1-top-302f")
+    mine, theirs = "foo-80fe-r1-top.gcode", "foo-80fe-r1-top-302f-r1-top.gcode"
+    _put(rig, mine)
+    _put(rig, theirs)
+    assert rig.api.delete_revision("foo-80fe", 1)[0] == 200
+    assert os.listdir(rig.gdir) == [theirs]
+    _put(rig, mine)
+    assert rig.api.delete("foo-80fe")[0] == 200
+    assert os.listdir(rig.gdir) == [theirs]
+
+
+def test_no_false_409_when_another_design_with_a_prefix_name_plots(rig):
+    _design_with_id(rig, "foo-80fe")
+    _design_with_id(rig, "foo-80fe-r1-top-302f")
+    rig.running("plot/foo-80fe-r1-top-302f-r1-top.gcode")
+    assert rig.api.save_gcode("foo-80fe", 1, {"layer": "top", "text": GCODE})[0] == 200
+    assert rig.api.delete_revision("foo-80fe", 1)[0] == 200
+    assert rig.api.delete("foo-80fe")[0] == 200
+    assert rig.api.delete("foo-80fe-r1-top-302f")[0] == 409  # its own plot still blocks it
+
+
+@pytest.mark.parametrize("rev", [True, False, 1.0, "1"])
+def test_history_revision_must_be_a_whole_number(rig, rev):
+    did = new_design(rig)
+    assert rig.api.add_history(did, {"revision": rev, "layer": "top", "seconds": 1, "passes": 1, "pen_mm": 1})[0] == 400
+    assert rig.api.get(did)[1]["history"] == []

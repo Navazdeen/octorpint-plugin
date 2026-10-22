@@ -33,7 +33,7 @@ LAYERS = ("top", "bottom")
 KLIPPY_TIMEOUT = 60
 TOKEN_RE = re.compile(r"^[0-9a-f]{16}\Z")
 HID_RE = re.compile(r"^[0-9a-f]{8}\Z")
-GCODE_RE = re.compile(r"^[a-z0-9-]{1,40}-[a-z0-9]{4}-r[1-9][0-9]{0,3}-(top|bottom)\.gcode\Z")
+GCODE_RE = re.compile(r"^(?P<id>[a-z0-9-]{1,40}-[a-z0-9]{4})-r(?P<n>[1-9][0-9]{0,3})-(?P<layer>top|bottom)\.gcode\Z")
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 _HEADER_DATE = re.compile(r"G04 EasyEDA[^,*]*,\s*(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})")
 _LAYER_EXT = {"gtl": "top", "gbl": "bottom", "drl": "drill", "gko": "outline", "gm1": "outline"}
@@ -54,6 +54,13 @@ def plot_running(status):
     """Decision 5: Klipper prints (or holds paused) a file under plot/."""
     p = (status or {}).get("print_stats") or {}
     return p.get("state") in ("printing", "paused") and str(p.get("filename") or "").startswith("plot/")
+
+
+def gcode_owner(name):
+    """(design id, revision) of a plot file name, or None. The whole name is parsed, so one design's id being a
+    prefix of another's file name ('foo-80fe' vs 'foo-80fe-r1-top-302f-r1-top.gcode') never mixes them up."""
+    m = GCODE_RE.match(name) if isinstance(name, str) else None
+    return (m.group("id"), int(m.group("n"))) if m else None
 
 
 def display_name(filename):
@@ -194,9 +201,8 @@ class PlotApi:
         return str((st.get("print_stats") or {}).get("filename") or "")[5:] if plot_running(st) else None
 
     def _refuse_if_plotting(self, did, n=None):
-        running = self._running_file()
-        prefix = "%s-r%d-" % (did, n) if n is not None else did + "-r"
-        if running and running.startswith(prefix):
+        owner = gcode_owner(self._running_file())
+        if owner and owner[0] == did and (n is None or owner[1] == n):
             raise Refused(409, "That design is being drawn. Stop the plot first.")
 
     # --- library ------------------------------------------------------------------------------------------
@@ -237,7 +243,7 @@ class PlotApi:
             self._design(did)
             self._refuse_if_plotting(did)
             self.store.delete(did)
-            self._drop_gcode(did + "-r")
+            self._drop_gcode(did)
             return 200, {"deleted": did}
         return self._run(go)
 
@@ -246,15 +252,16 @@ class PlotApi:
             d, r = self._revision(did, n)
             self._refuse_if_plotting(did, r["n"])
             self.store.delete_revision(did, r["n"])
-            self._drop_gcode("%s-r%d-" % (did, r["n"]))
+            self._drop_gcode(did, r["n"])
             return 200, {"deleted": r["n"]}
         return self._run(go)
 
-    def _drop_gcode(self, prefix):
+    def _drop_gcode(self, did, n=None):
         if not os.path.isdir(self.gcode_dir):
             return
         for name in os.listdir(self.gcode_dir):
-            if name.startswith(prefix) and GCODE_RE.match(name):
+            owner = gcode_owner(name)
+            if owner and owner[0] == did and (n is None or owner[1] == n):
                 try:
                     os.remove(_inside(self.gcode_dir, os.path.join(self.gcode_dir, name)))
                 except (OSError, Refused):
@@ -560,6 +567,9 @@ class PlotApi:
             self._design(did)
             if body.get("layer") not in LAYERS:
                 raise Refused(400, "layer must be top or bottom.")
+            rev = body.get("revision")
+            if isinstance(rev, bool) or not isinstance(rev, int):
+                raise Refused(400, "revision must be a revision number like 1.")
             passes = body.get("passes")
             if isinstance(passes, bool) or passes not in (1, 2, 3):
                 raise Refused(400, "passes must be 1, 2 or 3.")
