@@ -157,6 +157,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
       <a class="im-nudge" href="?kui=printer" data-bind="click: nav, attr: { 'aria-current': route() === 'printer' ? 'page' : null }"><i class="fa-solid fa-print"></i>Printer</a>
       <a class="im-nudge" href="?kui=macros" data-bind="click: nav, attr: { 'aria-current': route() === 'macros' ? 'page' : null }"><i class="fa-solid fa-table-cells-large"></i>Macros</a>
       <a class="im-nudge" href="?kui=tune" data-bind="click: nav, attr: { 'aria-current': route() === 'tune' ? 'page' : null }"><i class="fa-solid fa-sliders"></i>Tune</a>
+      <a class="im-nudge" href="?kui=plot" data-bind="click: nav, attr: { 'aria-current': route() === 'plot' ? 'page' : null }"><i class="fa-solid fa-pen-nib"></i>Plot</a>
       <a class="im-nudge" href="?kui=files" data-bind="click: nav, attr: { 'aria-current': route() === 'files' ? 'page' : null }"><i class="fa-regular fa-folder-open"></i>Files</a>
       <a class="im-nudge" href="?kui=mesh" data-bind="click: nav, attr: { 'aria-current': route() === 'mesh' ? 'page' : null }"><i class="fa-solid fa-chart-area"></i>Mesh</a>
       <a class="im-nudge" href="?kui=klipper" data-bind="click: nav, attr: { 'aria-current': (route() === 'klipper' || route() === 'editor') ? 'page' : null }"><i class="fa-solid fa-microchip"></i>Klipper</a>
@@ -566,6 +567,131 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
         </div>
       </section>
 
+      <!-- ================= PLOT ================= -->
+      <section id="kui-plot" data-bind="visible: route() === 'plot'" aria-labelledby="kui-h1-plot">
+        <header class="top kp-top"><h1 id="kui-h1-plot">Plot</h1>
+          <span class="kp-crumbs">
+            <a href="?kui=plot" data-bind="click: plotToLibrary"><i class="fa-solid fa-layer-group" aria-hidden="true"></i>Library</a>
+            <!-- ko if: plotSub().design --><i class="fa-solid fa-chevron-right kp-chev" aria-hidden="true"></i><b data-bind="text: plotSubName()"></b><!-- /ko -->
+          </span>
+          <div class="right">
+            <span class="kp-pill pen" data-bind="visible: plotPen()"><i class="fa-solid fa-pen-nib fa-bounce" aria-hidden="true"></i>Pen mounted</span>
+            <span class="kp-pill" data-bind="css: { warn: !plotHotCold() }"><i class="fa-solid" aria-hidden="true" data-bind="css: plotHotCold() ? 'fa-temperature-low' : 'fa-temperature-high'"></i><span data-bind="text: plotHotCold() ? 'Hotend cold' : 'Hotend warm'"></span></span>
+            <!-- ko template: { name: 'kui-topright' } --><!-- /ko -->
+          </div>
+        </header>
+
+        <div class="kp-lib" id="kui-plot-lib" data-bind="visible: !plotSub().design">
+          <section class="kp-libmain" aria-labelledby="kui-h-plot-designs" data-bind="css: { 'kp-dragging': plotDragging() }, event: { dragenter: plotDragEnter, dragleave: plotDragLeave, dragover: plotDragOver, drop: plotDrop }">
+            <div class="kp-libhead">
+              <h2 id="kui-h-plot-designs">Designs <span class="kp-count" data-bind="text: plotCountText()"></span></h2>
+              <div class="kp-tools">
+                <label class="kp-search"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><input id="kui-plot-q" type="search" autocomplete="off" spellcheck="false" placeholder="Search designs" aria-label="Search designs" data-bind="textInput: plotQuery"></label>
+                <span class="seg kp-seg" id="kui-plot-sort" role="group" aria-label="Sort">
+                  <button type="button" data-sort="recent" data-bind="attr: { 'aria-pressed': plotSort() === 'recent' ? 'true' : 'false' }, click: function () { plotSortBy('recent') }">Recent</button>
+                  <button type="button" data-sort="az" data-bind="attr: { 'aria-pressed': plotSort() === 'az' ? 'true' : 'false' }, click: function () { plotSortBy('az') }">A–Z</button>
+                  <button type="button" data-sort="most" data-bind="attr: { 'aria-pressed': plotSort() === 'most' ? 'true' : 'false' }, click: function () { plotSortBy('most') }">Most drawn</button>
+                </span>
+              </div>
+            </div>
+            <div class="kp-grid" id="kui-plot-grid">
+              <button type="button" class="kp-drop im-drop" id="kui-plot-drop" data-bind="click: plotPick">
+                <i class="fa-solid fa-file-zipper" aria-hidden="true"></i>
+                <b>Drop the EasyEDA Gerber zip</b>
+                <span>or the .GTL / .GBL / .DRL files. The layers are picked out for you.</span>
+                <span class="kb sm kp-choose im-lift"><i class="fa-solid fa-arrow-up-from-bracket" aria-hidden="true"></i>Choose files</span>
+              </button>
+              <!-- ko foreach: plotCards -->
+              <button type="button" class="kp-card" data-bind="attr: { 'data-id': id, 'aria-pressed': sel ? 'true' : 'false' }, css: { sel: sel }, click: $root.plotPickCard">
+                <span class="kp-thumb"><!-- ko if: thumb --><img alt="" data-bind="attr: { src: thumb }"><!-- /ko --><!-- ko ifnot: thumb --><i class="fa-solid fa-microchip" aria-hidden="true"></i><!-- /ko --></span>
+                <span class="kp-dmeta">
+                  <span class="kp-dname" data-bind="text: name"></span>
+                  <span class="kp-dsub" data-bind="text: sub"></span>
+                  <span class="kp-dsub"><!-- ko foreach: tags --><span class="kp-lay" data-bind="text: $data"></span><!-- /ko --><!-- ko if: res --><span class="kp-res" data-bind="css: res.cls"><i class="fa-solid" aria-hidden="true" data-bind="css: res.icon"></i><span data-bind="text: res.text"></span></span><!-- /ko --></span>
+                </span>
+              </button>
+              <!-- /ko -->
+              <p class="kp-empty" data-bind="visible: plotLoaded() && plotDesigns().length && !plotCards().length">No design matches “<span data-bind="text: plotQuery()"></span>”.</p>
+              <p class="kblock kp-wide" data-bind="visible: plotError(), text: plotError()"></p>
+            </div>
+            <input type="file" id="kui-plot-file" multiple hidden accept=".zip,.gtl,.gbl,.drl,.txt,.gko,.gm1" data-bind="event: { change: plotFileChosen }">
+          </section>
+
+          <aside class="kp-panel kp-detail" id="kui-plot-detail" aria-labelledby="kui-plot-name">
+            <div class="kp-phead">
+              <h2 id="kui-plot-name" data-bind="text: plotSel() ? plotSel().name : 'No design yet'"></h2>
+              <div class="kp-aside" data-bind="visible: plotSel()">
+                <button type="button" class="kb sm kp-icon" id="kui-plot-dup" aria-label="Duplicate" title="Duplicate" data-bind="click: plotDuplicate"><i class="fa-regular fa-copy"></i></button>
+                <button type="button" class="kb sm kp-icon" id="kui-plot-del" aria-label="Delete" title="Delete" data-bind="click: plotDelete"><i class="fa-regular fa-trash-can"></i></button>
+              </div>
+            </div>
+            <div class="kp-pbody">
+              <!-- ko ifnot: plotSel() -->
+              <p class="kp-hint" data-bind="text: plotLoaded() && !plotDesigns().length ? 'Drop an EasyEDA Gerber zip on the first tile. Each board you add shows up here with its preview, revisions and drawing history.' : 'Loading…'"></p>
+              <!-- /ko -->
+              <!-- ko if: plotSel() -->
+              <div class="kp-big" id="kui-plot-big">
+                <!-- ko if: !plotCmpOn() && plotSelThumb() --><img alt="Preview of the copper and the pen strokes" data-bind="attr: { src: plotSelThumb() }"><!-- /ko -->
+                <!-- ko if: !plotCmpOn() && !plotSelThumb() --><span class="kp-bigwait"><!-- ko if: plotSelThumbErr() --><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i><span data-bind="text: plotSelThumbErr()"></span><!-- /ko --><!-- ko ifnot: plotSelThumbErr() --><span class="spin" aria-hidden="true"></span>Drawing the preview…<!-- /ko --></span><!-- /ko -->
+                <canvas id="kui-plot-cmp" width="640" height="480" data-bind="visible: plotCmpOn()" role="img" aria-label="Copper added and removed between the two revisions"></canvas>
+                <div class="kp-cmpkey" data-bind="visible: plotCmpOn()">
+                  <span><i class="kp-sw add" aria-hidden="true"></i><span data-bind="text: 'Added in ' + plotCmpLegend().b"></span></span>
+                  <span><i class="kp-sw del" aria-hidden="true"></i><span data-bind="text: 'Removed since ' + plotCmpLegend().a"></span></span>
+                  <span><i class="kp-sw same" aria-hidden="true"></i>Same in both</span>
+                </div>
+                <button type="button" class="kb sm kp-icon kp-cmpclose" id="kui-plot-cmp-close" aria-label="Close the comparison" title="Close the comparison" data-bind="visible: plotCmpOn(), click: plotCmpClose"><i class="fa-solid fa-xmark"></i></button>
+              </div>
+
+              <div class="kp-sect"><i class="fa-solid fa-pen" aria-hidden="true"></i>Name</div>
+              <div class="kp-namefield">
+                <div class="kp-inp" id="kui-plot-namebox" data-bind="visible: !plotRenaming(), click: plotRenameStart"><span class="kp-nm" data-bind="text: plotSel().name"></span><span class="u" data-bind="text: plotSelWas()"></span></div>
+                <input class="kp-inp" id="kui-plot-rename" maxlength="80" autocomplete="off" spellcheck="false" aria-label="Design name" data-bind="visible: plotRenaming(), textInput: plotRenameText, event: { keydown: plotRenameKey, blur: plotRenameSave }">
+                <button type="button" class="kb sm kp-icon im-edit" id="kui-plot-rename-btn" aria-label="Rename" title="Rename" data-bind="click: plotRenameStart"><i class="fa-solid fa-pen"></i></button>
+              </div>
+              <div class="kp-sect"><i class="fa-solid fa-layer-group" aria-hidden="true"></i>Layers</div>
+              <div class="kp-dsub" id="kui-plot-layers" data-bind="foreach: plotSelLayers"><span class="kp-lay" data-bind="text: text, css: { on: on }"></span></div>
+              <div class="kp-sect"><i class="fa-regular fa-note-sticky" aria-hidden="true"></i>Notes</div>
+              <textarea class="kp-notes" id="kui-plot-notes" maxlength="2000" rows="2" placeholder="What worked, what to change next time" aria-label="Notes" data-bind="value: plotNotes, event: { blur: plotNotesSave }"></textarea>
+              <div class="kp-sect"><i class="fa-solid fa-code-compare" aria-hidden="true"></i>Revisions
+                <button type="button" class="kb sm kp-cmpbtn" id="kui-plot-compare" data-bind="enable: plotCmpReady(), click: plotCompare, css: { 'is-busy': plotCmpBusy() }"><i class="fa-solid fa-code-compare" aria-hidden="true"></i>Compare</button></div>
+              <div class="kp-revs" id="kui-plot-revs" data-bind="foreach: plotRevs">
+                <label class="kp-rev" data-bind="attr: { 'data-n': n }">
+                  <input type="checkbox" class="kp-cmp" data-bind="checked: picked, click: $root.plotCmpToggle, attr: { 'aria-label': 'Compare ' + label }">
+                  <b class="num" data-bind="text: label"></b><span class="kp-rsub" data-bind="text: sub"></span><span class="kp-lay on" data-bind="visible: latest">latest</span>
+                </label>
+              </div>
+              <p class="kp-small" data-bind="visible: plotRevs().length > 1 && !plotCmpOn() && !plotCmpErr()">Tick two revisions and Compare to see the copper that changed.</p>
+              <p class="kblock" data-bind="visible: plotCmpErr(), text: plotCmpErr()"></p>
+              <div class="kp-sect"><i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i><span id="kui-plot-hist-h" data-bind="text: plotHistTitle()"></span></div>
+              <div class="kp-hist" id="kui-plot-hist" data-bind="foreach: plotHist">
+                <div class="kp-hrow" data-bind="attr: { title: note }">
+                  <span class="kp-ht"><!-- ko if: img --><img alt="" data-bind="attr: { src: img }"><!-- /ko --><!-- ko ifnot: img --><i class="fa-regular fa-image" aria-hidden="true"></i><!-- /ko --></span>
+                  <span class="kp-hm"><span data-bind="text: when"></span><small data-bind="text: line"></small></span>
+                  <!-- ko if: res --><span class="kp-res" data-bind="css: res.cls"><i class="fa-solid" aria-hidden="true" data-bind="css: res.icon"></i><span data-bind="text: res.text"></span></span><!-- /ko -->
+                  <!-- ko ifnot: res --><span class="kp-res"></span><!-- /ko -->
+                </div>
+              </div>
+              <!-- /ko -->
+              <div class="kp-where"><i class="fa-solid fa-circle-info" aria-hidden="true"></i>Designs and their plot files live in the plugin's own folder and run through Klipper's SD card, so they never appear among your print files.</div>
+            </div>
+            <div class="kp-pfoot">
+              <div class="kp-row">
+                <button type="button" class="kb im-edit" id="kui-plot-edit" data-bind="enable: !!plotSelLatest(), click: plotEditSettings"><i class="fa-solid fa-pen-to-square"></i>Edit settings</button>
+                <button type="button" class="kb primary" id="kui-plot-open" data-bind="enable: !!plotSelLatest(), click: plotOpenSel"><i class="fa-solid fa-arrow-right-to-bracket"></i>Open on the workbench</button>
+              </div>
+            </div>
+          </aside>
+        </div>
+
+        <!-- the workbench (?kui=plot&design=<id>&rev=<n>) -->
+        <div class="kp-lib kp-work" id="kui-plot-work" data-bind="visible: !!plotSub().design">
+          <section class="kp-libmain kp-workwait" aria-label="Workbench">
+            <p><i class="fa-solid fa-screwdriver-wrench" aria-hidden="true"></i><span data-bind="text: 'The workbench for ' + plotSubName() + ' is not built yet.'"></span></p>
+            <a class="kb" href="?kui=plot" data-bind="click: plotToLibrary"><i class="fa-solid fa-layer-group"></i>Back to the library</a>
+          </section>
+        </div>
+      </section>
+
       <section data-bind="visible: route() === 'files'" aria-labelledby="kui-h1-files">
         <header class="top"><h1 id="kui-h1-files">Files</h1><span class="finding" data-bind="html: filesFinding()"></span>
           <div class="right" data-bind="template: { name: 'kui-topright' }"></div></header>
@@ -851,6 +977,33 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
         <button class="kb" data-bind="visible: popupIsM600(), click: function() { gcode('LOAD_FILAMENT') }"><i class="fa-solid fa-arrow-down-long"></i>Load</button>
         <button class="kb" data-bind="click: function() { gcode('PURGE_FILAMENT LENGTH=10') }"><i class="fa-solid fa-droplet"></i>Purge more</button>
         <button class="kb primary" data-bind="click: resumePrint"><i class="fa-solid fa-play"></i>Resume</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="kmodalwrap" id="kui-plot-up" data-bind="visible: !!plotUp()" role="dialog" aria-modal="true" aria-labelledby="kui-plot-up-h">
+    <div class="kmodal kp-up" data-bind="with: plotUp">
+      <button type="button" class="iconbtn sm kclose kp-icon" aria-label="Close" data-bind="click: $root.plotUpCancel"><i class="fa-solid fa-xmark"></i></button>
+      <h4 id="kui-plot-up-h"><i class="fa-solid fa-file-zipper"></i><span data-bind="text: 'Add ' + title"></span></h4>
+      <p class="kp-upsum num" data-bind="text: summary"></p>
+      <div class="kp-choices" role="radiogroup" aria-label="Where it goes">
+        <!-- ko if: match -->
+        <label class="kp-choice" id="kui-plot-up-rev"><input type="radio" name="kp-up" value="rev" data-bind="checked: $root.plotUpMode">
+          <span>New revision of <b data-bind="text: match.name"></b><small data-bind="text: 'Becomes ' + match.next + '. Its settings carry over; the older revisions and the drawing history stay.'"></small></span></label>
+        <!-- /ko -->
+        <label class="kp-choice" id="kui-plot-up-new"><input type="radio" name="kp-up" value="new" data-bind="checked: $root.plotUpMode">
+          <span>New design<small>A separate entry in the library with its own settings.</small></span></label>
+        <input class="kp-upname" id="kui-plot-up-name" maxlength="80" autocomplete="off" spellcheck="false" aria-label="Name of the new design" data-bind="textInput: $root.plotUpName, visible: $root.plotUpMode() === 'new'">
+        <!-- ko if: others.length -->
+        <label class="kp-choice" id="kui-plot-up-other"><input type="radio" name="kp-up" value="other" data-bind="checked: $root.plotUpMode">
+          <span>New revision of another design<small>For a board whose file name changed.</small></span></label>
+        <select class="kp-upname" id="kui-plot-up-sel" aria-label="Design" data-bind="options: others, optionsText: 'name', optionsValue: 'id', value: $root.plotUpOther, event: { change: $root.plotUpPickOther }, visible: $root.plotUpMode() === 'other'"></select>
+        <!-- /ko -->
+      </div>
+      <p class="kblock" role="alert" data-bind="visible: $root.plotUpErr(), text: $root.plotUpErr()"></p>
+      <div class="foot">
+        <button type="button" class="kb" id="kui-plot-up-cancel" data-bind="click: $root.plotUpCancel"><i class="fa-solid fa-xmark"></i>Cancel</button>
+        <button type="button" class="kb primary im-lift" id="kui-plot-up-go" data-bind="click: $root.plotUpGo, css: { 'is-busy': $root.plotUpBusy() }"><i class="fa-solid fa-arrow-up-from-bracket"></i><span data-bind="text: $root.plotUpGoText()"></span></button>
       </div>
     </div>
   </div>

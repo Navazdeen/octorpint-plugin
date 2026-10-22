@@ -159,6 +159,7 @@ class PlotStore:
                     "drawn_count": len(hist),
                     "last_result": last.get("result") if last else None,
                     "created": d.get("created"),
+                    "revision": last_rev.get("n"), "revisions": len(revs),
                 })
         return out
 

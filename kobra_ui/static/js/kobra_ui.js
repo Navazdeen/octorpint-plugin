@@ -755,19 +755,23 @@ $(function () {
         /* ====================== routing ============================= */
         self.route = ko.observable("printer");
         // OctoPrint owns location.hash for its tabs, so the app routes on ?kui=<view>[&cfg=<file>]
-        var ROUTES = ["printer", "macros", "tune", "files", "mesh", "klipper", "editor"];
+        // (the Plot tab adds &design=<id>&rev=<n> for the workbench, kobra_plot.js)
+        var ROUTES = ["printer", "macros", "tune", "plot", "files", "mesh", "klipper", "editor"];
         function readUrl() {
             var q = new URLSearchParams(window.location.search);
             var r = q.get("kui");
-            return { route: ROUTES.indexOf(r) >= 0 ? r : "printer", cfg: q.get("cfg") || "printer.cfg" };
+            return { route: ROUTES.indexOf(r) >= 0 ? r : "printer", cfg: q.get("cfg") || "printer.cfg", q: q };
         }
         function urlFor(route, cfg) { return "?kui=" + route + (route === "editor" ? "&cfg=" + encodeURIComponent(cfg) : ""); }
+        function plotUrl(u) { if (self.plotApplyUrl) self.plotApplyUrl(u.route === "plot" ? u.q : new URLSearchParams()); }
         self.go = function (route, cfg, replace) {
             var cur = { route: self.route(), cfg: self.edName() };
-            if (route === cur.route && (route !== "editor" || cfg === cur.cfg)) return;
+            var plotSub = route === "plot" && self.plotSub && self.plotSub().design;   // the rail's Plot link leaves the workbench for the Library
+            if (route === cur.route && !plotSub && (route !== "editor" || cfg === cur.cfg)) return;
             if (cur.route === "editor" && !self.leaveEditorOk(function () { self.go(route, cfg, replace); })) return;
             if (route === "editor") self.loadEditor(cfg);
             history[replace ? "replaceState" : "pushState"]({ kui: route, cfg: cfg }, "", urlFor(route, cfg));
+            plotUrl({ route: route, q: new URLSearchParams() });
             self.route(route);
         };
         self.nav = function (d, e) {
@@ -784,11 +788,13 @@ $(function () {
                 return;
             }
             if (u.route === "editor" && (u.cfg !== self.edName() || !self.edLoaded())) self.loadEditor(u.cfg);
+            plotUrl(u);
             self.route(u.route);
         });
         function applyUrl() {
             var u = readUrl();
             if (u.route === "editor") self.loadEditor(u.cfg);
+            plotUrl(u);
             self.route(u.route);
         }
         self.route.subscribe(function (r) {
@@ -798,7 +804,8 @@ $(function () {
             self.showTop(false);
             if (r === "mesh") setTimeout(function () { self.drawMesh3d(true); }, 50);
             if (r === "klipper" || r === "editor") self.refreshExtras();
-            document.title = { printer: "Kobra 2 Neo", macros: "Macros", tune: "Tune", files: "Files", mesh: "Bed mesh", klipper: "Klipper", editor: self.edName() }[r] + " · OctoPrint";
+            if (r === "plot" && self.plotEnter) self.plotEnter();
+            document.title = { printer: "Kobra 2 Neo", macros: "Macros", tune: "Tune", plot: "Plot", files: "Files", mesh: "Bed mesh", klipper: "Klipper", editor: self.edName() }[r] + " · OctoPrint";
         });
 
         /* ====================== files =============================== */
@@ -1324,6 +1331,7 @@ $(function () {
                 if (self.promptVisible()) { self.promptNo(); return false; }
                 if (self.diffVisible()) { self.diffVisible(false); return false; }
                 if (self.offsetVisible()) { self.offsetVisible(false); return false; }
+                if (self.plotUp && self.plotUp()) { self.plotUpCancel(); return false; }
                 if (self.openMenu()) { self.openMenu(null); return false; }
             }
             if (e.key === "Escape" && self.dockOpen()) { self.dockOpen(false); $("#kui-cmd").trigger("blur"); return false; }
@@ -1869,6 +1877,8 @@ $(function () {
         if (window.KobraTune) window.KobraTune(self, { PLUGIN: PLUGIN, store: store, esc: esc, num: num, k: k, schedulePack: schedulePack });
         // calibration wizards (frame and Z offset paper test) live in kobra_wizards.js
         if (window.KobraWizards) window.KobraWizards(self, { PLUGIN: PLUGIN, store: store, esc: esc, num: num, k: k, schedulePack: schedulePack });
+        // PCB pen plotter (Library, workbench) lives in kobra_plot.js
+        if (window.KobraPlot) window.KobraPlot(self, { PLUGIN: PLUGIN, store: store, esc: esc, num: num, k: k, schedulePack: schedulePack });
     }
 
     OCTOPRINT_VIEWMODELS.push({

@@ -113,6 +113,10 @@ def test_list_summary(tmp_path):
     row = s.list()[0]
     assert row["drawn_count"] == 2 and row["last_result"] == "bridged" and row["last_drawn"] == 200
     assert row["size_mm"] == [30, 40] and row["layers"] == ["top"] and row["name"] == "A"
+    # the latest revision number (the Library's thumbnail is that revision's preview.png) and how many there are
+    assert row["revision"] == 1 and row["revisions"] == 1
+    s.add_revision(did, {"a.gtl": b"2"}, {})
+    assert s.list()[0]["revision"] == 2 and s.list()[0]["revisions"] == 2
 
 
 def _only(tmp_path, names):
