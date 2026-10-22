@@ -23,6 +23,8 @@ _STARTS = ("M24", "RESUME", "PRINT_START", "START_PRINT", "SDCARD_PRINT_FILE")
 _MOVES = ("G0", "G1", "G2", "G3", "G28", "G29", "BED_MESH_CALIBRATE", "PROBE", "PROBE_ACCURACY", "PROBE_CALIBRATE", "Z_ENDSTOP_HIT")
 _RESTARTS = ("FIRMWARE_RESTART", "RESTART", "SAVE_CONFIG")
 BLOCKED_NAMES = frozenset(_STARTS + _MOVES + _RESTARTS + ("PLOT_PEN", "PID_CALIBRATE"))
+# a macro that writes these can arm another macro (pause at layer) or change the pen flag
+_STATE_WRITERS = frozenset(("SAVE_VARIABLE", "SET_GCODE_VARIABLE"))
 HEATING_NAMES = frozenset(("M104", "M109", "M140", "M190", "SET_HEATER_TEMPERATURE"))
 # Klipper commands (not macros) a rule may run
 COMMANDS = frozenset(("SET_PRESSURE_ADVANCE", "M106", "M107", "SET_FAN_SPEED", "TURN_OFF_HEATERS", "M220", "M221",
@@ -58,7 +60,15 @@ def blocked_reason(name, macros):
         return "moves the printer"
     if name == "PID_CALIBRATE":
         return "runs a PID calibration"
-    hints = (_macro(name, macros) or {}).get("hints") or []
+    m = _macro(name, macros) or {}
+    hints = m.get("hints") or []
+    if m.get("slicer"):
+        return "is run by the slicer during a print"
+    if "dynamic" in hints:
+        return "runs a command chosen while it runs"
+    for c in m.get("calls") or []:
+        if c in BLOCKED_NAMES or c.startswith("_PLOT") or c in _STATE_WRITERS:
+            return "calls %s" % c
     if "moves" in hints:
         return "moves the printer"
     if "homes" in hints:

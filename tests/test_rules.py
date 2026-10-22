@@ -131,3 +131,53 @@ def test_atomic_save_keeps_old_file_on_error(tmp_path, monkeypatch):
         s.save_rule(validate_rule(rule(), MACROS))
     assert open(path).read() == before
     assert not [f for f in os.listdir(str(tmp_path)) if f.startswith(".rules-")]
+
+
+# ---- final review C1/I1: blocking is computed from everything a macro can reach, on the real macros.cfg ----
+import configparser
+
+from macros import parse_macros
+
+HERE = os.path.dirname(__file__)
+
+
+def real_macros():
+    cp = configparser.RawConfigParser(strict=False, inline_comment_prefixes=(";", "#"))
+    with open(os.path.join(HERE, "..", "klipper", "macros.cfg")) as f:
+        cp.read_file(f)
+    return parse_macros({s.lower(): dict(cp.items(s)) for s in cp.sections()})
+
+
+REAL = real_macros()
+
+
+@pytest.mark.parametrize("name", ["SET_PAUSE_NEXT_LAYER", "SET_PAUSE_AT_LAYER", "SET_PRINT_STATS_INFO", "START_PRINT", "PRINT_END",
+                                  "PLOT_PEN", "PARK", "CLEAN_NOZZLE", "LOAD_FILAMENT", "MESH_CALIBRATE", "PID_BED", "PID_HOTEND"])
+def test_real_config_blocked(name):
+    assert rules.blocked_reason(name, REAL), name
+
+
+@pytest.mark.parametrize("name", ["COOLDOWN"])
+def test_real_config_allowed(name):
+    assert rules.blocked_reason(name, REAL) is None
+
+
+def test_pause_at_layer_smuggling_refused():
+    with pytest.raises(RuleError):
+        validate_rule(rule(actions=macro("SET_PAUSE_NEXT_LAYER", "MACRO=FIRMWARE_RESTART")), REAL)
+    with pytest.raises(RuleError):
+        validate_rule(rule(actions=macro("SET_PRINT_STATS_INFO", "CURRENT_LAYER=1")), REAL)
+
+
+def test_callers_of_pen_and_print_commands_blocked():
+    ms = parse_macros({
+        "gcode_macro OFF_AND_PEN": {"gcode": "TURN_OFF_HEATERS\n{% if true %}PLOT_PEN VALUE=0{% endif %}"},
+        "gcode_macro RUN_FILE": {"gcode": "SDCARD_PRINT_FILE FILENAME=x.gcode"},
+        "gcode_macro PEN_VAR": {"gcode": "SAVE_VARIABLE VARIABLE=plot_pen VALUE=0"},
+        "gcode_macro CALL_ANY": {"gcode": "{params.WHAT}"},
+        "gcode_macro OUTER": {"gcode": "RUN_FILE"},
+        "gcode_macro SAY": {"gcode": "{action_respond_info(\"hi\")}\nM117 hi"},
+    })
+    for n in ("OFF_AND_PEN", "RUN_FILE", "PEN_VAR", "CALL_ANY", "OUTER"):
+        assert rules.blocked_reason(n, ms), n
+    assert rules.blocked_reason("SAY", ms) is None

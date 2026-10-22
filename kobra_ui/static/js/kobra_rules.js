@@ -199,6 +199,7 @@ window.KobraRules = function (self, h) {
     function pick(id) {
         var r = data.rules.filter(function (x) { return x.id === id; })[0];
         sel = r ? r.id : null; draft = r ? clone(r) : null; dirty = false;
+        if ($id("kui-rule-runmac")) $id("kui-rule-runmac").checked = false;   // "also run the macro" is per test, never carried over
         render();
         if (window.matchMedia("(max-width: 640px)").matches && draft) $id("kui-rules-editor").classList.add("open");
     }
@@ -222,6 +223,12 @@ window.KobraRules = function (self, h) {
             return saved;
         }, function (x) { var e = errText(x, "Couldn't save the rule."); if (quiet) self.toast(e, "bad"); else status(["fa-circle-exclamation", "bad", e]); throw x; });
     }
+    // test routes answer 202 {job} at once; the result arrives as a plugin message {rules_test: {job, result}}
+    var tests = {};
+    function startTest(path, body, done) {
+        return req("POST", path, body).then(function (r) { tests[r.job] = done; }, function (x) { done(null, errText(x, "The test didn't run.")); });
+    }
+    self.rulesTestDone = function (d) { var f = tests[d.job]; if (f) { delete tests[d.job]; f(d.result); } };
     self.rulesLast = function (d) {
         var r = data.rules.filter(function (x) { return x.id === d.id; })[0];
         if (r) { r.last = d.last; renderList(); }
@@ -307,9 +314,10 @@ window.KobraRules = function (self, h) {
             if (!draft.id || dirty) { status(["fa-circle-info", "", "Save your changes first, then test."]); return; }
             var run = $id("kui-rule-runmac").checked;
             status(["fa-spinner fa-spin", "", "Sending a test…"]);
-            req("POST", "/" + encodeURIComponent(draft.id) + "/test", { run_macros: run }).then(function (r) {
-                status([failed(r.result) ? "fa-circle-exclamation" : "fa-paper-plane im-pop", failed(r.result) ? "bad" : "good", "Test: " + r.result + "."]);
-            }, function (x) { status(["fa-circle-exclamation", "bad", errText(x, "The test didn't run.")]); });
+            startTest("/" + encodeURIComponent(draft.id) + "/test", { run_macros: run }, function (result, err) {
+                if (err) { status(["fa-circle-exclamation", "bad", err]); return; }
+                status([failed(result) ? "fa-circle-exclamation" : "fa-paper-plane im-pop", failed(result) ? "bad" : "good", "Test: " + result + "."]);
+            });
             return;
         }
         if (t.id === "kui-rule-dup" && draft.id) {
@@ -333,11 +341,12 @@ window.KobraRules = function (self, h) {
         if (t.id === "kui-ntfy-fold") { setFold($id("kui-ntfy-body").hidden); return; }
         if (t.id === "kui-ntfy-test") {
             ntfyResult(true, "Sending…");
-            req("POST", "/notify/test", { snapshot: $id("kui-ntfy-snap").checked }).then(function (r) {
-                var good = /^sent/.test(r.result);
-                ntfyResult(good, good ? "Sent. Check your phone." : r.result);
+            startTest("/notify/test", { snapshot: $id("kui-ntfy-snap").checked }, function (result, err) {
+                if (err) { ntfyResult(false, err); return; }
+                var good = /^sent/.test(result);
+                ntfyResult(good, good ? "Sent. Check your phone." : result);
                 if (good) { store("ntfy.tested", "1"); ntfyRender(); }
-            }, function (x) { ntfyResult(false, errText(x, "The test wasn't sent.")); });
+            });
             return;
         }
         if (t.id === "kui-ntfy-newtopic") {

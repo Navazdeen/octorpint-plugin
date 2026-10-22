@@ -15,7 +15,7 @@ const REF = REPO + "/docs/superpowers/specs/assets/2026-10-22-rules-reference.ht
 
 /* ------------------------------ the fake rules API ------------------------------ */
 const NOW = Date.now() / 1000;
-let STATE;
+let STATE, JOB = 0;
 function seed() {
   const n = (t, m, pri, snap) => ({ type: "notify", title: t, message: m, priority: pri || "normal", snapshot: !!snap });
   STATE = {
@@ -60,8 +60,12 @@ function rulesFake(route, req) {
   }
   let mm;
   if (m === "DELETE" && (mm = /^\/rules\/(r-[0-9a-f]+)$/.exec(url))) { STATE.rules = STATE.rules.filter(r => r.id !== mm[1]); return json(200, { deleted: mm[1] }); }
-  if (m === "POST" && /^\/rules\/r-[0-9a-f]+\/test$/.test(url)) return json(200, { result: body.run_macros ? "ran COOLDOWN, sent" : "skipped: not run in a test, sent" });
-  if (m === "POST" && url === "/rules/notify/test") return json(200, { result: "sent" });
+  // test routes answer 202 {job}; the result comes later as the plugin message {rules_test: {job, result}}
+  const later = (result) => { const job = "j" + (++JOB); const pg = req.frame().page();
+    setTimeout(() => pg.evaluate(([j, r]) => ko.dataFor(document.getElementById("kui")).rulesTestDone({ job: j, result: r }), [job, result]).catch(() => {}), 150);
+    return json(202, { job }); };
+  if (m === "POST" && /^\/rules\/r-[0-9a-f]+\/test$/.test(url)) return later(body.run_macros ? "ran COOLDOWN, sent" : "skipped: not run in a test, sent");
+  if (m === "POST" && url === "/rules/notify/test") return later("sent");
   if (m === "POST" && url === "/rules/notify/topic") { STATE.notify.topic = "kobra-newtopic0000000000001"; return json(200, { topic: STATE.notify.topic }); }
   if (m === "POST" && url === "/rules/notify") { Object.assign(STATE.notify, body, { has_token: STATE.notify.has_token || !!body.token }); delete STATE.notify.token; return json(200, STATE.notify); }
   if (m === "GET" && url === "/rules/notify") return json(200, STATE.notify);

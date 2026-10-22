@@ -15,6 +15,15 @@ class Rig(object):
         self.settings = {"server": "https://ntfy.sh", "topic": "kobra-abcdefghijklmnopqrst", "token": "tk_x", "click_url": ""}
         self.store = RuleStore(str(tmp / "rules.json"))
         self.api = RulesApi(self.store, lambda: MACROS, lambda: dict(self.settings), self._save, self._run, sender=self._send, snapper=lambda: b"jpg")
+        self.results = {}
+        self.api.on_test = lambda job, result: self.results.__setitem__(job, result)
+
+    def wait(self, reply):
+        """A test route's 202 {job}: wait for its result like the browser does (a plugin message)."""
+        code, body = reply
+        assert code == 202 and body["job"]
+        self.api.join_tests()
+        return self.results[body["job"]]
 
     def _save(self, s):
         self.settings = s
@@ -80,12 +89,10 @@ def test_delete(rig):
 
 def test_test_route_never_runs_macros_unless_asked(rig):
     rid = [r for r in rig.api.rules() if r["name"] == "Print finished"][0]["id"]
-    code, body = rig.api.test(rid, run_macros=False)
-    assert code == 200 and rig.scripts == [] and body["result"] == "skipped: not run in a test, sent"
+    assert rig.wait(rig.api.test(rid, run_macros=False)) == "skipped: not run in a test, sent" and rig.scripts == []
     assert rig.sent[0]["message"] == "bracket_v3.gcode in 2 h 14 min."
     assert [r for r in rig.api.rules() if r["id"] == rid][0]["last"]["result"] == ""   # a test doesn't count as a run
-    code, body = rig.api.test(rid, run_macros=True)
-    assert rig.scripts == ["COOLDOWN"] and body["result"] == "ran COOLDOWN, sent"
+    assert rig.wait(rig.api.test(rid, run_macros=True)) == "ran COOLDOWN, sent" and rig.scripts == ["COOLDOWN"]
 
 
 def test_notify_save_keeps_token_when_not_sent(rig):
@@ -95,8 +102,7 @@ def test_notify_save_keeps_token_when_not_sent(rig):
 
 
 def test_notify_test_with_topic_override_leaves_saved_topic(rig):
-    code, body = rig.api.notify_test({"snapshot": True, "topic": "kobra-livecheck-abc123"})
-    assert code == 200 and body["result"] == "sent"
+    assert rig.wait(rig.api.notify_test({"snapshot": True, "topic": "kobra-livecheck-abc123"})) == "sent"
     assert rig.sent[0]["topic"] == "kobra-livecheck-abc123" and rig.sent[0]["image"] == b"jpg"
     assert rig.settings["topic"] == "kobra-abcdefghijklmnopqrst"
     assert rig.api.notify_test({"topic": "bad/topic"})[0] == 400
@@ -109,7 +115,26 @@ def test_notify_topic_regenerates(rig):
 
 def test_partial_saved_settings_fall_back_to_defaults(rig):
     rig.settings = {"topic": "kobra-abcdefghijklmnopqrst", "click_url": ""}   # OctoPrint returns only the stored keys
-    code, body = rig.api.notify_test({})
-    assert code == 200 and body["result"] == "sent"
+    assert rig.wait(rig.api.notify_test({})) == "sent"
     _, listed = rig.api.list(can_settings=True)
     assert listed["notify"]["server"] == "https://ntfy.sh"
+
+
+def test_test_routes_return_at_once_and_one_at_a_time(rig):   # final review I5: never block OctoPrint's web thread
+    import threading
+    import time
+    gate = threading.Event()
+    rig.api.worker._send = lambda *a, **k: (gate.wait(5), "sent")[1]
+    t0 = time.time()
+    code, body = rig.api.notify_test({})
+    assert code == 202 and time.time() - t0 < 0.2
+    assert rig.api.notify_test({})[0] == 409
+    gate.set()
+    rig.api.join_tests()
+    assert rig.results[body["job"]] == "sent"
+
+
+def test_test_with_macros_refuses_during_a_plot(rig):   # a test must not run a macro while a plot runs
+    rig.api.plotting = lambda: True
+    rid = [r for r in rig.api.rules() if r["name"] == "Print finished"][0]["id"]
+    assert rig.wait(rig.api.test(rid, run_macros=True)) == "skipped: a plot is running, sent" and rig.scripts == []

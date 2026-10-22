@@ -192,3 +192,31 @@ def test_runtime_recheck_uses_current_macro_hints():
 def test_disabled_rules_never_fire():
     e, _ = engine([mk("done", {"type": "print_done", "result": "any", "kind": "print"}, enabled=False)])
     assert run(e, [st("printing"), st("complete")]) == []
+
+
+def test_idle_rule_waits_for_its_condition():   # final review I2: the starter "Cool down when idle"
+    c = Clock()
+    e, _ = engine([mk("idle", {"type": "idle", "minutes": 10}, conditions=[{"type": "temp", "heater": "extruder", "dir": "above", "value": 50}])], clock=c)
+    c.t += 11 * 60
+    assert e.tick() == []                 # idle but cold: nothing, and the rule stays armed
+    assert ids(e.feed(st(nozzle=200), True)) == ["idle"]   # preheated and left alone: fires as soon as it's hot
+    c.t += 60
+    assert e.tick() == []
+
+
+def test_print_rule_with_failing_condition_can_still_fire_on_layer():
+    e, _ = engine([mk("l2", {"type": "layer", "layer": 2}, conditions=[{"type": "temp", "heater": "extruder", "dir": "above", "value": 50}])])
+    assert run(e, [st("printing", layer=2, nozzle=30)]) == []
+    assert ids(run(e, [st("printing", layer=3, nozzle=210)])) == []   # the layer-2 edge has passed; no late fire
+    assert ids(run(e, [st("complete"), st("printing", file="n.gcode", layer=1, nozzle=210), st("printing", file="n.gcode", layer=2, nozzle=210)])) == ["l2"]
+
+
+def test_temp_rule_in_cooldown_fires_when_cooldown_ends_if_still_true():
+    c = Clock()
+    e, _ = engine([mk("hot", {"type": "temp", "heater": "extruder", "dir": "above", "value": 50}, cooldown_min=10)], clock=c)
+    assert ids(run(e, [st(nozzle=60)])) == ["hot"]
+    run(e, [st(nozzle=40)])
+    c.t += 60
+    assert run(e, [st(nozzle=60)]) == []      # in cooldown, but not used up
+    c.t += 10 * 60
+    assert ids(run(e, [st(nozzle=61)])) == ["hot"]

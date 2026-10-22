@@ -158,54 +158,52 @@ class RuleEngine(object):
         return True
 
     def _fire(self, kind, status, **info):
+        """Fire every enabled rule of this trigger kind whose edge, conditions and cooldown all pass. A trigger is
+        used up (once per print, or until its condition clears) only when its rule actually fires."""
         out = []
         for r in self._enabled():
             trig = r["trigger"]
-            if trig["type"] != kind or not self._edge(r, trig, status, info):
+            if trig["type"] != kind:
                 continue
-            if not self._conditions_hold(r, status):
+            claim = self._edge(r, trig, status, info)
+            if claim is None or not self._conditions_hold(r, status):
                 continue
             now = self._clock()
             cool = (r.get("cooldown_min") or 0) * 60
             if cool and r["id"] in self._last_fire and now - self._last_fire[r["id"]] < cool:
                 continue
+            claim()
             self._last_fire[r["id"]] = now
             out.append(Fired(r["id"], r["actions"], dict(self._ctx(status, info), event=kind), self._skipped(r, status)))
         return out
 
     def _edge(self, r, trig, status, info):
+        """None when this status is not the rule's edge; otherwise a function that uses the edge up."""
         kind, rid = trig["type"], r["id"]
         if kind in ("print_started", "layer", "print_done"):
             if kind != "layer" and not self._kind_ok(trig, status):
-                return False
+                return None
             if kind == "layer":
                 layer, prev = info.get("layer"), info.get("prev_layer")
                 if layer is None or layer < trig["layer"] or (prev is not None and prev >= trig["layer"]):
-                    return False
+                    return None
             if kind == "print_done" and trig.get("result", "any") not in ("any", info.get("result")):
-                return False
+                return None
             once = (rid, self._key)
             if once in self._fired:
-                return False
-            self._fired.add(once)
-            return True
-        if kind == "temp":
-            holds = self._temp_holds(trig, status)
-            if not holds:
-                self._armed[rid] = True
-                return False
-            if self._armed.get(rid, True):
-                self._armed[rid] = False
-                return True
-            return False
-        if kind == "idle":
-            if self._idle_since is None or self._clock() - self._idle_since < trig["minutes"] * 60:
-                return False
-            if self._armed.get(rid, True):
-                self._armed[rid] = False
-                return True
-            return False
-        return True   # paused, klipper_down: the caller already found the edge
+                return None
+            return lambda: self._fired.add(once)
+        if kind in ("temp", "idle"):
+            if kind == "temp":
+                if not self._temp_holds(trig, status):
+                    self._armed[rid] = True      # the condition cleared: the rule may fire again
+                    return None
+            elif self._idle_since is None or self._clock() - self._idle_since < trig["minutes"] * 60:
+                return None
+            if not self._armed.get(rid, True):
+                return None
+            return lambda: self._armed.__setitem__(rid, False)
+        return lambda: None   # paused, klipper_down: the caller already found the edge
 
     def _ctx(self, status, info):
         fname = _get(status, "print_stats", "filename") or (self._key[0] if self._key else "")

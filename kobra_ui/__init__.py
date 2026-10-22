@@ -47,6 +47,7 @@ MAX_CONFIG_BYTES = 1024 * 1024
 CONSOLE_LINES = 300
 QUEUE_TIMEOUT = 30  # restart / probe-abort scripts from the queue thread
 QUEUE_BACKOFF = 60  # seconds before the queue retries after a failed action
+RULES_SCRIPT_WAIT = 10  # a rule's macro: then "queued (Klipper is busy)"; the notification behind it goes out
 RUN_TIMEOUT = 30 * 60  # longest a button command may run (heat soak + mesh fits easily)
 
 SUBSCRIBE_OBJECTS = {
@@ -354,11 +355,26 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
             self._rules_settings_save(s)
         self._rules = rules_api.RulesApi(krules.RuleStore(os.path.join(data, "rules.json")), self._macro_list,
                                          self._rules_settings_load, self._rules_settings_save,
-                                         lambda script: self._klippy_script(script, QUEUE_TIMEOUT), logger=self._logger)
+                                         self._rules_script, logger=self._logger)
         self._rules.on_change = lambda d: self._plugin_manager.send_plugin_message(self._identifier, {"rules_last": d})
+        self._rules.on_test = lambda job, result: self._plugin_manager.send_plugin_message(
+            self._identifier, {"rules_test": {"job": job, "result": result}})
+        self._rules.plotting = self._plot_running
         self._rules.worker.start()
         self._rule_engine = RuleEngine(self._rules.rules, self._macro_list)
         threading.Thread(target=self._rules_ticker, daemon=True, name="kobra_ui-rules").start()
+
+    def _rules_script(self, script):
+        """A rule's macro: wait up to RULES_SCRIPT_WAIT s, so a busy Klipper (START_PRINT heating) doesn't hold the
+        notifications queued behind it; Klipper still runs the command when it gets to it: (None, msg) then."""
+        ok, err = self._klippy_script(script, RULES_SCRIPT_WAIT)
+        if not ok and (err or "").startswith("No answer from Klipper"):
+            return None, err
+        return ok, err
+
+    def _plot_running(self):
+        ps = ((self._watcher.snapshot().get("status") or {}).get("print_stats") or {}) if self._watcher else {}
+        return ps.get("state") in ("printing", "paused") and (ps.get("filename") or "").startswith("plot/")
 
     def _macro_list(self):
         with self._macros_lock:
@@ -1319,7 +1335,7 @@ def _history(name):
 
 
 __plugin_name__ = "Kobra UI"
-__plugin_version__ = "3.1.5"
+__plugin_version__ = "3.1.6"
 __plugin_description__ = "Full-screen console for the Kobra 2 Neo on OctoPrint + Klipper"
 __plugin_pythoncompat__ = ">=3.9,<4"
 __plugin_implementation__ = KobraUiPlugin()

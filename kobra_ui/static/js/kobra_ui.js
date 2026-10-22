@@ -1865,6 +1865,7 @@ $(function () {
             if (plugin !== PLUGIN) return;
             if (data.klipper) self.applyKlipper(data.klipper);
             if (data.rules_last && self.rulesLast) self.rulesLast(data.rules_last);
+            if (data.rules_test && self.rulesTestDone) self.rulesTestDone(data.rules_test);
             if (data.console) self.addConsole(data.console);
             if (data.run) finishRun(data.run);
             if (data.notice) self.toast(String(data.notice.title || ""), data.notice.kind || "bad", String(data.notice.text || ""));

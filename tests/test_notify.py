@@ -228,3 +228,38 @@ def test_token_never_logged(fake, caplog):
     finally:
         f.server.shutdown()
     assert "tk_secret123" not in caplog.text
+
+
+def _decoded(v):
+    import email.header
+    return "".join(p.decode(c or "ascii") if isinstance(p, bytes) else p for p, c in email.header.decode_header(v))
+
+
+def test_latin1_only_text_is_encoded_too(fake):   # final review I3: "Gehäuse °C" would reach ntfy as raw Latin-1 bytes
+    send(fake.settings(), "Gehäuse fertig", "Gehäuse_°C.gcode", "normal", "printer", image=b"x")
+    h = fake.requests[0]["headers"]
+    assert h["Title"].startswith("=?utf-8?") and _decoded(h["Title"]) == "Gehäuse fertig"
+    assert _decoded(h["Message"]) == "Gehäuse_°C.gcode"
+
+
+def test_long_non_ascii_header_is_one_line(fake):
+    send(fake.settings(), "ä" * 300, "°" * 500, "normal", "printer", image=b"x")
+    h = fake.requests[0]["headers"]
+    assert "\n" not in h["Title"] and _decoded(h["Title"]) == "ä" * 300 and _decoded(h["Message"]) == "°" * 500
+
+
+def test_busy_klipper_is_not_a_failure(fake):   # final review I4: START_PRINT holds Klipper's queue for minutes
+    rig = Rig(fake.settings())
+    rig.worker._run_script = lambda s: (None, "no answer yet")
+    rig.worker.run(fired([{"type": "macro", "name": "SET_PRESSURE_ADVANCE", "params": "ADVANCE=0.05"}, nt()]))
+    assert rig.last["r-1"] == "queued SET_PRESSURE_ADVANCE (Klipper is busy), sent"
+
+
+def test_broken_http_answer_is_a_plain_failure():   # final review: BadStatusLine / IncompleteRead left `last` stale
+    import http.client
+
+    def opener(req, timeout):
+        raise http.client.BadStatusLine("garbage")
+    with pytest.raises(NotifyError) as e:
+        send({"server": "https://ntfy.sh", "topic": "kobra-abc", "token": "", "click_url": ""}, "t", "m", "normal", "printer", opener=opener)
+    assert str(e.value) == "ntfy sent an answer that couldn't be read"

@@ -9,6 +9,7 @@ import logging
 import re
 import threading
 import time
+import uuid
 
 try:
     from . import notify
@@ -38,6 +39,10 @@ class RulesApi(object):
         self.worker = notify.ActionWorker(self._load, run_script, self.set_last, logger or logging.getLogger(__name__),
                                           clock=clock, sender=sender, snapper=snapper)
         self.on_change = None   # the plugin pushes rule changes to browsers
+        self.on_test = None     # (job, result): a test's result, pushed to browsers (the route already answered)
+        self.plotting = lambda: False
+        self._test_lock = threading.Lock()
+        self._test_thread = None
 
     # ---------- for the plugin ----------
 
@@ -51,6 +56,30 @@ class RulesApi(object):
             self._cache = self._store.load()
         if self.on_change:
             self.on_change({"id": rule_id, "last": {"at": at, "result": result}})
+
+    # ---------- test jobs: never on OctoPrint's web thread (ntfy, the snapshot and a macro can take seconds) ----------
+
+    def _start_test(self, work):
+        with self._test_lock:
+            if self._test_thread and self._test_thread.is_alive():
+                return 409, {"error": "A test is already running. Wait for its result."}
+            job = uuid.uuid4().hex[:8]
+
+            def run():
+                try:
+                    result = work()
+                except Exception as e:   # a test must always answer
+                    result = "failed: %s" % e
+                if self.on_test:
+                    self.on_test(job, result)
+            self._test_thread = threading.Thread(target=run, name="kobra_ui-rules-test", daemon=True)
+            self._test_thread.start()
+        return 202, {"job": job}
+
+    def join_tests(self, timeout=30):
+        t = self._test_thread
+        if t:
+            t.join(timeout)
 
     # ---------- routes ----------
 
@@ -95,8 +124,8 @@ class RulesApi(object):
         if not rule:
             return 404, {"error": "That rule no longer exists. Reload the page."}
         ctx = dict(SAMPLE, event=rule["trigger"]["type"])
-        fired = Fired(rule_id, rule["actions"], ctx, skipped_actions(rule, self._macros() or [], test=not run_macros))
-        return 200, {"result": self.worker.run(fired, record=False)}
+        fired = Fired(rule_id, rule["actions"], ctx, skipped_actions(rule, self._macros() or [], plotting=self.plotting(), test=not run_macros))
+        return self._start_test(lambda: self.worker.run(fired, record=False))
 
     def notify_get(self):
         s = dict(self._load() or {})
@@ -126,7 +155,7 @@ class RulesApi(object):
             return 400, {"error": "Set a topic first."}
         action = {"type": "notify", "title": "Test from Kobra", "message": "Phone notifications work. Sample file: {file}.",
                   "priority": "normal", "snapshot": bool(body.get("snapshot"))}
-        return 200, {"result": self.worker.notify(s, action, dict(SAMPLE, event="test"))}
+        return self._start_test(lambda: self.worker.notify(s, action, dict(SAMPLE, event="test")))
 
     def notify_topic(self):
         s = dict(self._load() or {})

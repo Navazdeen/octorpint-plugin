@@ -6,8 +6,9 @@ returns at once; one daemon thread sends and runs them. The ntfy token never rea
 """
 from __future__ import absolute_import
 
+import base64
 import collections
-import email.header
+import http.client
 import queue
 import random
 import re
@@ -71,12 +72,12 @@ def fill(template, ctx):
 
 
 def _header(v):
+    """A header value: control characters removed; any non-ASCII text as one RFC 2047 UTF-8 word (ntfy decodes it;
+    raw Latin-1 bytes would show as garbage)."""
     v = _CONTROL.sub(" ", v or "").strip()
-    try:
-        v.encode("latin-1")
+    if v.isascii():
         return v
-    except UnicodeEncodeError:
-        return email.header.Header(v, "utf-8").encode()
+    return "=?utf-8?b?" + base64.b64encode(v.encode("utf-8")).decode("ascii") + "?="
 
 
 def tags_for(ctx):
@@ -107,6 +108,8 @@ def send(settings, title, message, priority, tags, image=None, opener=urllib.req
             r.read(1024)
     except urllib.error.HTTPError as e:
         raise NotifyError("ntfy answered %d: %s" % (e.code, (e.reason or "error").lower()))
+    except http.client.HTTPException:
+        raise NotifyError("ntfy sent an answer that couldn't be read")
     except (urllib.error.URLError, OSError, ValueError) as e:
         reason = getattr(e, "reason", e)
         raise NotifyError("couldn't reach %s: %s" % (urllib.parse.urlparse(url).netloc, reason))
@@ -205,8 +208,8 @@ class ActionWorker(object):
                 results.append(self.notify(settings, a, fired.ctx) if settings and settings.get("topic") else "failed: phone notifications aren't set up")
             elif a.get("type") == "macro":
                 script = a["name"] + (" " + a["params"] if a.get("params") else "")
-                ok, err = self._run_script(script)
-                results.append("ran " + a["name"] if ok else "failed: %s" % (err or a["name"]))
+                ok, err = self._run_script(script)   # ok None: sent, but Klipper hasn't answered yet (busy)
+                results.append("ran " + a["name"] if ok else "queued %s (Klipper is busy)" % a["name"] if ok is None else "failed: %s" % (err or a["name"]))
             elif a.get("type") == "heaters_off":
                 ok, err = self._run_script("TURN_OFF_HEATERS")
                 results.append("turned heaters off" if ok else "failed: %s" % (err or "TURN_OFF_HEATERS"))

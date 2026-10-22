@@ -29,8 +29,28 @@ _HINTS = {
     "calibrates": re.compile(r"\b(PID_CALIBRATE|PROBE_CALIBRATE|BED_MESH_CALIBRATE|Z_ENDSTOP_CALIBRATE)\b"),
 }
 # hints that carry over to every macro that calls the one that has them
-_INHERITED = ("heats", "homes", "moves", "ends", "restarts", "calibrates")
+_INHERITED = ("heats", "homes", "moves", "ends", "restarts", "calibrates", "dynamic")
 _CALL = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)", re.M)
+_JINJA_TAG = re.compile(r"\{%.*?%\}|\{#.*?#\}", re.S)
+_FIRST = re.compile(r"^([A-Za-z_][A-Za-z0-9_.]*)")
+
+
+def _invoked(body):
+    """Every command a template can send (first word of each line, also after a {% %} tag on the same line), and
+    whether some line sends a command chosen at run time ({params.X} or {variable.call} as the command)."""
+    names, dynamic = set(), False
+    for line in _JINJA_TAG.sub("\n", body).splitlines():
+        l = line.strip()
+        if not l or l.startswith(";") or l.startswith("#"):
+            continue
+        if l.startswith("{"):
+            if not re.match(r"\{\s*action_", l):
+                dynamic = True
+            continue
+        m = _FIRST.match(l)
+        if m:
+            names.add(m.group(1).upper())
+    return names, dynamic
 
 
 def _resolve_default(expr, settings):
@@ -124,13 +144,18 @@ def _commands(gcode):
 
 
 def parse_macros(settings):
-    macros, own, calls = [], {}, {}
+    macros, own, calls, reach = [], {}, {}, {}
     sections = [(s[len("gcode_macro "):].strip().upper(), o) for s, o in settings.items() if s.startswith("gcode_macro ")]
     names = {n for n, _ in sections}
     for name, opts in sections:
         body = _commands(opts.get("gcode", "") or "")
         own[name] = {h for h, rx in _HINTS.items() if rx.search(body)}
         calls[name] = {c.upper() for c in _CALL.findall(body) if c.upper() in names and c.upper() != name}
+        reach[name], dynamic = _invoked(body)
+        reach[name].discard(name)
+        calls[name] |= {c for c in reach[name] if c in names}
+        if dynamic:
+            own[name].add("dynamic")
     changed = True
     while changed:   # pass hints up the call chain (PARK -> _PARK moves, LOAD_FILAMENT -> _ENSURE_HOMED homes)
         changed = False
@@ -140,9 +165,13 @@ def parse_macros(settings):
                 if extra:
                     own[name] |= extra
                     changed = True
+                more = reach[callee] - reach[name] - {name}
+                if more:
+                    reach[name] |= more
+                    changed = True
     for name, opts in sections:
         gcode = opts.get("gcode", "") or ""
-        hints = [h for h in _HINTS if h in own[name]]
+        hints = [h for h in _HINTS if h in own[name]] + (["dynamic"] if "dynamic" in own[name] else [])
         state = STATE_OVERRIDES.get(name) or _state_hint(gcode)
         if state:
             hints.append(state)
@@ -152,6 +181,7 @@ def parse_macros(settings):
             "params": _params(gcode, settings),
             "hints": hints,
             "internal": name.startswith("_"),
+            "calls": sorted(reach[name]),   # every command it can send, through the macros it calls too
             "slicer": name in SLICER_MACROS,
         })
     macros.sort(key=lambda m: m["name"])

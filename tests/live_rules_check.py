@@ -36,7 +36,8 @@ def main():
     check("starter rules present and all off", len(before["rules"]) >= 5 and not any(r["enabled"] for r in before["rules"] if r.get("starter")))
     saved_topic = before["notify"].get("topic")
     check("a saved topic exists (generated at first start)", bool(saved_topic))
-    blocked = {"PARK", "CLEAN_NOZZLE", "G28", "MESH_CALIBRATE", "PID_HOTEND", "PID_BED", "LOAD_FILAMENT", "START_PRINT", "PLOT_PEN"}
+    blocked = {"PARK", "CLEAN_NOZZLE", "G28", "MESH_CALIBRATE", "PID_HOTEND", "PID_BED", "LOAD_FILAMENT", "START_PRINT", "PLOT_PEN",
+               "SET_PAUSE_NEXT_LAYER", "SET_PAUSE_AT_LAYER", "SET_PRINT_STATS_INFO"}
     names = {m["name"] for m in before["macros"]}
     check("picker leaves out macros that move, home, calibrate or start prints", not (names & blocked), ", ".join(sorted(names & blocked)))
     check("picker keeps COOLDOWN and SET_PRESSURE_ADVANCE", {"COOLDOWN", "SET_PRESSURE_ADVANCE"} <= names)
@@ -46,17 +47,18 @@ def main():
 
     topic = "kobra-livecheck-" + secrets.token_hex(6)
     since = int(time.time()) - 5
+    t0 = time.time()
     code, body = api("POST", "/plugin/kobra_ui/rules/notify/test", {"snapshot": True, "topic": topic})
-    check("test send accepted", code == 200 and body.get("result", "").startswith("sent"), json.dumps(body))
-    time.sleep(2)
+    check("test send answers at once with a job (the send runs off OctoPrint's web thread)", code == 202 and body.get("job") and time.time() - t0 < 3, json.dumps(body))
+    time.sleep(12)
     with urllib.request.urlopen("https://ntfy.sh/%s/json?poll=1&since=%d" % (topic, since), timeout=20) as r:
         msgs = [json.loads(line) for line in r.read().decode().splitlines() if line.strip()]
     msgs = [m for m in msgs if m.get("event") == "message"]
     check("ntfy has the message", len(msgs) == 1 and msgs[0].get("title") == "Test from Kobra", json.dumps(msgs)[:300])
-    if body.get("result") == "sent":
-        check("snapshot attached", bool(msgs and msgs[0].get("attachment", {}).get("url")))
+    if msgs and msgs[0].get("attachment"):
+        check("snapshot attached", bool(msgs[0]["attachment"].get("url")))
     else:
-        print("NOTE webcam snapshot unavailable, text sent alone:", body.get("result"))
+        print("NOTE webcam snapshot unavailable, text sent alone:", msgs[0].get("message") if msgs else None)
 
     code, after = api("GET", "/plugin/kobra_ui/rules")
     check("saved topic unchanged", after["notify"].get("topic") == saved_topic)
