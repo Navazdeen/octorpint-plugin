@@ -12,7 +12,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
       <button data-bind="click: toggleNotify"><i class="fa-solid" data-bind="css: notifyOn() ? 'fa-bell' : 'fa-bell-slash'"></i><span data-bind="text: notifyLabel()"></span></button>
       <button data-bind="click: function() { openMenu(null); keysVisible(true) }"><i class="fa-regular fa-keyboard"></i>Keyboard shortcuts<span class="kbd" style="margin-left:auto">?</span></button>
       <button data-bind="click: classicUi"><i class="fa-solid fa-table-columns"></i>Classic OctoPrint</button>
-      <button data-bind="click: openSettings"><i class="fa-solid fa-gear"></i>OctoPrint settings</button>
+      <button class="im-gear" data-bind="click: openSettings"><i class="fa-solid fa-gear"></i>OctoPrint settings</button>
       <button data-bind="click: logout"><i class="fa-solid fa-arrow-right-from-bracket"></i>Log out</button>
     </div>
   </div>
@@ -25,7 +25,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
       <div class="who" data-bind="visible: !systemCommands().length">No system commands set up in OctoPrint.</div>
     </div>
   </div>
-  <button class="estop" aria-label="Emergency stop: halts the printer immediately" data-bind="click: emergencyStop"><i class="fa-solid fa-hand"></i><span class="lbl">Emergency stop</span></button>
+  <button class="estop im-shake" aria-label="Emergency stop: halts the printer immediately" data-bind="click: emergencyStop"><i class="fa-solid fa-hand"></i><span class="lbl">Emergency stop</span></button>
 </script>
 
 <script type="text/html" id="kui-knob">
@@ -154,14 +154,14 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
   <div class="app">
     <nav class="rail" aria-label="Main">
       <div class="mark" aria-hidden="true">K2</div>
-      <a href="?kui=printer" data-bind="click: nav, attr: { 'aria-current': route() === 'printer' ? 'page' : null }"><i class="fa-solid fa-print"></i>Printer</a>
-      <a href="?kui=macros" data-bind="click: nav, attr: { 'aria-current': route() === 'macros' ? 'page' : null }"><i class="fa-solid fa-table-cells-large"></i>Macros</a>
-      <a href="?kui=tune" data-bind="click: nav, attr: { 'aria-current': route() === 'tune' ? 'page' : null }"><i class="fa-solid fa-sliders"></i>Tune</a>
-      <a href="?kui=files" data-bind="click: nav, attr: { 'aria-current': route() === 'files' ? 'page' : null }"><i class="fa-regular fa-folder-open"></i>Files</a>
-      <a href="?kui=mesh" data-bind="click: nav, attr: { 'aria-current': route() === 'mesh' ? 'page' : null }"><i class="fa-solid fa-chart-area"></i>Mesh</a>
-      <a href="?kui=klipper" data-bind="click: nav, attr: { 'aria-current': (route() === 'klipper' || route() === 'editor') ? 'page' : null }"><i class="fa-solid fa-microchip"></i>Klipper</a>
+      <a class="im-nudge" href="?kui=printer" data-bind="click: nav, attr: { 'aria-current': route() === 'printer' ? 'page' : null }"><i class="fa-solid fa-print"></i>Printer</a>
+      <a class="im-nudge" href="?kui=macros" data-bind="click: nav, attr: { 'aria-current': route() === 'macros' ? 'page' : null }"><i class="fa-solid fa-table-cells-large"></i>Macros</a>
+      <a class="im-nudge" href="?kui=tune" data-bind="click: nav, attr: { 'aria-current': route() === 'tune' ? 'page' : null }"><i class="fa-solid fa-sliders"></i>Tune</a>
+      <a class="im-nudge" href="?kui=files" data-bind="click: nav, attr: { 'aria-current': route() === 'files' ? 'page' : null }"><i class="fa-regular fa-folder-open"></i>Files</a>
+      <a class="im-nudge" href="?kui=mesh" data-bind="click: nav, attr: { 'aria-current': route() === 'mesh' ? 'page' : null }"><i class="fa-solid fa-chart-area"></i>Mesh</a>
+      <a class="im-nudge" href="?kui=klipper" data-bind="click: nav, attr: { 'aria-current': (route() === 'klipper' || route() === 'editor') ? 'page' : null }"><i class="fa-solid fa-microchip"></i>Klipper</a>
       <span class="sep"></span>
-      <a href="javascript:void(0)" data-bind="click: openSettings"><i class="fa-solid fa-gear"></i>Settings</a>
+      <a class="im-gear" href="javascript:void(0)" data-bind="click: openSettings"><i class="fa-solid fa-gear"></i>Settings</a>
     </nav>
 
     <main class="main" id="kui-main" data-bind="css: { 'dock-open': dockOpen() }, event: { scroll: mainScroll }">
@@ -191,7 +191,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                   <span class="spin" aria-hidden="true"></span>
                   <span data-bind="visible: camState() === 'connecting'">Connecting to the camera…</span>
                   <span data-bind="visible: camState() === 'retrying'">Camera stream lost. Reconnecting<span class="num" data-bind="visible: camRetryIn() > 0, text: ' in ' + camRetryIn() + ' s'"></span>…</span>
-                  <button class="kb sm" data-bind="visible: camState() === 'retrying', click: camRetryNow"><i class="fa-solid fa-rotate-right"></i>Retry now</button>
+                  <button class="kb sm im-spin" data-bind="visible: camState() === 'retrying', click: camRetryNow"><i class="fa-solid fa-rotate-right"></i>Retry now</button>
                 </div>
               </div>
               <div class="v" id="kui-v-3d" data-bind="visible: viewMode() === '3d'">
@@ -250,7 +250,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
             <!-- ko if: fileName() -->
             <div class="job">
               <!-- ko if: jobThumb() --><img data-bind="attr: { src: jobThumb() }" alt=""><!-- /ko -->
-              <!-- ko ifnot: jobThumb() --><span class="noimg"><i class="fa-regular fa-file-code"></i></span><!-- /ko -->
+              <!-- ko ifnot: jobThumb() --><span class="noimg"><i class="fa-regular fa-file-code" data-bind="css: { 'im-running': isPrinting() }"></i></span><!-- /ko -->
               <div style="min-width:0"><div class="name" data-bind="text: shortName(fileName())"></div><div class="sub" data-bind="html: jobSubline()"></div></div>
             </div>
             <!-- /ko -->
@@ -269,13 +269,13 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
             <!-- /ko -->
             <div class="grid2" data-bind="style: { marginTop: (isPrinting() || isPaused()) ? '0' : '14px' }">
               <!-- ko if: isPaused() -->
-              <button class="kb primary" data-bind="click: resumePrint"><i class="fa-solid fa-play"></i>Resume</button>
+              <button class="kb primary im-print" data-bind="click: resumePrint"><i class="fa-solid fa-play"></i>Resume</button>
               <!-- /ko -->
               <!-- ko if: isPrinting() -->
               <button class="kb primary" data-bind="click: pausePrint"><i class="fa-solid fa-pause"></i>Pause</button>
               <!-- /ko -->
               <!-- ko if: !isPrinting() && !isPaused() -->
-              <button class="kb primary" data-bind="enable: canStart(), click: startPrint"><i class="fa-solid fa-play"></i>Start print</button>
+              <button class="kb primary im-print" data-bind="enable: canStart(), click: startPrint"><i class="fa-solid fa-play"></i>Start print</button>
               <!-- /ko -->
               <button class="kb danger" data-bind="enable: isPrinting() || isPaused(), click: cancelPrint"><i class="fa-solid fa-stop"></i>Cancel…</button>
               <button class="kb kspan2" data-bind="enable: isPrinting(), click: function() { gcode('M600') }"><i class="fa-solid fa-arrows-rotate"></i>Change filament now</button>
@@ -318,7 +318,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                   <!-- ko if: $data.thumb --><img data-bind="attr: { src: $data.thumb, alt: $data.short }" loading="lazy"><!-- /ko -->
                   <!-- ko ifnot: $data.thumb --><span class="noimg"><i class="fa-regular fa-file-code"></i></span><!-- /ko -->
                   <span class="peek"><i class="fa-solid fa-eye"></i>Preview</span>
-                  <button class="kb sm" data-bind="enable: $root.canStartAny(), click: function(d, e) { $root.printFile($data); e.stopPropagation() }, clickBubble: false"><i class="fa-solid fa-play"></i>Print</button>
+                  <button class="kb sm im-print" data-bind="enable: $root.canStartAny(), click: function(d, e) { $root.printFile($data); e.stopPropagation() }, clickBubble: false"><i class="fa-solid fa-play"></i>Print</button>
                 </div>
                 <div class="fn" data-bind="text: $data.short, attr: { title: $data.name }"></div>
                 <div class="fm" data-bind="html: $data.metaLine"></div>
@@ -348,9 +348,9 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
           <section class="card" aria-labelledby="kui-h-move">
             <h2 id="kui-h-move">Motion</h2>
             <div class="jog" role="group" aria-label="Jog">
-              <span></span><button class="kb" aria-label="Y plus" data-bind="enable: canJog(), click: function() { jog('y', 1) }"><i class="fa-solid fa-arrow-up"></i>Y</button><span></span><span></span><button class="kb" aria-label="Z up" data-bind="enable: canJog(), click: function() { jog('z', 1) }"><i class="fa-solid fa-arrow-up"></i>Z</button>
-              <button class="kb" aria-label="X minus" data-bind="enable: canJog(), click: function() { jog('x', -1) }"><i class="fa-solid fa-arrow-left"></i>X</button><button class="kb" aria-label="Home X and Y" data-bind="enable: canMachine(), click: function() { home(['x', 'y']) }"><i class="fa-solid fa-house"></i></button><button class="kb" aria-label="X plus" data-bind="enable: canJog(), click: function() { jog('x', 1) }">X<i class="fa-solid fa-arrow-right"></i></button><span></span><button class="kb" aria-label="Home Z" data-bind="enable: canMachine(), click: function() { home(['z']) }"><i class="fa-solid fa-house"></i>Z</button>
-              <span></span><button class="kb" aria-label="Y minus" data-bind="enable: canJog(), click: function() { jog('y', -1) }"><i class="fa-solid fa-arrow-down"></i>Y</button><span></span><span></span><button class="kb" aria-label="Z down" data-bind="enable: canJog(), click: function() { jog('z', -1) }"><i class="fa-solid fa-arrow-down"></i>Z</button>
+              <span></span><button class="kb im-jog-up" aria-label="Y plus" data-bind="enable: canJog(), click: function() { jog('y', 1) }"><i class="fa-solid fa-arrow-up"></i>Y</button><span></span><span></span><button class="kb im-jog-up" aria-label="Z up" data-bind="enable: canJog(), click: function() { jog('z', 1) }"><i class="fa-solid fa-arrow-up"></i>Z</button>
+              <button class="kb im-jog-left" aria-label="X minus" data-bind="enable: canJog(), click: function() { jog('x', -1) }"><i class="fa-solid fa-arrow-left"></i>X</button><button class="kb" aria-label="Home X and Y" data-bind="enable: canMachine(), click: function() { home(['x', 'y']) }"><i class="fa-solid fa-house"></i></button><button class="kb im-jog-right" aria-label="X plus" data-bind="enable: canJog(), click: function() { jog('x', 1) }">X<i class="fa-solid fa-arrow-right"></i></button><span></span><button class="kb" aria-label="Home Z" data-bind="enable: canMachine(), click: function() { home(['z']) }"><i class="fa-solid fa-house"></i>Z</button>
+              <span></span><button class="kb im-jog-down" aria-label="Y minus" data-bind="enable: canJog(), click: function() { jog('y', -1) }"><i class="fa-solid fa-arrow-down"></i>Y</button><span></span><span></span><button class="kb im-jog-down" aria-label="Z down" data-bind="enable: canJog(), click: function() { jog('z', -1) }"><i class="fa-solid fa-arrow-down"></i>Z</button>
             </div>
             <div class="krow" style="margin-top:12px;justify-content:space-between"><span class="seg" role="group" aria-label="Step" data-bind="foreach: jogSteps"><button class="num" data-bind="text: $data, attr: { 'aria-pressed': $root.jogStep() === $data ? 'true' : 'false' }, click: function() { $root.jogStep($data) }"></button></span><span class="sub">mm per click</span></div>
             <div class="kv"><span class="sub">Z offset</span><span class="num" data-bind="text: fmtSigned(zOffset(), 3) + ' mm'"></span></div>
@@ -395,8 +395,8 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
               <button class="kb sm kspan2" data-bind="enable: canMachine(), click: function() { gcode('DRY_FILAMENT') }"><i class="fa-regular fa-sun"></i>Dry filament</button>
             </div></div>
             <div class="group"><div class="grid2">
-              <button class="kb sm danger" data-bind="enable: isConnected(), click: firmwareRestart"><i class="fa-solid fa-rotate-right"></i>Restart…</button>
-              <button class="kb sm danger" data-bind="click: emergencyStop"><i class="fa-solid fa-hand"></i>E-stop</button>
+              <button class="kb sm danger im-spin" data-bind="enable: isConnected(), click: firmwareRestart"><i class="fa-solid fa-rotate-right"></i>Restart…</button>
+              <button class="kb sm danger im-shake" data-bind="click: emergencyStop"><i class="fa-solid fa-hand"></i>E-stop</button>
             </div></div>
           </section>
         </div>
@@ -446,7 +446,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                         <button class="sw c-red" aria-label="Red" data-bind="click: function () { $root.tileColor($data, 'red') }, css: { on: color === 'red' }"></button>
                       </div>
                       <!-- ko if: preset -->
-                      <button role="menuitem" data-bind="click: $root.tileRename"><i class="fa-solid fa-pen"></i>Rename</button>
+                      <button class="im-edit" role="menuitem" data-bind="click: $root.tileRename"><i class="fa-solid fa-pen"></i>Rename</button>
                       <button role="menuitem" class="danger" data-bind="click: $root.tileDelete"><i class="fa-regular fa-trash-can"></i>Delete</button>
                       <!-- /ko -->
                     </div>
@@ -508,7 +508,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
               <h2 id="kui-h-wiz"><span data-bind="text: wizTitle()"></span><span class="aside" data-bind="text: wizOf()"></span></h2>
               <div class="wbars" aria-hidden="true" data-bind="foreach: wizBars()"><i data-bind="css: $data"></i></div>
               <div class="wizstep" aria-live="polite">
-                <h3 data-bind="text: wizStepTitle()"></h3>
+                <h3><i class="fa-solid fa-circle-dot im-live" aria-hidden="true"></i><span data-bind="text: wizStepTitle()"></span></h3>
                 <p class="wtext" data-bind="text: wizText()"></p>
                 <!-- ko if: wizViewName() --><div class="wview" data-bind="template: { name: 'kui-wiz-' + wizViewName() }"></div><!-- /ko -->
                 <p class="wstatus" id="kui-wiz-status" data-bind="visible: wizStatus(), text: wizStatus()"></p>
@@ -518,7 +518,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
               <div class="wfoot">
                 <!-- ko if: wizPhase() === 'resume' -->
                 <button type="button" class="kb" id="kui-wiz-abort" data-bind="click: wizCancel"><i class="fa-solid fa-snowflake"></i>Abort and cool down</button>
-                <button type="button" class="kb danger" id="kui-wiz-estop" data-bind="visible: wizResumeStop(), click: wizResumeStopRun"><i class="fa-solid fa-hand"></i><span data-bind="text: wizResumeStop()"></span></button>
+                <button type="button" class="kb danger im-shake" id="kui-wiz-estop" data-bind="visible: wizResumeStop(), click: wizResumeStopRun"><i class="fa-solid fa-hand"></i><span data-bind="text: wizResumeStop()"></span></button>
                 <button type="button" class="kb primary" id="kui-wiz-continue" data-bind="enable: wizContinueOk(), click: wizContinue"><i class="fa-solid fa-play"></i>Continue</button>
                 <!-- /ko -->
                 <!-- ko ifnot: wizPhase() === 'resume' -->
@@ -538,9 +538,10 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
               </div>
               <!-- ko if: tuneChip() -->
               <div class="kchip" id="kui-tune-chip" role="status">
+                <i class="fa-solid fa-triangle-exclamation im-warn" aria-hidden="true"></i>
                 <span class="ktxt"><b data-bind="text: tuneChip().text"></b><span data-bind="visible: !!tuneChip().keys, text: ' · ' + tuneChip().keys"></span></span>
                 <button type="button" class="kb sm" id="kui-chip-hold" data-bind="visible: tuneChip().canHold, text: tuneChip().held ? 'Release' : 'Hold', click: tuneHold"></button>
-                <button type="button" class="kb sm primary" id="kui-chip-now" data-bind="visible: tuneChip().canNow, click: tuneRestartNow"><i class="fa-solid fa-rotate"></i>Restart now</button>
+                <button type="button" class="kb sm primary im-spin" id="kui-chip-now" data-bind="visible: tuneChip().canNow, click: tuneRestartNow"><i class="fa-solid fa-rotate"></i>Restart now</button>
               </div>
               <!-- /ko -->
               <p class="note">Changes apply as soon as you let go of a slider or press a step, and last until Klipper restarts. Speed and flow are for the current print only.</p>
@@ -580,7 +581,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
             <span class="spacer"></span>
             <button class="kb" data-bind="click: toggleSelectMode, attr: { 'aria-pressed': selectMode() ? 'true' : 'false' }"><i class="fa-regular fa-square-check"></i>Select</button>
             <button class="kb" data-bind="click: newFolder"><i class="fa-solid fa-folder-plus"></i>New folder</button>
-            <button class="kb primary" data-bind="click: pickUpload"><i class="fa-solid fa-upload"></i>Upload</button>
+            <button class="kb primary im-lift" data-bind="click: pickUpload"><i class="fa-solid fa-upload"></i>Upload</button>
             <input type="file" id="kui-upload" accept=".gcode,.gco,.g,.bgcode" multiple hidden data-bind="event: { change: uploadPicked }">
           </div>
           <div class="selbar" data-bind="visible: selectMode()">
@@ -627,9 +628,9 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                       <button class="kebab" aria-label="File menu" data-bind="visible: !$root.selectMode(), click: function(d, e) { $root.toggleMenu('file:' + $data.path); e.stopPropagation() }, clickBubble: false"><i class="fa-solid fa-ellipsis"></i></button>
                     </div>
                     <div class="menu" role="menu" data-bind="visible: $root.openMenu() === 'file:' + $data.path, click: function(d, e) { e.stopPropagation(); return true }">
-                      <button data-bind="enable: $root.canStartAny(), click: function() { $root.printFile($data) }"><i class="fa-solid fa-play"></i>Print</button>
+                      <button class="im-print" data-bind="enable: $root.canStartAny(), click: function() { $root.printFile($data) }"><i class="fa-solid fa-play"></i>Print</button>
                       <button data-bind="enable: $root.canStartAny(), click: function() { $root.previewFile($data) }"><i class="fa-solid fa-eye"></i>Load &amp; preview</button>
-                      <button data-bind="click: function() { $root.renameFile($data) }"><i class="fa-solid fa-pen"></i>Rename…</button>
+                      <button class="im-edit" data-bind="click: function() { $root.renameFile($data) }"><i class="fa-solid fa-pen"></i>Rename…</button>
                       <button data-bind="click: function() { $root.moveFiles([$data]) }"><i class="fa-solid fa-folder-open"></i>Move to…</button>
                       <button data-bind="click: function() { $root.downloadFiles([$data]) }"><i class="fa-solid fa-download"></i>Download</button>
                       <button class="danger" data-bind="click: function() { $root.deleteFiles([$data]) }"><i class="fa-regular fa-trash-can"></i>Delete…</button>
@@ -655,9 +656,9 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                   <dt>Last print</dt><dd data-bind="html: $data.lastLine"></dd>
                 </dl>
                 <div class="grid2">
-                  <button class="kb primary" data-bind="enable: $root.canStartAny(), click: function() { $root.printFile($data) }"><i class="fa-solid fa-play"></i>Print now</button>
+                  <button class="kb primary im-print" data-bind="enable: $root.canStartAny(), click: function() { $root.printFile($data) }"><i class="fa-solid fa-play"></i>Print now</button>
                   <button class="kb" data-bind="enable: $root.canStartAny(), click: function() { $root.previewFile($data) }"><i class="fa-solid fa-eye"></i>Preview</button>
-                  <button class="kb" data-bind="click: function() { $root.renameFile($data) }"><i class="fa-solid fa-pen"></i>Rename…</button>
+                  <button class="kb im-edit" data-bind="click: function() { $root.renameFile($data) }"><i class="fa-solid fa-pen"></i>Rename…</button>
                   <button class="kb" data-bind="click: function() { $root.downloadFiles([$data]) }"><i class="fa-solid fa-download"></i>Download</button>
                   <button class="kb" data-bind="click: function() { $root.moveFiles([$data]) }"><i class="fa-solid fa-folder-open"></i>Move to…</button>
                   <button class="kb danger" data-bind="click: function() { $root.deleteFiles([$data]) }"><i class="fa-regular fa-trash-can"></i>Delete…</button>
@@ -717,8 +718,8 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
       <section data-bind="visible: route() === 'klipper'" aria-labelledby="kui-h1-klipper">
         <header class="top"><h1 id="kui-h1-klipper">Klipper</h1><span class="finding" data-bind="html: klipperFinding()"></span>
           <div class="right">
-            <button class="kb" data-bind="enable: isConnected(), click: hostRestart"><i class="fa-solid fa-rotate"></i>Restart…</button>
-            <button class="kb danger" data-bind="enable: isConnected(), click: firmwareRestart"><i class="fa-solid fa-rotate-right"></i>Firmware restart…</button>
+            <button class="kb im-spin" data-bind="enable: isConnected(), click: hostRestart"><i class="fa-solid fa-rotate"></i>Restart…</button>
+            <button class="kb danger im-spin" data-bind="enable: isConnected(), click: firmwareRestart"><i class="fa-solid fa-rotate-right"></i>Firmware restart…</button>
             <!-- ko template: { name: 'kui-topright' } --><!-- /ko -->
           </div></header>
         <div class="view">
@@ -793,7 +794,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                 <button class="kb sm" data-bind="click: toggleFind"><i class="fa-solid fa-magnifying-glass"></i>Find</button>
                 <button class="kb sm" data-bind="enable: edDirty(), click: discardEdits"><i class="fa-solid fa-rotate-left"></i>Discard</button>
                 <button class="kb sm" data-bind="enable: edDirty() && !edReadOnly() && !edBusy(), click: function() { saveConfig(false) }"><i class="fa-regular fa-floppy-disk"></i>Save</button>
-                <button class="kb sm primary" data-bind="enable: !edReadOnly() && !edBusy(), click: function() { saveConfig(true) }"><i class="fa-solid fa-rotate"></i><span data-bind="text: edBusy() ? 'Saving…' : 'Save & restart'"></span></button></div>
+                <button class="kb sm primary im-spin" data-bind="enable: !edReadOnly() && !edBusy(), click: function() { saveConfig(true) }"><i class="fa-solid fa-rotate"></i><span data-bind="text: edBusy() ? 'Saving…' : 'Save & restart'"></span></button></div>
               <div class="findbar" data-bind="visible: findOpen()">
                 <label class="layerbox" style="flex:1"><span class="pre">Find</span><input id="kui-find" autocomplete="off" spellcheck="false" data-bind="textInput: findText, event: { keydown: findKey }"></label>
                 <span class="sub" data-bind="text: findInfo()"></span>

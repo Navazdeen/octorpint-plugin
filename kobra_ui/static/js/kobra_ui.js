@@ -706,7 +706,7 @@ $(function () {
         };
         self.toastHold = function (t) { t.hold = true; clearTimeout(t.timer); };
         self.toastRelease = function (t) { t.hold = false; armToast(t); };
-        self.toastIcon = function (t) { return { good: "fa-circle-check", bad: "fa-circle-exclamation" }[t.kind()] || "fa-circle-info"; };
+        self.toastIcon = function (t) { return { good: "fa-circle-check im-pop", bad: "fa-circle-exclamation" }[t.kind()] || "fa-circle-info"; };
         self.toastText = ko.pureComputed(function () { var l = self.toasts(); return l.length ? l[l.length - 1].text() : ""; });
         // losing the OctoPrint server (restart, Wi-Fi) is worth saying out loud
         var serverToast = null;

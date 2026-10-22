@@ -619,8 +619,8 @@ html.kui-on .modal .table-bordered { border-color: var(--rule); }
 #kui .qgrid .qm span { overflow: hidden; text-overflow: ellipsis; }
 
 #kui .mtile.ran-ok { border-color: var(--positive); }
-#kui .mtile.ran-bad { border-color: var(--negative); animation: kui-shake .4s var(--ease-out); }
-@keyframes kui-shake { 20%, 60% { transform: translateX(-4px); } 40%, 80% { transform: translateX(4px); } }
+#kui .mtile.ran-bad { border-color: var(--negative); animation: kui-tile-shake .4s var(--ease-out); }
+@keyframes kui-tile-shake { 20%, 60% { transform: translateX(-4px); } 40%, 80% { transform: translateX(4px); } }
 
 @media (max-width: 1100px) { #kui .deckwrap { grid-template-columns: minmax(0, 1fr); } #kui .deckpanel { position: static; } }
 #kui .toast .tact { margin-top: 8px; height: 26px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--control); background: none; color: var(--text); font-size: 12px; cursor: pointer; }
@@ -670,9 +670,9 @@ html.kui-on .modal .table-bordered { border-color: var(--rule); }
 #kui #kui-deck.entering .mtile { animation: kui-wiggle .2s var(--ease-out); }
 @keyframes kui-grip-in { from { opacity: 0; transform: translate(-120%, -50%); } }
 @keyframes kui-wiggle { 30% { transform: rotate(-.6deg); } 70% { transform: rotate(.6deg); } }
-#kui .palscrim { animation: kui-fade .16s var(--ease-out); }
+#kui .palscrim { animation: kui-fade-in .16s var(--ease-out); }
 #kui .palette { animation: kui-pal-in .16s var(--ease-out); }
-@keyframes kui-fade { from { opacity: 0; } }
+@keyframes kui-fade-in { from { opacity: 0; } }
 @keyframes kui-pal-in { from { opacity: 0; transform: translateY(-8px) scale(.98); } }
 #kui .palette .plist { position: relative; }
 #kui .palette .pbar { position: absolute; left: 8px; right: 8px; top: 0; height: 36px; border-radius: 6px; background: #2c2b30; opacity: 0; pointer-events: none; transition: transform .16s var(--ease-out), opacity .12s; }
@@ -689,25 +689,25 @@ html.kui-on .modal .table-bordered { border-color: var(--rule); }
   #kui .deckpanel.dragging { transition: none; }
   #kui .sheetgrip { display: flex; justify-content: center; padding: 6px 0 12px; touch-action: none; cursor: grab; }
   #kui .sheetgrip span { width: 40px; height: 4px; border-radius: 2px; background: #4a4a50; }
-  #kui .sheetscrim { display: block; position: fixed; inset: 0; z-index: 44; background: rgba(10,10,12,.5); animation: kui-fade .24s var(--ease-out); }
+  #kui .sheetscrim { display: block; position: fixed; inset: 0; z-index: 44; background: rgba(10,10,12,.5); animation: kui-fade-in .24s var(--ease-out); }
   #kui .sheetscrim[style*="display: none"] { display: none !important; }
 }
 @media (prefers-reduced-motion: reduce) {
-  #kui .palscrim, #kui .palette, #kui .pexpand, #kui .sheetscrim, #kui #kui-deck.entering .mtile, #kui #kui-deck.entering .mtile .grip { animation: kui-fade .08s linear !important; }
+  #kui .palscrim, #kui .palette, #kui .pexpand, #kui .sheetscrim, #kui #kui-deck.entering .mtile, #kui #kui-deck.entering .mtile .grip { animation: kui-fade-in .08s linear !important; }
   #kui .palette .pbar, #kui .deckpanel { transition: opacity .08s !important; }
 }
 
 /* ---------- app-wide motion: what appears, enters (transform and opacity only) ---------- */
 #kui .main > section { animation: kui-view-in .22s cubic-bezier(.2, .8, .2, 1); }
 @keyframes kui-view-in { from { opacity: 0; transform: translateY(6px); } }
-#kui .pane > .v, #kui .mapwrap, #kui #kui-mesh3d { animation: kui-fade .22s cubic-bezier(.2, .8, .2, 1); }
-#kui .kmodalwrap { animation: kui-fade .18s cubic-bezier(.2, .8, .2, 1); }
+#kui .pane > .v, #kui .mapwrap, #kui #kui-mesh3d { animation: kui-fade-in .22s cubic-bezier(.2, .8, .2, 1); }
+#kui .kmodalwrap { animation: kui-fade-in .18s cubic-bezier(.2, .8, .2, 1); }
 #kui .kmodal { animation: kui-pop-in .2s cubic-bezier(.2, .8, .2, 1); }
 @keyframes kui-pop-in { from { opacity: 0; transform: translateY(6px) scale(.97); } }
 #kui .menu { animation: kui-menu-in .14s cubic-bezier(.2, .8, .2, 1); transform-origin: top right; }
 @keyframes kui-menu-in { from { opacity: 0; transform: translateY(-4px) scale(.98); } }
 @media (prefers-reduced-motion: reduce) {
-  #kui .main > section, #kui .pane > .v, #kui .mapwrap, #kui #kui-mesh3d, #kui .kmodalwrap, #kui .kmodal, #kui .menu { animation: kui-fade .08s linear !important; }
+  #kui .main > section, #kui .pane > .v, #kui .mapwrap, #kui #kui-mesh3d, #kui .kmodalwrap, #kui .kmodal, #kui .menu { animation: kui-fade-in .08s linear !important; }
   #kui .seg button::after, #kui .rail a::before { transition: none !important; }
 }
 
@@ -715,14 +715,14 @@ html.kui-on .modal .table-bordered { border-color: var(--rule); }
 html.kui-on #page-container-loading { position: fixed; inset: 0; z-index: 2000; background: var(--ground); display: grid; place-items: center; color: var(--text); font-family: var(--font); }
 html.kui-on #page-container-loading[style*="display: none"] { display: none !important; }
 html.kui-on #page-container-loading .wrapper, html.kui-on #page-container-loading .outer, html.kui-on #page-container-loading .inner { display: contents; }
-html.kui-on #page-container-loading .content { display: flex; flex-direction: column; align-items: center; gap: 18px; text-align: center; animation: kui-fade .3s cubic-bezier(.2, .8, .2, 1); }
+html.kui-on #page-container-loading .content { display: flex; flex-direction: column; align-items: center; gap: 18px; text-align: center; animation: kui-fade-in .3s cubic-bezier(.2, .8, .2, 1); }
 html.kui-on #page-container-loading .content::before { content: "K2"; width: 52px; height: 52px; border-radius: 12px; background: var(--accent); color: #1a0d04; display: grid; place-items: center; font: 600 18px var(--font); }
 html.kui-on #page-container-loading-header { font: 500 15px/22px var(--font) !important; color: var(--muted); margin: 0; letter-spacing: 0; }
 html.kui-on #page-container-loading-spinner { font-size: 0 !important; width: 22px; height: 22px; border-radius: 50%; border: 2px solid rgba(255,255,255,.14); border-top-color: var(--accent); animation: kui-spin .8s linear infinite; display: inline-block; }
 html.kui-on #page-container-loading-spinner::before { content: none; }
 html.kui-on #page-container-loading-error { color: var(--negative); font-size: 13px; max-width: 460px; }
 html.kui-on #offline_overlay, html.kui-on #reloadui_overlay { z-index: 3000; font-family: var(--font); }
-html.kui-on #offline_overlay_background, html.kui-on #reloadui_overlay_background { background: rgba(10,10,12,.62) !important; opacity: 1 !important; backdrop-filter: blur(3px); animation: kui-fade .2s cubic-bezier(.2, .8, .2, 1); }
+html.kui-on #offline_overlay_background, html.kui-on #reloadui_overlay_background { background: rgba(10,10,12,.62) !important; opacity: 1 !important; backdrop-filter: blur(3px); animation: kui-fade-in .2s cubic-bezier(.2, .8, .2, 1); }
 html.kui-on #offline_overlay_wrapper, html.kui-on #reloadui_overlay_wrapper { display: flex; align-items: flex-start; justify-content: center; padding: 14vh 16px 16px; }
 html.kui-on #offline_overlay_wrapper .container, html.kui-on #reloadui_overlay_wrapper .container { width: auto; max-width: 480px; margin: 0; padding: 0; }
 html.kui-on #offline_overlay .hero-unit, html.kui-on #reloadui_overlay .hero-unit { background: var(--raised); color: var(--text); border-radius: 12px; padding: 22px 24px 20px; margin: 0; box-shadow: 0 30px 80px rgba(0,0,0,.6), inset 0 0 0 1px rgba(255,255,255,.06); animation: kui-pop-in .22s cubic-bezier(.2, .8, .2, 1); }
@@ -913,4 +913,45 @@ html.kui-on #offline_overlay .btn:hover, html.kui-on #reloadui_overlay .btn:hove
 @media (prefers-reduced-motion: reduce) {
   #kui .wfig .wnoz, #kui .wheat .wm i, #kui .wizcard .wbars i, #kui .wseg button { transition: none; }
   #kui .wext.go .wflow, #kui .wext.go .wxm i { animation: none; }
+}
+
+/* ---------- Icon motion by role (spec 6.1): shared keyframes, applied by role classes, never on disabled controls ---------- */
+@keyframes kui-nudge { 0%, 100% { transform: translateY(0); } 40% { transform: translateY(var(--nudge-y, -3px)); } }
+@keyframes kui-nudge-x { 0%, 100% { transform: translateX(0); } 40% { transform: translateX(var(--nudge-x, 3px)); } }
+@keyframes kui-lift { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
+@keyframes kui-shake { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-12deg); } 75% { transform: rotate(12deg); } }
+@keyframes kui-gear { to { transform: rotate(90deg); } }
+@keyframes kui-write { 0%, 100% { transform: translate(0, 0) rotate(0); } 25% { transform: translate(2px, -1px) rotate(-6deg); } 50% { transform: translate(4px, 0) rotate(0); } 75% { transform: translate(2px, 1px) rotate(6deg); } }
+@keyframes kui-pop { 0% { transform: scale(.2); opacity: 0; } 70% { transform: scale(1.2); opacity: 1; } 100% { transform: scale(1); opacity: 1; } }
+@keyframes kui-ring { 0% { transform: scale(.6); opacity: .9; } 100% { transform: scale(2.2); opacity: 0; } }
+@keyframes kui-fade { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@keyframes kui-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(2px); } }
+#kui :is(.im-nudge, .im-shake, .im-spin, .im-lift, .im-gear, .im-edit, .im-draw, .im-print, .im-jog-up, .im-jog-down, .im-jog-left, .im-jog-right) i,
+#kui i:is(.im-pop, .im-warn, .im-live, .im-running) { display: inline-block; }
+#kui .im-shake i { transform-origin: 50% 90%; }
+@media (hover: hover) {
+  #kui .im-nudge:not([disabled]):hover i { animation: kui-nudge .45s var(--ease-out); }
+  #kui .im-shake:not([disabled]):hover i { animation: kui-shake .35s var(--ease-out) 2; }
+  #kui .im-spin:not([disabled]):hover i { animation: kui-spin .6s var(--ease-out); }
+  #kui .im-lift:not([disabled]):hover i { animation: kui-lift .7s var(--ease-out) infinite; }
+  #kui .im-gear:not([disabled]):hover i { animation: kui-gear .4s var(--ease-out) forwards; }
+  #kui .im-edit:not([disabled]):hover i { animation: kui-write .8s ease-in-out; }
+  #kui .im-draw:not([disabled]):hover i { animation: kui-write .8s ease-in-out infinite; }
+  #kui .im-print:not([disabled]):hover i { animation: kui-bob .9s ease-in-out infinite; }
+  #kui .im-jog-up:not([disabled]):hover i { animation: kui-nudge .45s var(--ease-out); --nudge-y: -3px; }
+  #kui .im-jog-down:not([disabled]):hover i { animation: kui-nudge .45s var(--ease-out); --nudge-y: 3px; }
+  #kui .im-jog-left:not([disabled]):hover i { animation: kui-nudge-x .45s var(--ease-out); --nudge-x: -3px; }
+  #kui .im-jog-right:not([disabled]):hover i { animation: kui-nudge-x .45s var(--ease-out); --nudge-x: 3px; }
+}
+/* status icons: motion lives only while the icon is in the page */
+#kui i.im-pop { animation: kui-pop .5s var(--ease-out); }
+#kui i.im-warn { animation: kui-fade 2.4s ease-in-out infinite; }
+#kui i.im-live { animation: kui-ring 1.6s var(--ease-out) infinite; }
+#kui i.im-running { animation: kui-bob .9s ease-in-out infinite; }
+#kui i.im-running.im-draw { animation-name: kui-write; animation-duration: 1.2s; }
+#kui .kchip > i.im-warn { font-size: 12px; }
+#kui .wizcard h3 > i.im-live { font-size: 9px; margin-right: 9px; vertical-align: 2px; color: var(--accent); }
+@media (prefers-reduced-motion: reduce) {
+  #kui :is(.im-nudge, .im-shake, .im-spin, .im-lift, .im-gear, .im-edit, .im-draw, .im-print, .im-jog-up, .im-jog-down, .im-jog-left, .im-jog-right) i,
+  #kui i:is(.im-pop, .im-warn, .im-live, .im-running) { animation-duration: .08s !important; animation-iteration-count: 1 !important; }
 }
