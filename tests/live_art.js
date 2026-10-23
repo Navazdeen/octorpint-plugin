@@ -86,6 +86,10 @@ function summary(d) { return { id: d.id, name: d.name, original: d.original, siz
   ok("A line SVG: Lines step offers the fills choice, no line style; no Top/Bottom layer switch", L.fills && !L.style && !L.layerSeg, L);
   await p.screenshot({ path: "/home/navaz/kobra-printer/shots/art-lines.png" });
 
+  /* ---- pen art: no corner step, the whole bed is paper ---- */
+  const P2 = await p.evaluate(VM_ => { const v = eval(VM_); return { shown: document.querySelector('[data-step="2"]').offsetParent !== null, origin: v.plotOrigin(), st: v.plotStepState(2) }; }, VM);
+  ok("P2 pen art: no corner to mark (step hidden, the corner comes from the pen's reach)", !P2.shown && Array.isArray(P2.origin) && P2.st === "done", P2);
+
   /* ---- placing: live reach check from the nozzle, size, crop, drag ---- */
   const fitFar = await p.evaluate(VM_ => { const v = eval(VM_); return v.plotMarkFit(); }, VM);
   await ak({ toolhead: { homed_axes: "xyz", position: [150, 150, 5.4, 0] }, gcode_move: { gcode_position: [150, 150, 5.4, 0] } });

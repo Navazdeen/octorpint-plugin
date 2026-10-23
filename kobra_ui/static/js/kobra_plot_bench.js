@@ -302,7 +302,7 @@ window.KobraPlotBench = function (self, h) {
     /* ====================== steps ====================== */
     var done = {
         1: function () { return homed(); },
-        2: function () { return !!self.plotOrigin(); },
+        2: function () { return !!self.plotOrigin(); },       // pen art: set from the pen's reach, nothing to do
         3: function () { return !!self.plotProbe() || self.plotPen(); },
         4: function () { return self.plotPen(); },
         5: function () { return self.plotTouchZ() !== null; },
@@ -394,7 +394,9 @@ window.KobraPlotBench = function (self, h) {
     });
     self.plotProbeCmd = ko.pureComputed(function () {
         var b = self.plotProbeBox(); if (!b) return "";
-        var o = self.plotOrigin(), back = o ? "\nG90\nG0 Z" + MOUNT_Z + " F" + feed(Number(eff().zSpeed) || 8) + "\nG0 X" + f1(o[0]) + " Y" + f1(o[1]) + " F" + JOG_F : "";
+        var o = self.plotOrigin(), pb = self.plotPlan();
+        if (o && pb && pb.art) o = [o[0] + MARGIN + pb.bounds[0], o[1] + MARGIN + pb.bounds[1]];     // pen art: back over the drawing's corner
+        var back = o ? "\nG90\nG0 Z" + MOUNT_Z + " F" + feed(Number(eff().zSpeed) || 8) + "\nG0 X" + f1(o[0]) + " Y" + f1(o[1]) + " F" + JOG_F : "";
         // its own profile: the printing mesh ("default") stays as it was; then up to mounting height, back over the marked corner
         return "BED_MESH_CALIBRATE MESH_MIN=" + f1(b[0]) + "," + f1(b[1]) + " MESH_MAX=" + f1(b[2]) + "," + f1(b[3]) + " PROBE_COUNT=5,5 PROFILE=plot" + back;
     });
@@ -434,8 +436,8 @@ window.KobraPlotBench = function (self, h) {
     self.plotGoBoard = function () {
         var o = self.plotOrigin(), off = penOffset(), plan = self.plotPlan(), s = eff();
         if (!o || !off || !self.plotCanJog()) return;
-        var w = plan ? plan.bounds[2] : 0, h = plan ? plan.bounds[3] : 0, L = limits(), zNow = nozzle()[2];
-        var x = o[0] + MARGIN + w / 2 - off[0], y = o[1] + MARGIN + h / 2 - off[1], lines = ["G90"];
+        var b = plan ? plan.bounds : [0, 0, 0, 0], L = limits(), zNow = nozzle()[2];      // the middle of the drawing (pen art isn't at the corner)
+        var x = o[0] + MARGIN + (b[0] + b[2]) / 2 - off[0], y = o[1] + MARGIN + (b[1] + b[3]) / 2 - off[1], lines = ["G90"];
         var up = self.plotTouchZ() !== null ? self.plotTouchZ() + Number(s.lift) : zNow + (Number(s.lift) || 2);
         lines.push("G1 Z" + f3(Math.min(L.z[1], Math.max(up, zNow))) + " F" + feed(Number(s.zSpeed) || 8));
         lines.push("G0 X" + f3(Math.max(L.x[0], Math.min(L.x[1], x))) + " Y" + f3(Math.max(L.y[0], Math.min(L.y[1], y))) + " F" + feed(Number(s.travelSpeed) || 120));
@@ -867,6 +869,14 @@ window.KobraPlotBench = function (self, h) {
         document.addEventListener("pointerup", end);
         document.addEventListener("pointercancel", end);
     })();
+
+    // pen art needs no marked corner: the whole bed is taken as paper, the plate is the pen's reach (safe area, bed
+    // coordinates) and the drawing is placed on it on the board, so its place on the bed is known
+    ko.computed(function () {
+        if (!self.plotArt()) return;
+        var a = safeArea(), o = self.plotOrigin.peek(), want = [Math.round(a.x0 * 1000) / 1000, Math.round(a.y0 * 1000) / 1000];
+        if (!o || o[0] !== want[0] || o[1] !== want[1]) self.plotOrigin(want);
+    });
 
     // the pen box: global, edited in the settings drawer
     self.plotPens = ko.pureComputed(function () { return (globalS().pens || []).map(function (p) { return Object.assign({}, p); }); });

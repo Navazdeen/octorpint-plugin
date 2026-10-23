@@ -1003,7 +1003,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                 </div><!-- /ko -->
               </div>
               <!-- 2 -->
-              <div data-step="2" data-bind="css: plotStepCss(2)">
+              <div data-step="2" data-bind="css: plotStepCss(2), visible: !plotArt()">
                 <button type="button" class="kp-shead" data-bind="click: function () { plotToggleStep(2) }, attr: { 'aria-expanded': plotIsOpen(2) ? 'true' : 'false' }">
                   <span class="kp-dot"><!-- ko if: plotStepState(2) === 'done' --><i class="fa-solid fa-check im-pop" aria-hidden="true"></i><!-- /ko --><!-- ko ifnot: plotStepState(2) === 'done' -->2<!-- /ko --></span>
                   <span class="kp-t">Mark the plate’s lower-left corner with the nozzle</span><span class="kp-r" data-bind="text: plotStepResult(2)"></span></button>
