@@ -687,3 +687,17 @@ def test_art_gcode_is_saved_per_pen(rig):
         code, out = rig.api.save_gcode(did, 1, {"layer": bad, "text": "; KOBRA_PLOT v1\n"})
         assert code == 400, bad
     assert plot_api.gcode_owner("%s-r1-p3.gcode" % did) == (did, 1)
+
+
+def test_art_history_keeps_its_pens_and_leaves_the_pcb_pen_counter_alone(rig):
+    code, body = rig.api.upload([("spiro.svg", SVG)], {"as": "new", "meta": json.dumps({"kind": "art-lines"})})
+    did = body["design"]
+    pens = [{"id": "red", "name": "Red", "mm": 1200.5, "skipped": False}, {"id": "black", "name": "Black", "mm": 0, "skipped": True}]
+    code, out = rig.api.add_history(did, {"revision": 1, "layer": "art", "seconds": 600, "passes": 1, "pen_mm": 1200.5, "pens": pens})
+    assert code == 200, out
+    h = rig.api.get(did)[1]["history"][-1]
+    assert h["layer"] == "art" and h["pens"] == pens
+    assert rig.api.settings_get()[1]["settings"]["penUsedM"] == 0
+    for bad in ([{"id": "red"}], [{"id": "red", "name": "Red", "mm": -1, "skipped": False}], "red"):
+        code, out = rig.api.add_history(did, {"revision": 1, "layer": "art", "seconds": 1, "passes": 1, "pen_mm": 0, "pens": bad})
+        assert code == 400, bad

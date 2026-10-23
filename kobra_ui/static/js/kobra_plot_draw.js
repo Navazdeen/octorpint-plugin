@@ -130,6 +130,7 @@ window.KobraPlotDraw = function (self, h) {
         return stage() === "saving" ? "Saving the plot file…" : stage() === "starting" ? "Starting…" : self.plotDrawText();
     });
     self.plotDraw = function () {
+        if (self.plotArt && self.plotArt()) { if (!stage() && !run() && !self.plotRunning() && !self.plotBlock()) artStart(0); return; }
         if (stage() || run() || self.plotRunning() || self.plotBlock()) return;
         var g, job = self.plotJob(), d = self.plotBenchDesign();
         if (!d || !job.rev) return;
@@ -196,11 +197,18 @@ window.KobraPlotDraw = function (self, h) {
     function end(kind) {
         var r = run.peek(); if (!r || r.ending) return;
         if (self.plotDropTouch) self.plotDropTouch();    // the pen has been down and the head parked: touch off again before the next plot
+        if (r.art && kind === "complete" && r.art.k + 1 < r.art.pens.length) {   // pen art: park for the swap, not the end
+            var a = Object.assign({}, r.art, { done: r.art.done.concat([r.art.k]), dur: r.art.dur + (r.dur || 0), swap: true });
+            setRun(Object.assign({}, r, { art: a, file: null, seen: false, prog: 0, dur: 0 }));
+            live({ prog: 0, dur: 0 });
+            return;
+        }
         var st = stored();
         if (st && st.owner && st.owner !== TAB) { runPaths = null; runPlan = null; run(null); return; }   // another tab records it
         var prog = kind === "complete" ? 1 : r.prog, pct = Math.round(prog * 100);
         var n = r.offsets.length ? (kind === "complete" ? r.offsets.length : drawnCount(r, prog)) : null;
         var entry = { revision: r.rev, layer: r.layer, seconds: Math.round(r.dur || 0), passes: r.passes, pen_mm: Math.round(r.penMm * prog * 10) / 10 };
+        if (r.art) entry = artEntry(r, kind, prog);
         if (kind === "stopped") { entry.result = "stopped"; entry.note = "Stopped at " + pct + " %"; }
         var thumb = runPlan && n !== null ? safePng(runPlan, n, true) : (runPlan ? safePng(runPlan, kind === "complete" ? null : 0, true) : null);
         r.ending = kind; r.prog = prog;
@@ -209,6 +217,82 @@ window.KobraPlotDraw = function (self, h) {
         setRun(Object.assign({}, r));
         openRes(r);
         if (kind === "stopped") self.plotResSave();      // recorded right away; the dialog only shows if the save fails
+    }
+
+    /* ====================== pen art: one file per pen, a swap between them (spec 2026-10-23-pen-art §3) ====================== */
+    function artStart(k) {
+        var d = self.plotBenchDesign(), job = self.plotJob(), plan = self.plotPlan();
+        if (!d || !job.rev || !plan || !plan.art) return;
+        if (self.plotTouchZ() === null) { self.toast("Touch off the pen first", "bad", "Jog Z down until the pen just touches the paper, then press the button again."); return; }
+        var g;
+        try { g = self.plotArtGcode(k, self.plotTouchZ()); } catch (x) { self.toast("Can't draw " + (plan.pens[k] ? plan.pens[k].name : "this pen"), "bad", dot(errText(x, "The G-code couldn't be written"))); return; }
+        var prev = run.peek(), map = strokeMap(g.text, g.plan);
+        var art = prev && prev.art && k > 0 ? Object.assign({}, prev.art) :
+            { pens: plan.pens.map(function (p) { return { id: p.pen, name: p.name, color: p.color, mm: p.mm }; }), done: [], skipped: [], dur: 0 };
+        art.k = k; art.swap = false;
+        var body = { layer: g.layer, text: g.text };
+        if (k === 0) { var pv = safePng(plan, null, false); if (pv) body.preview_png_b64 = pv; }
+        var rec = { v: 1, owner: TAB, design: d.id, name: d.name || d.id, rev: job.rev, layer: g.layer, file: null, passes: 1,
+                    penMm: g.pen.mm, estSec: g.estSeconds || 0, touchZ: self.plotTouchZ(), size: map.size, offsets: map.offsets, passOf: map.passOf,
+                    started: 0, seen: false, prog: 0, dur: 0, ending: null, res: null, art: art };
+        stage("saving");
+        post(dpath(d.id) + "/revisions/" + job.rev + "/gcode", body).then(function (r) {
+            stage("starting");
+            rec.file = "plot/" + r.file; rec.started = Date.now(); rec.pre = psKey(self.kstat().print_stats || {});
+            runPlan = g.plan; runPaths = strokePaths(g.plan); live({ prog: 0, dur: 0 });
+            setRun(rec);
+            return post("/start", { file: r.file }).then(null, function (x) {
+                if (k > 0 && prev) setRun(prev); else clearRun();       // a failed start between pens keeps the swap card
+                throw x;
+            });
+        }).then(function () { stage(""); }, function (x) {
+            stage("");
+            self.toast("Couldn't start " + g.pen.name, "bad", dot(errText(x, "OctoPrint didn't answer")));
+        });
+    }
+    function artEntry(r, kind, prog) {
+        var a = r.art, cur = a.swap ? -1 : a.k;
+        var pens = a.pens.map(function (p, i) {
+            var mm = a.done.indexOf(i) >= 0 ? p.mm : i === cur ? p.mm * prog : 0;
+            return { id: p.id, name: p.name, mm: Math.round(mm * 10) / 10, skipped: a.skipped.indexOf(i) >= 0 };
+        });
+        var e = { revision: r.rev, layer: "art", seconds: Math.round(a.dur + (a.swap ? 0 : r.dur || 0)), passes: 1,
+                  pen_mm: Math.round(pens.reduce(function (t, p) { return t + p.mm; }, 0) * 10) / 10, pens: pens };
+        if (kind === "stopped") { e.result = "stopped"; e.note = "Stopped at " + (a.swap ? "the swap to " + a.pens[a.k + 1].name : a.pens[a.k].name); }
+        return e;
+    }
+    var swapRun = ko.pureComputed(function () { var r = run(); return r && r.art && r.art.swap && !r.ending ? r : null; });
+    self.plotArtSwap = ko.pureComputed(function () {
+        var r = swapRun(); if (!r) return null;
+        var a = r.art, prev = a.pens[a.k], next = a.pens[a.k + 1];
+        if (!next) return null;
+        return { prev: prev, next: next, n: a.k + 2, of: a.pens.length, done: a.done.length,
+                 seq: a.pens.map(function (p, i) { return { name: p.name, color: p.color, m: f1(p.mm / 1000) + " m",
+                     st: a.skipped.indexOf(i) >= 0 ? "skipped" : a.done.indexOf(i) >= 0 ? "done" : i === a.k + 1 ? "now" : "" }; }) };
+    });
+    self.plotArtGo = function () {
+        var r = swapRun(); if (!r || stage()) return;
+        if (self.plotSetZ) self.plotSetZ();
+        artStart(r.art.k + 1);
+    };
+    self.plotArtSkip = function () {
+        var r = swapRun(); if (!r || stage()) return;
+        var a = Object.assign({}, r.art, { skipped: r.art.skipped.concat([r.art.k + 1]), k: r.art.k + 1 });
+        if (a.k + 1 < a.pens.length) { setRun(Object.assign({}, r, { art: a })); return; }
+        artFinish("complete", Object.assign({}, r, { art: a }));
+    };
+    self.plotArtStop = function () {
+        if (!swapRun()) return;
+        self.confirm("Stop the drawing?", "The pens left aren't drawn. What was drawn is recorded in the history.", "Stop", true, function () { artFinish("stopped"); });
+    };
+    function artFinish(kind, rec) {
+        var r = rec || run.peek(); if (!r || r.ending) return;
+        var entry = artEntry(r, kind, 0), thumb = safePng(self.plotPlan(), null, true);
+        r.ending = kind; r.prog = 1;
+        r.res = { kind: kind, entry: entry, png: thumb, pick: "", note: "", pct: 100 };
+        setRun(Object.assign({}, r));
+        openRes(r);
+        if (kind === "stopped") self.plotResSave();
     }
 
     /* ====================== the result dialog and the history save ====================== */
@@ -332,7 +416,7 @@ window.KobraPlotDraw = function (self, h) {
     };
 
     /* ====================== the Printer screen while a plot runs (spec §5.3) ====================== */
-    function runningId() { var m = /^plot\/(.+)-r(\d+)-(top|bottom)\.gcode$/.exec(psFile()); return m ? { id: m[1], rev: Number(m[2]), layer: m[3] } : null; }
+    function runningId() { var m = /^plot\/(.+)-r(\d+)-(top|bottom|p\d+)\.gcode$/.exec(psFile()); return m ? { id: m[1], rev: Number(m[2]), layer: m[3] } : null; }
     self.plotRunName = ko.pureComputed(function () {
         var r = run(), f = psFile();
         if (r && r.file === f) return r.name;

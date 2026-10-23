@@ -11,7 +11,7 @@ window.KobraPlot = function (self, h) {
     var DAY = 86400000;
     var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     // baked into the saved PNGs (the reference's tokens)
-    var COL = { sunk: "#0e0d11", plate: "#1a1410", edge: "#3a2c20", copper: "#5a3a1e", pen: "#e8792f", hole: "#ffffff", added: "#44a282", removed: "#e5566f" };
+    var COL = { sunk: "#0e0d11", plate: "#1a1410", edge: "#3a2c20", copper: "#5a3a1e", pen: "#e8792f", hole: "#ffffff", added: "#44a282", removed: "#e5566f", paper: "#f3f1ea" };
     var RESULT = {
         clean: { cls: "good", icon: "fa-circle-check", text: "Etched clean" },
         touched: { cls: "warn", icon: "fa-triangle-exclamation", text: "Touched up" },
@@ -219,12 +219,75 @@ window.KobraPlot = function (self, h) {
         imports[key] = Promise.all([self.plotLibs(), getDesign(id)]).then(function (got) {
             var d = got[1], r = (d.revisions || []).filter(function (x) { return x.n === n; })[0];
             if (!r) throw new Error("r" + n + " of " + d.name + " is gone. Reload the library.");
+            if (/^art-/.test(r.kind || "")) {                      // pen art: the one file, decoded for the art planner
+                return getBin(rpath(id, n) + "/files/" + encodeURIComponent(r.files[0])).then(function (buf) {
+                    return artInput(r.files[0], new Uint8Array(buf), r.kind === "art-lines" ? "lines" : "traced");
+                }).then(function (inp) { return { art: inp }; });
+            }
             return Promise.all(r.files.map(function (name) {
                 return getBin(rpath(id, n) + "/files/" + encodeURIComponent(name)).then(function (buf) { return { name: name, data: new Uint8Array(buf) }; });
             }));
-        }).then(function (files) { return window.KobraPlotGerber.unpack(files); }).then(window.KobraPlotGerber.importFiles);
+        }).then(function (files) { return files.art ? files : window.KobraPlotGerber.unpack(files).then(window.KobraPlotGerber.importFiles); });
         imports[key].catch(function () { delete imports[key]; });
         return imports[key];
+    }
+    /* ====================== pen art (spec 2026-10-23-pen-art) ====================== */
+    var ART_MAX_PX = 1600;
+    function staticBase() { return new URL(BASEURL + "plugin/" + PLUGIN + "/static/", location.href).href; }
+    // a file's bytes -> the art planner's input; pictures are decoded and scaled to ART_MAX_PX here, in the browser
+    function artInput(name, bytes, svgKind) {
+        if (/\.svg$/i.test(name)) return Promise.resolve({ kind: svgKind, svgText: new TextDecoder().decode(bytes), name: name });
+        var type = /\.png$/i.test(name) ? "image/png" : /\.webp$/i.test(name) ? "image/webp" : "image/jpeg";
+        return createImageBitmap(new Blob([bytes], { type: type })).then(function (bmp) {
+            var k = Math.min(1, ART_MAX_PX / Math.max(bmp.width, bmp.height)), w = Math.max(1, Math.round(bmp.width * k)), h = Math.max(1, Math.round(bmp.height * k));
+            var cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+            var g = cv.getContext("2d"); g.drawImage(bmp, 0, 0, w, h);
+            var id = g.getImageData(0, 0, w, h);
+            return { kind: "picture", image: { width: w, height: h, data: id.data }, name: name, px: [bmp.width, bmp.height] };
+        }, function () { throw new Error(name + " couldn't be read as a picture. Save it as PNG or JPG and add it again"); });
+    }
+    self.plotArtInput = artInput;
+    var worker = null, wseq = 0, wwait = {};
+    function artWorker() {
+        if (worker !== null) return worker;
+        try {
+            worker = new Worker(staticBase() + "js/plot/art_worker.js?v=" + encodeURIComponent(window.KOBRA_UI_VERSION || "0"));
+            worker.onmessage = function (e) { var w = wwait[e.data.id]; if (!w) return; delete wwait[e.data.id]; if (e.data.error) w.rej(new Error(e.data.error)); else w.res(e.data.plan); };
+            worker.onerror = function () { Object.keys(wwait).forEach(function (k) { wwait[k].rej(new Error("The tracer stopped")); }); wwait = {}; worker = false; };
+        } catch (e) { worker = false; }
+        return worker;
+    }
+    // input + options -> plan, in the worker (the page keeps responding); without workers, here
+    self.plotArtBuild = function (input, opts) {
+        var w = artWorker();
+        if (!w) return self.plotLibs().then(function () { return window.KobraPlotArtBuild.build(input, opts); });
+        return new Promise(function (res, rej) {
+            var id = ++wseq; wwait[id] = { res: res, rej: rej };
+            w.postMessage({ id: id, base: staticBase(), v: window.KOBRA_UI_VERSION || "0", input: input, opts: opts });
+        });
+    };
+    self.plotArtOpts = function (s, input) {
+        var sheet = self.plotPlateFor ? self.plotPlateFor(s) : [186, 200];
+        return { pens: s.pens || [], style: s.artStyle, minShape: s.artMinShape, dark: s.artDark, light: s.artLight, fills: s.artFills,
+                 margin: s.artMargin, sheet: sheet, rotate: Number(s.rotate) || 0, penMap: s.artPenMap || {} };
+    };
+    function artPreview(input, design) {
+        var s = Object.assign({}, (self.plotSettings() || {}).settings || {}, (design && design.settings) || {});
+        return self.plotArtBuild(input, self.plotArtOpts(s, input)).then(function (plan) {
+            var cv = document.createElement("canvas"); cv.width = THUMB_W; cv.height = THUMB_H;
+            var g = cv.getContext("2d"), b = plan.bounds, W = b[2] - b[0] || 1, H = b[3] - b[1] || 1;
+            var sc = Math.min(THUMB_W * 0.84 / W, THUMB_H * 0.84 / H), ox = (THUMB_W - W * sc) / 2, oy = (THUMB_H - H * sc) / 2;
+            g.fillStyle = COL.sunk; g.fillRect(0, 0, THUMB_W, THUMB_H);
+            g.fillStyle = COL.paper; g.fillRect(ox - 4, oy - 4, W * sc + 8, H * sc + 8);
+            g.lineCap = "round"; g.lineJoin = "round"; g.lineWidth = 0.8;
+            plan.strokes.forEach(function (st) {
+                var pen = plan.pens.filter(function (p) { return p.pen === st.pen; })[0];
+                g.strokeStyle = pen ? pen.color : COL.pen; g.beginPath();
+                st.pts.forEach(function (p, i) { var x = ox + (p[0] - b[0]) * sc, y = oy + (b[3] - p[1]) * sc; if (i) g.lineTo(x, y); else g.moveTo(x, y); });
+                g.stroke();
+            });
+            return cv.toDataURL("image/png");
+        });
     }
     function planOpts(design) {
         var s = Object.assign({}, (self.plotSettings() || {}).settings || {}, (design && design.settings) || {});
@@ -271,7 +334,8 @@ window.KobraPlot = function (self, h) {
             if (e.status !== 404) throw e;
             // first time: draw it here from the revision's files and keep it on the plugin side
             return Promise.all([loadImport(j.id, j.n), getDesign(j.id)]).then(function (got) {
-                var png = renderPreview(got[0], got[1]);
+                return (got[0].art ? artPreview(got[0].art, got[1]) : Promise.resolve(renderPreview(got[0], got[1])));
+            }).then(function (png) {
                 setThumb(key, png);
                 return toPromise(OctoPrint.postJson(u(rpath(j.id, j.n) + "/preview"), { preview_png_b64: png }));
             });
@@ -550,6 +614,12 @@ window.KobraPlot = function (self, h) {
         if (files.length > 20) { self.toast("Too many files", "bad", "Add up to 20 files at a time, or the Gerber zip as it is."); return; }
         var t = self.toast("Reading " + (files.length === 1 ? files[0].name : files.length + " files") + "…", "busy"), imp;
         Promise.all(files.map(readFile)).then(function (bufs) {
+            var kinds = bufs.map(function (b) { return window.KobraPlotArt.sniff(b.name, b.data); });
+            if (kinds.some(function (k) { return k && k !== "board"; })) {                 // pen art: one picture or SVG
+                if (bufs.length !== 1) throw new Error("Add one picture or SVG at a time");
+                if (!kinds[0]) throw new Error(bufs[0].name + " isn't a picture or an SVG the plotter can read");
+                return artInput(bufs[0].name, bufs[0].data, kinds[0]).then(function (inp) { return { art: inp, sniffed: kinds[0] }; });
+            }
             return self.plotLibs().then(function () { return window.KobraPlotGerber.unpack(bufs); }).then(window.KobraPlotGerber.importFiles);
         }).then(function (got) {
             imp = got;
@@ -564,10 +634,11 @@ window.KobraPlot = function (self, h) {
             self.toastClose(t);
             var pid = (r.proposal || {}).design, designs = self.plotDesigns(), found = designs.filter(function (d) { return d.id === pid; })[0] || null;
             var match = found || (pid ? { id: pid, name: (r.proposal || {}).name || pid, revisions: null } : null);
-            var size = sizeOf(imp), layers = ["top", "bottom", "outline"].filter(function (k) { return imp.layers[k]; }).map(function (k) { return TAG[k]; });
-            if (imp.drill.holes.length) layers.splice(layers.length - (imp.layers.outline ? 1 : 0), 0, "DRL");
+            var art = imp.art ? (imp.sniffed === "lines" ? "Line drawing: drawn as is" : imp.art.kind === "picture" ? "Picture: traced into lines" : "Filled shapes: traced into lines") : null;
+            var size = art ? null : sizeOf(imp), layers = art ? [art] : ["top", "bottom", "outline"].filter(function (k) { return imp.layers[k]; }).map(function (k) { return TAG[k]; });
+            if (!art && imp.drill.holes.length) layers.splice(layers.length - (imp.layers.outline ? 1 : 0), 0, "DRL");
             self.plotUp({
-                token: r.token, size: size, imp: imp,
+                token: r.token, size: size, imp: imp.art ? { art: imp.art } : imp, kind: imp.art ? (imp.sniffed === "lines" ? "art-lines" : "art-traced") : "pcb",
                 title: (r.proposal || {}).name || files[0].name,
                 summary: [size ? sizeText(size) : null, layers.join(" "), files.length === 1 ? files[0].name : files.length + " files"].filter(Boolean).join(" · "),
                 match: match ? { id: match.id, name: match.name, next: match.revisions === null ? "" : "r" + ((match.revisions || 0) + 1) } : null,
@@ -600,7 +671,9 @@ window.KobraPlot = function (self, h) {
             if (!target) { self.plotUpErr("Pick the design this is a revision of."); return; }
             fd.append("as", "revision"); fd.append("design", target);
         }
-        if (up.size) fd.append("meta", JSON.stringify({ size_mm: up.size }));
+        var meta = up.kind && up.kind !== "pcb" ? { kind: up.kind } : {};
+        if (up.size) meta.size_mm = up.size;
+        if (Object.keys(meta).length) fd.append("meta", JSON.stringify(meta));
         self.plotUpBusy(true); self.plotUpErr("");
         post(fd).then(function (r) {
             self.plotUp(null);

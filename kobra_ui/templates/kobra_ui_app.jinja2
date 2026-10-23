@@ -751,8 +751,8 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
             <div class="kp-grid" id="kui-plot-grid">
               <button type="button" class="kp-drop im-drop" id="kui-plot-drop" data-bind="click: plotPick">
                 <i class="fa-solid fa-file-zipper" aria-hidden="true"></i>
-                <b>Drop the EasyEDA Gerber zip</b>
-                <span>or the .GTL / .GBL / .DRL files. The layers are picked out for you.</span>
+                <b>Drop a Gerber zip, a picture or an SVG</b>
+                <span>Boards become resist; pictures are traced into lines; line SVGs are drawn as they are.</span>
                 <span class="kb sm kp-choose im-lift"><i class="fa-solid fa-arrow-up-from-bracket" aria-hidden="true"></i>Choose files</span>
               </button>
               <!-- ko foreach: skel('plot') ? skelRows(3) : [] --><div class="skel kp-skel" aria-hidden="true"></div><!-- /ko -->
@@ -769,7 +769,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
               <p class="kp-empty" data-bind="visible: plotLoaded() && plotDesigns().length && !plotCards().length">No design matches “<span data-bind="text: plotQuery()"></span>”.</p>
               <p class="kblock kp-wide" data-bind="visible: plotError(), text: plotError()"></p>
             </div>
-            <input type="file" id="kui-plot-file" multiple hidden accept=".zip,.gtl,.gbl,.drl,.txt,.gko,.gm1" data-bind="event: { change: plotFileChosen }">
+            <input type="file" id="kui-plot-file" multiple hidden accept=".zip,.gtl,.gbl,.drl,.txt,.gko,.gm1,.png,.jpg,.jpeg,.webp,.svg" data-bind="event: { change: plotFileChosen }">
           </section>
 
           <aside class="kp-panel kp-detail" id="kui-plot-detail" aria-labelledby="kui-plot-name">
@@ -849,11 +849,12 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
             <div class="kp-bhead">
               <h2 data-bind="text: plotLayerFile()"></h2>
               <div class="kp-tools">
-                <span class="seg kp-seg" id="kui-plot-layer" role="group" aria-label="Layer" data-bind="foreach: plotLayers">
+                <!-- ko if: plotArt() --><span class="kp-arttag" id="kui-plot-arttag" data-bind="css: { lines: plotArtLines() }"><i aria-hidden="true" data-bind="css: plotArtLines() ? 'fa-solid fa-bezier-curve' : 'fa-solid fa-wand-magic-sparkles'"></i><span data-bind="text: plotArtTag()"></span></span><!-- /ko -->
+                <span class="seg kp-seg" id="kui-plot-layer" role="group" aria-label="Layer" data-bind="foreach: plotLayers, visible: !plotArt()">
                   <button type="button" data-bind="attr: { 'data-layer': id, 'aria-pressed': $root.plotLayer() === id ? 'true' : 'false' }, enable: has, click: $root.plotPickLayer, text: text"></button>
                 </span>
                 <button type="button" class="kb sm kp-icon im-spin" id="kui-plot-rotate" aria-label="Rotate 90 degrees" title="Rotate 90°" data-bind="enable: !!plotBenchDesign(), click: plotRotate"><i class="fa-solid fa-rotate-right"></i></button>
-                <button type="button" class="kb sm im-lift" id="kui-plot-load" data-bind="click: plotLoadGerber"><i class="fa-solid fa-arrow-up-from-bracket"></i>Load Gerber</button>
+                <button type="button" class="kb sm im-lift" id="kui-plot-load" data-bind="click: plotLoadGerber"><i class="fa-solid fa-arrow-up-from-bracket"></i>Load</button>
               </div>
             </div>
             <div class="kp-board" data-bind="css: 'kp-v-' + plotView() + (plotDrawingView() && plotHasMap() ? ' kp-drawing' : '')">
@@ -878,16 +879,16 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
               <div class="kp-overlay" data-bind="foreach: plotBadges">
                 <span class="kp-badge" data-bind="attr: { 'data-code': code }"><i class="fa-solid fa-triangle-exclamation im-warn" aria-hidden="true"></i><span data-bind="text: text"></span></span>
               </div>
-              <div class="kp-legend" aria-hidden="true">
+              <div class="kp-legend" aria-hidden="true" data-bind="visible: !plotArt()">
                 <span><i class="kp-lsw cu"></i>Copper</span><span><i class="kp-lsw pen"></i>Pen</span><span><i class="kp-lsw trv"></i>Travel</span><span><i class="kp-lsw hole"></i>Holes</span>
               </div>
               <div class="kp-views"><span class="seg kp-seg" id="kui-plot-views" role="group" aria-label="Show">
                 <button type="button" data-view="strokes" data-bind="attr: { 'aria-pressed': plotView() === 'strokes' ? 'true' : 'false' }, click: function () { plotViewPick('strokes') }">Strokes</button>
-                <button type="button" data-view="copper" data-bind="attr: { 'aria-pressed': plotView() === 'copper' ? 'true' : 'false' }, click: function () { plotViewPick('copper') }">Copper</button>
+                <button type="button" data-view="copper" data-bind="attr: { 'aria-pressed': plotView() === 'copper' ? 'true' : 'false' }, click: function () { plotViewPick('copper') }, text: plotArt() ? 'File' : 'Copper'">Copper</button>
                 <button type="button" data-view="travel" data-bind="attr: { 'aria-pressed': plotView() === 'travel' ? 'true' : 'false' }, click: function () { plotViewPick('travel') }">Travel</button>
               </span></div>
             </div>
-            <div class="kp-strip" id="kui-plot-strip" data-bind="with: plotStrip() || { thin: '', thinWarn: false, gap: '', gapWarn: false, pen: '', passes: 'pen down', flat: '', flatSub: 'plate flatness, mm', feats: [] }">
+            <div class="kp-strip" id="kui-plot-strip" data-bind="visible: !plotArt(), with: plotStrip() || { thin: '', thinWarn: false, gap: '', gapWarn: false, pen: '', passes: 'pen down', flat: '', flatSub: 'plate flatness, mm', feats: [] }">
               <div data-bind="css: { warn: thinWarn }"><b class="num" data-bind="text: thin"></b> <span>thinnest trace, mm</span></div>
               <div data-bind="css: { warn: gapWarn }"><b class="num" data-bind="text: gap"></b> <span>narrowest gap, mm</span></div>
               <div><b class="num" data-bind="text: pen"></b> <span data-bind="text: passes"></span></div>
@@ -904,7 +905,28 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
             </div>
             <div class="kp-pwrap">
             <div class="kp-pbody" id="kui-plot-drawing" data-bind="visible: plotDrawingView()">
-              <div class="kp-dwrap">
+              <!-- ko with: plotArtSwap() -->
+              <div class="kp-swap" id="kui-plot-swap">
+                <h3><i class="fa-solid fa-arrows-rotate im-swap" aria-hidden="true"></i><span data-bind="text: 'Swap to ' + next.name"></span></h3>
+                <ol>
+                  <li class="ok"><span>Pen lifted and parked<small>Heaters stay off; the motors stay on for an hour. Nothing moves until you press the button.</small></span></li>
+                  <li class="cur"><span data-bind="text: 'Cap the ' + prev.name + ' pen, take it out, put in ' + next.name"></span></li>
+                  <li><span data-bind="text: 'Touch off ' + next.name"></span><small>Jog down until it just touches the paper.</small>
+                    <div class="kp-zjog">
+                      <button type="button" class="kb sm kp-icon im-jog-up" aria-label="Z up" data-bind="enable: $root.plotCanJog(), click: function () { $root.plotJog('z', 1) }"><i class="fa-solid fa-arrow-up"></i></button>
+                      <button type="button" class="kb sm kp-icon im-jog-down" aria-label="Z down" data-bind="enable: $root.plotCanJog(), click: function () { $root.plotJog('z', -1) }"><i class="fa-solid fa-arrow-down"></i></button>
+                      <span class="seg kp-seg" role="group" aria-label="Step size" data-bind="foreach: $root.plotZSizes"><button type="button" data-bind="attr: { 'aria-pressed': $root.plotZSize() === $data ? 'true' : 'false' }, click: function () { $root.plotZSize($data) }, text: String($data)"></button></span>
+                      <span class="kp-readout">Z <b data-bind="text: $root.plotPenZ()"></b></span>
+                    </div></li>
+                </ol>
+                <p class="kp-why" data-bind="visible: !$root.plotCanJog(), text: 'The printer isn’t homed: take the pen out, home, then put it back and touch off.'"></p>
+                <button type="button" class="kb primary im-draw" id="kui-plot-swapgo" data-bind="enable: $root.plotCanJog() && !$root.plotDrawStaging(), click: $root.plotArtGo"><i class="fa-solid fa-pen-nib"></i><span data-bind="text: 'Set pen Z and draw ' + next.name"></span></button>
+                <div class="kp-seq" data-bind="foreach: seq">
+                  <div class="kp-srow" data-bind="css: st"><span class="kp-sw" data-bind="style: { background: color }"></span><span data-bind="text: name"></span><span class="num" data-bind="text: st === 'skipped' ? 'skipped' : st === 'now' ? 'next' : m"></span></div>
+                </div>
+              </div>
+              <!-- /ko -->
+              <div class="kp-dwrap" data-bind="visible: !plotArtSwap()">
                 <div class="kp-dbar" id="kui-plot-dbar" role="progressbar" aria-label="Plot progress" aria-valuemin="0" aria-valuemax="100" data-bind="attr: { 'aria-valuenow': parseInt(plotDPct(), 10) }"><i data-bind="style: { transform: $root.barX(plotDPct()) }"></i></div>
                 <div class="kp-kv" id="kui-plot-dkv">
                   <div><b class="num" data-bind="text: plotDPct()"></b> <span>done</span></div>
@@ -916,6 +938,45 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
               </div>
             </div>
             <div class="kp-pbody" id="kui-plot-steps" data-bind="visible: !plotDrawingView()">
+              <!-- ko if: plotArt() -->
+              <div class="kp-art" id="kui-plot-art">
+                <div class="kp-ribbon" data-bind="foreach: plotArtRibbon"><div class="kp-node" data-bind="css: { skip: skip, key: key }"><b data-bind="text: t"></b><span class="num" data-bind="text: v"></span></div></div>
+                <div class="kp-asect"><h3><i class="fa-solid fa-grip-lines" aria-hidden="true"></i>Lines</h3>
+                  <!-- ko ifnot: plotArtLines() -->
+                  <span class="seg kp-seg" id="kui-plot-artstyle" role="group" aria-label="Line style">
+                    <button type="button" data-bind="attr: { 'aria-pressed': plotArtStyle() === 'hatch' ? 'true' : 'false' }, click: function () { plotArtSet('artStyle', 'hatch') }">Hatch</button>
+                    <button type="button" data-bind="attr: { 'aria-pressed': plotArtStyle() === 'cross' ? 'true' : 'false' }, click: function () { plotArtSet('artStyle', 'cross') }">Crosshatch</button>
+                    <button type="button" data-bind="attr: { 'aria-pressed': plotArtStyle() === 'outline' ? 'true' : 'false' }, click: function () { plotArtSet('artStyle', 'outline') }">Outline</button>
+                  </span>
+                  <label class="kp-range"><span>Smallest shape kept <b class="num" data-bind="text: Number(plotArtMin()).toFixed(1) + ' mm'"></b></span><input type="range" id="kui-plot-artmin" min="0.5" max="4" step="0.1" data-bind="value: plotArtMin, valueUpdate: 'input', event: { change: plotArtMin.save }"></label>
+                  <label class="kp-range"><span>Spacing, darkest pen <b class="num" data-bind="text: Number(plotArtDark()).toFixed(1) + ' mm'"></b></span><input type="range" id="kui-plot-artdark" min="0.3" max="2" step="0.1" data-bind="value: plotArtDark, valueUpdate: 'input', event: { change: plotArtDark.save }"></label>
+                  <label class="kp-range"><span>Spacing, lightest pen <b class="num" data-bind="text: Number(plotArtLight()).toFixed(1) + ' mm'"></b></span><input type="range" id="kui-plot-artlight" min="1.2" max="5" step="0.1" data-bind="value: plotArtLight, valueUpdate: 'input', event: { change: plotArtLight.save }"></label>
+                  <!-- /ko -->
+                  <!-- ko if: plotArtLines() -->
+                  <p class="kp-keep"><i class="fa-solid fa-bezier-curve" aria-hidden="true"></i>Kept as drawn: the file is already lines, so nothing is traced.</p>
+                  <div class="kp-range"><span>Filled shapes in the file</span>
+                  <span class="seg kp-seg" id="kui-plot-artfills" role="group" aria-label="Filled shapes">
+                    <button type="button" data-bind="attr: { 'aria-pressed': plotArtFills() === 'outline' ? 'true' : 'false' }, click: function () { plotArtSet('artFills', 'outline') }">Outline</button>
+                    <button type="button" data-bind="attr: { 'aria-pressed': plotArtFills() === 'hatch' ? 'true' : 'false' }, click: function () { plotArtSet('artFills', 'hatch') }">Hatch</button>
+                    <button type="button" data-bind="attr: { 'aria-pressed': plotArtFills() === 'skip' ? 'true' : 'false' }, click: function () { plotArtSet('artFills', 'skip') }">Leave out</button>
+                  </span></div>
+                  <!-- /ko -->
+                </div>
+                <div class="kp-asect"><h3><i class="fa-solid fa-palette" aria-hidden="true"></i>Pens</h3>
+                  <div class="kp-map" data-bind="foreach: plotArtRows">
+                    <div class="kp-mrow" data-bind="css: { far: far }">
+                      <span class="kp-sw sq" data-bind="style: { background: color }"></span><span class="num" data-bind="text: color"></span><i class="fa-solid fa-arrow-right-long" aria-hidden="true"></i>
+                      <span class="kp-pick"><span class="kp-sw" data-bind="style: { background: penColor }"></span><select data-bind="options: choices, optionsText: 'text', optionsValue: 'id', value: pen, event: { change: $root.plotArtMap }, attr: { 'aria-label': 'Pen for ' + color }"></select></span>
+                      <i class="fa-solid fa-triangle-exclamation kp-farico" aria-hidden="true" data-bind="visible: far, attr: { title: 'No pen is close (ΔE ' + de + ')' }"></i>
+                    </div>
+                  </div>
+                  <p class="kp-why" data-bind="visible: plotArtFar().length, text: 'No pen in the box is close to ' + plotArtFar().map(function (r) { return r.color; }).join(', ') + '. Add one in the pen box (gear) to draw it true.'"></p>
+                  <div class="kp-order"><span>Draw order, light to dark:</span>
+                    <!-- ko foreach: plotArtPens --><button type="button" class="kp-o" data-bind="click: $root.plotArtIsoPick, attr: { 'aria-pressed': $root.plotArtIso() === pen ? 'true' : 'false', title: 'Show ' + name + ' alone' }"><span class="kp-sw" data-bind="style: { background: color }"></span><span data-bind="text: name"></span> <span class="num" data-bind="text: m"></span></button><!-- /ko -->
+                  </div>
+                </div>
+              </div>
+              <!-- /ko -->
               <!-- 1 -->
               <div data-step="1" data-bind="css: plotStepCss(1)">
                 <button type="button" class="kp-shead" data-bind="click: function () { plotToggleStep(1) }, attr: { 'aria-expanded': plotIsOpen(1) ? 'true' : 'false' }">
@@ -1026,7 +1087,11 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                 <button type="button" class="kb" id="kui-plot-frame" data-bind="enable: !plotFrameBlock() && !plotDrawBusy(), click: plotFrame, attr: { title: plotFrameBlock() || 'Trace the board outline in the air' }"><i class="fa-regular fa-square"></i>Frame</button>
                 <button type="button" class="kb primary im-draw" id="kui-plot-draw" data-bind="enable: !plotBlock() && !plotDrawBusy(), click: plotDrawClick, css: { 'is-busy': plotDrawStaging() }"><i class="fa-solid fa-pen-nib"></i><span data-bind="text: plotDrawLabel()"></span></button>
               </div>
-              <div class="kp-row" data-bind="visible: plotDrawingView()">
+              <div class="kp-row" data-bind="visible: plotDrawingView() && !!plotArtSwap()">
+                <button type="button" class="kb im-lift" id="kui-plot-swapskip" data-bind="click: plotArtSkip"><i class="fa-solid fa-forward"></i><span data-bind="text: plotArtSwap() ? 'Skip ' + plotArtSwap().next.name : 'Skip'"></span></button>
+                <button type="button" class="kb danger" id="kui-plot-swapstop" data-bind="click: plotArtStop"><i class="fa-solid fa-stop" aria-hidden="true"></i>Stop</button>
+              </div>
+              <div class="kp-row" data-bind="visible: plotDrawingView() && !plotArtSwap()">
                 <button type="button" class="kb" id="kui-plot-pause" data-bind="enable: plotCtlOk(), click: plotPauseClick"><i class="fa-solid" aria-hidden="true" data-bind="css: plotPaused() ? 'fa-play' : 'fa-pause'"></i><span data-bind="text: plotPaused() ? 'Resume' : 'Pause, pen up'"></span></button>
                 <button type="button" class="kb danger" id="kui-plot-stop" data-bind="enable: plotCtlOk(), click: plotStopClick"><i class="fa-solid fa-stop" aria-hidden="true"></i>Stop</button>
               </div>
@@ -1041,6 +1106,24 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                   <button type="button" class="kb sm kp-icon" id="kui-plot-drawer-close" aria-label="Close settings" title="Close settings" data-bind="click: plotDrawerClose"><i class="fa-solid fa-xmark"></i></button></div>
               </div>
               <div class="kp-dbody">
+                <!-- ko if: plotArt() -->
+                <div class="kp-grp" id="kui-plot-penbox">
+                  <h3><i class="fa-solid fa-box-open" aria-hidden="true"></i>Pen box (pen art)</h3>
+                  <div class="kp-pens" data-bind="foreach: plotPens">
+                    <div class="kp-prow" data-bind="css: { out: !on }">
+                      <input type="color" data-bind="value: color, event: { change: function (d, e) { $root.plotPenEdit(d, 'color', e) } }, attr: { 'aria-label': name + ' colour' }">
+                      <input class="kp-inp kp-pname" maxlength="32" data-bind="value: name, event: { change: function (d, e) { $root.plotPenEdit(d, 'name', e) } }, attr: { 'aria-label': 'Pen name' }">
+                      <select data-bind="value: String(tip), event: { change: function (d, e) { $root.plotPenEdit(d, 'tip', e) } }, attr: { 'aria-label': name + ' tip' }"><option value="0.1">0.1</option><option value="0.2">0.2</option><option value="0.3">0.3</option><option value="0.4">0.4</option><option value="0.5">0.5</option><option value="0.7">0.7</option><option value="1">1.0</option></select>
+                      <label class="kp-on"><input type="checkbox" data-bind="checked: on, event: { change: function (d, e) { $root.plotPenEdit(d, 'on', e) } }">In the box</label>
+                      <button type="button" class="kb sm kp-icon" aria-label="Move up" data-bind="click: function (d) { $root.plotPenMove(d, -1) }"><i class="fa-solid fa-chevron-up"></i></button>
+                      <button type="button" class="kb sm kp-icon im-shake" aria-label="Remove pen" data-bind="click: $root.plotPenDel"><i class="fa-regular fa-trash-can"></i></button>
+                    </div>
+                  </div>
+                  <button type="button" class="kb sm im-pop-h" id="kui-plot-penadd" data-bind="click: plotPenAdd"><i class="fa-solid fa-plus"></i>Add a pen</button>
+                  <p class="kp-why" data-bind="visible: plotPenErr(), text: plotPenErr()"></p>
+                  <p class="kp-hint">Colours are matched only to pens in the box. Switch a pen off when it runs dry.</p>
+                </div>
+                <!-- /ko -->
                 <div class="kp-grp">
                   <h3><i class="fa-solid fa-pen-nib" aria-hidden="true"></i>Pen</h3>
                   <div class="kp-fields">

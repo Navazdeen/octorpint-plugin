@@ -130,7 +130,7 @@ window.KobraPlotBench = function (self, h) {
             self.plotBenchDesign(d); self.plotBenchRev(r.n);
             self.plotLoadImport(d.id, r.n).then(function (got) {
                 if (benchKey !== key) return;
-                if (!got.layers[self.plotLayer()]) self.plotLayer(got.layers.top ? "top" : "bottom");
+                if (!got.art && !got.layers[self.plotLayer()]) self.plotLayer(got.layers.top ? "top" : "bottom");
                 imp({ key: key, imp: got });
             }, function (e) { if (benchKey === key) self.plotPlanErr("Couldn't read the Gerbers: " + errText(e, "the files didn't load").replace(/\.?$/, ".")); });
         }).fail(function (x) {
@@ -147,9 +147,28 @@ window.KobraPlotBench = function (self, h) {
                  mirror: layer === "bottom" ? s.mirror !== false : false, rotate: Number(s.rotate) || 0 };
     });
     var planTimer = null, planKey = null;
+    // pen art: the plan comes from the worker (kobra_plot.js plotArtBuild); the newest request wins
+    ko.computed(function () {
+        var got = imp();
+        if (!got || !got.imp.art || !self.plotSettings()) return;
+        var o = self.plotArtOpts(eff(), got.imp.art), key = got.key + "|art|" + JSON.stringify(o);
+        if (key === planKey) return;
+        planKey = key; self.plotPlanning(true);
+        clearTimeout(planTimer);
+        planTimer = setTimeout(function () {
+            if (planKey !== key) return;
+            self.plotArtBuild(got.imp.art, o).then(function (plan) {
+                if (planKey !== key) return;
+                self.plotPlan(plan); self.plotPlanErr(""); self.plotPlanning(false);
+            }, function (e) {
+                if (planKey !== key) return;
+                self.plotPlan(null); self.plotPlanErr("Couldn't turn the file into pen lines: " + errText(e, "the tracer stopped").replace(/\.?$/, ".")); self.plotPlanning(false);
+            });
+        }, 120);
+    });
     ko.computed(function () {
         var got = imp(), o = planOpts(), layer = self.plotLayer();
-        if (!got || !self.plotSettings()) return;
+        if (!got || got.imp.art || !self.plotSettings()) return;
         var key = got.key + "|" + layer + "|" + JSON.stringify(o);
         if (key === planKey) return;
         planKey = key; self.plotPlanning(true);
@@ -181,12 +200,13 @@ window.KobraPlotBench = function (self, h) {
         return sz ? mmText(sz[0]) + " × " + mmText(sz[1]) + " mm on a " + pl[0] + " × " + pl[1] + " plate" : "";
     });
     self.plotLayers = ko.pureComputed(function () {
-        var got = imp(), L = got ? got.imp.layers : {};
+        var got = imp(), L = got && !got.imp.art ? got.imp.layers : {};
         return [{ id: "top", text: "Top", has: !!L.top }, { id: "bottom", text: "Bottom (mirrored)", has: !!L.bottom }];
     });
     self.plotPickLayer = function (l) { if (l.has) self.plotLayer(l.id); };
     self.plotLayerFile = ko.pureComputed(function () {
-        var got = imp(), L = got && got.imp.layers[self.plotLayer()];
+        var got = imp(), L = got && !got.imp.art && got.imp.layers[self.plotLayer()];
+        if (got && got.imp.art) return got.imp.art.name || (self.plotBenchDesign() || {}).name || "";
         return L && L.name ? L.name : (self.plotBenchDesign() || {}).name || "";
     });
 
@@ -522,15 +542,24 @@ window.KobraPlotBench = function (self, h) {
         var o = [], W = plan.bounds[2], H = plan.bounds[3];
         o.push('<rect class="kp-g-plate" x="0" y="' + (-v.by).toFixed(3) + '" width="' + v.bx.toFixed(3) + '" height="' + v.by.toFixed(3) + '"/>');
         if (offPlate()) o.push('<rect class="kp-g-plateoff" x="0" y="' + (-pl[1]) + '" width="' + pl[0] + '" height="' + pl[1] + '"/>');
+        if (plan.art) {                                  // pen art: the sheet, the file's shapes, one path per pen in its own colour
+            o.push('<rect class="kp-g-sheet" x="' + MARGIN + '" y="' + (-(MARGIN + pl[1] - 2 * MARGIN)).toFixed(3) + '" width="' + (pl[0] - 2 * MARGIN).toFixed(3) + '" height="' + (pl[1] - 2 * MARGIN).toFixed(3) + '"/>');
+            o.push('<path class="kp-g-src" d="' + pathOf(plan.copper, true) + '"/>');
+            plan.pens.forEach(function (pp) {
+                if (self.plotArtIso() && self.plotArtIso() !== pp.pen) return;
+                o.push('<path class="kp-g-pen kp-g-art" style="stroke:' + pp.color + '" d="' + pathOf(plan.strokes.filter(function (st) { return st.pen === pp.pen; }).map(function (st) { return st.pts; }), false) + '"/>');
+            });
+        } else {
         o.push('<rect class="kp-g-board" x="' + MARGIN + '" y="' + (-(MARGIN + H)).toFixed(3) + '" width="' + W.toFixed(3) + '" height="' + H.toFixed(3) + '"/>');
         o.push('<path class="kp-g-cu" d="' + pathOf(plan.copper, true) + '"/>');
         o.push('<path class="kp-g-pen" d="' + pathOf(plan.strokes.map(function (s) { return s.pts; }), false) + '"/>');
+        }
         var trv = [];
         for (var i = 1; i < plan.strokes.length; i++) { var a = plan.strokes[i - 1].pts, b = plan.strokes[i].pts; trv.push([a[a.length - 1], b[0]]); }
         o.push('<path class="kp-g-trv" d="' + pathOf(trv, false) + '"/>');
         plan.guides.forEach(function (g) { o.push('<circle class="kp-g-hole" cx="' + (MARGIN + g.at[0]).toFixed(3) + '" cy="' + (-(MARGIN + g.at[1])).toFixed(3) + '" r="' + Math.max(0.1, g.d / 2).toFixed(3) + '"/>'); });
         plan.warnings.forEach(function (w) {
-            if (w.code === "plate" || w.code === "outside") return;
+            if (w.code === "plate" || w.code === "outside" || plan.art) return;
             o.push('<circle class="kp-warncircle" cx="' + (MARGIN + w.at[0]).toFixed(3) + '" cy="' + (-(MARGIN + w.at[1])).toFixed(3) + '" r="' + (ru * 14).toFixed(3) + '"/>');
         });
         host.innerHTML = o.join("");
@@ -555,7 +584,7 @@ window.KobraPlotBench = function (self, h) {
         return order.map(function (c) { var g = by[c]; return { code: c, text: WARN[c] ? WARN[c](g.n, g.v) : g.text }; });
     });
     self.plotStrip = ko.pureComputed(function () {
-        var plan = self.plotPlan(); if (!plan) return null;
+        var plan = self.plotPlan(); if (!plan || plan.art) return null;
         var st = plan.stats, tip = Number(eff().tip) || 0.4, s = eff(), passes = Number(s.passes) || 1, c = st.counts, fl = self.plotFlatness();
         return {
             thin: st.thinnest === null ? "none" : f2(st.thinnest), thinWarn: st.thinnest !== null && st.thinnest < tip - 0.05,
@@ -661,6 +690,95 @@ window.KobraPlotBench = function (self, h) {
         return true;
     };
     self.plotFKey = function (id, d, e) { if (e.key === "Enter") { self.plotFSave(id); return false; } return true; };
+    /* ====================== pen art: Lines, Pens and the pen box (spec 2026-10-23-pen-art §2) ====================== */
+    self.plotArt = ko.pureComputed(function () { var got = imp(); return !!(got && got.imp.art); });
+    self.plotArtKind = ko.pureComputed(function () { var got = imp(); return got && got.imp.art ? got.imp.art.kind : ""; });
+    self.plotArtLines = ko.pureComputed(function () { return self.plotArtKind() === "lines"; });
+    self.plotArtTag = ko.pureComputed(function () { return self.plotArtLines() ? "Drawn as is" : "Traced into lines"; });
+    self.plotArtIso = ko.observable(null);                 // a pen shown alone on the board
+    self.plotArtIsoPick = function (p) { self.plotArtIso(self.plotArtIso() === p.pen ? null : p.pen); };
+    self.plotArtStyle = ko.pureComputed(function () { return eff().artStyle || "hatch"; });
+    self.plotArtFills = ko.pureComputed(function () { return eff().artFills || "outline"; });
+    self.plotArtSet = function (key, v) { var ch = {}; ch[key] = v; if (eff()[key] !== v) saveDesignSettings(ch).catch(function () {}); };
+    function slider(key, dflt) {
+        var o = ko.observable(Number(eff()[key]) || dflt);
+        ko.computed(function () { var v = Number(eff()[key]); if (isFinite(v) && v > 0) o(v); });
+        o.save = function () { self.plotArtSet(key, Math.round(Number(o()) * 10) / 10); };
+        return o;
+    }
+    self.plotArtMin = slider("artMinShape", 1.5);
+    self.plotArtDark = slider("artDark", 0.6);
+    self.plotArtLight = slider("artLight", 3.2);
+    var ART_STEPS = ["File", "Trace to lines", "Match to pens", "Order strokes", "G-code"];
+    self.plotArtRibbon = ko.pureComputed(function () {
+        var plan = self.plotPlan(), lines = self.plotArtLines(), got = imp(), a = got && got.imp.art;
+        var px = a && a.px ? (a.name.split(".").pop().toUpperCase() + " " + a.px[0] + " × " + a.px[1]) : "SVG";
+        var n = plan && plan.art ? plan.pens.length : 0;
+        var vals = [px, lines ? "Already lines" : (plan ? plan.strokes.length + " strokes" : "…"),
+                    plan && plan.art ? plan.sources.length + (plan.sources.length === 1 ? " colour to " : " colours to ") + n + (n === 1 ? " pen" : " pens") : "…",
+                    Math.max(0, n - 1) + (n === 2 ? " pen swap" : " pen swaps"), self.plotEstText() || "…"];
+        return ART_STEPS.map(function (t, i) { return { t: t, v: vals[i], skip: lines && i === 1, key: (lines ? i === 2 : i === 1) }; });
+    });
+    self.plotArtPens = ko.pureComputed(function () {
+        var plan = self.plotPlan(); if (!plan || !plan.art) return [];
+        return plan.pens.map(function (p, i) { return Object.assign({ n: i + 1, m: f1(p.mm / 1000) + " m" }, p); });
+    });
+    self.plotArtRows = ko.pureComputed(function () {
+        var plan = self.plotPlan(), pens = (globalS().pens || []).filter(function (p) { return p.on !== false; });
+        if (!plan || !plan.art) return [];
+        return plan.sources.map(function (s) {
+            var pen = pens.filter(function (p) { return p.id === s.pen; })[0] || {};
+            return { color: s.color, pen: s.pen, penName: pen.name || s.pen, penColor: pen.color || "#000000", far: s.far, de: Math.round(s.de),
+                     choices: pens.map(function (p) { return { id: p.id, text: p.name + " " + p.tip }; }) };
+        });
+    });
+    self.plotArtMap = function (row, e) {
+        var v = e && e.target ? e.target.value : row.pen, map = Object.assign({}, eff().artPenMap || {});
+        map[row.color] = v; self.plotArtSet("artPenMap", map);
+    };
+    self.plotArtFar = ko.pureComputed(function () { return self.plotArtRows().filter(function (r) { return r.far; }); });
+
+    // the pen box: global, edited in the settings drawer
+    self.plotPens = ko.pureComputed(function () { return (globalS().pens || []).map(function (p) { return Object.assign({}, p); }); });
+    self.plotPenErr = ko.observable("");
+    function savePens(list) {
+        self.plotPenErr("");
+        return saveGlobal({ pens: list }).catch(function (x) { self.plotPenErr(errText(x, "OctoPrint didn't answer").replace(/\.?$/, ".")); });
+    }
+    self.plotPenEdit = function (p, key, e) {
+        var list = self.plotPens(), i = list.map(function (x) { return x.id; }).indexOf(p.id); if (i < 0) return;
+        var v = e.target.type === "checkbox" ? e.target.checked : e.target.value;
+        if (key === "tip") v = Number(v);
+        if (key === "name") v = String(v).trim().slice(0, 32) || list[i].name;
+        list[i][key] = v; savePens(list);
+    };
+    self.plotPenAdd = function () {
+        var list = self.plotPens(); if (list.length >= 16) { self.plotPenErr("The pen box holds up to 16 pens."); return; }
+        var n = 1; while (list.some(function (x) { return x.id === "pen" + n; })) n++;
+        list.push({ id: "pen" + n, name: "Pen " + n, color: "#1f4fb4", tip: 0.4, on: true }); savePens(list);
+    };
+    self.plotPenDel = function (p) {
+        var list = self.plotPens().filter(function (x) { return x.id !== p.id; });
+        if (!list.length) { self.plotPenErr("Keep at least one pen in the box."); return; }
+        savePens(list);
+    };
+    self.plotPenMove = function (p, d) {
+        var list = self.plotPens(), i = list.map(function (x) { return x.id; }).indexOf(p.id), j = i + d;
+        if (i < 0 || j < 0 || j >= list.length) return;
+        var t = list[i]; list[i] = list[j]; list[j] = t; savePens(list);
+    };
+    // one pen's file: its strokes only, ended by _PLOT_PEN_DONE unless it is the last pen
+    self.plotArtGcode = function (k, touchZ) {
+        var plan = self.plotPlan(); if (!plan || !plan.art) throw new Error("No pen art on the workbench");
+        var pp = plan.pens[k]; if (!pp) throw new Error("No pen " + (k + 1));
+        var sub = { strokes: plan.strokes.filter(function (s) { return s.pen === pp.pen; }), bounds: plan.bounds };
+        var job = jobFor(self.plotOrigin(), touchZ);
+        job.end = k < plan.pens.length - 1 ? "_PLOT_PEN_DONE" : "_PLOT_END";
+        job.header.layer = "p" + (k + 1) + " " + pp.name;
+        var out;
+        try { out = window.KobraPlotGcode.write(sub, job); } catch (x) { throw new Error(gcodeErr(x)); }
+        return Object.assign(out, { plan: sub, job: job, pen: pp, layer: "p" + (k + 1) });
+    };
     function saveGlobal(ch) {
         return new Promise(function (res, rej) {
             OctoPrint.postJson(u("/settings"), { settings: ch }).done(function (r) {

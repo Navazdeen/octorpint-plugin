@@ -150,3 +150,29 @@ test("a pen's G-code ends with _PLOT_PEN_DONE unless it is the last pen", () => 
     assert.equal(last[last.length - 1], "_PLOT_END");
     assert.throws(() => GC.write(plan, Object.assign({ end: "G28" }, job)));
 });
+
+/* ---------- file -> plan ---------- */
+const B = require("../../kobra_ui/static/js/plot/art_build.js");
+test("build: a line SVG keeps its paths, maps colours to pens, flags far colours and centres on the sheet", () => {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="50mm" viewBox="0 0 100 50">
+      <path d="M0 0 L100 0" stroke="#e63946" fill="none"/><path d="M0 50 L100 50" stroke="#2a9d8f" fill="none"/>
+      <rect x="40" y="20" width="10" height="10" fill="#000"/><text x="0" y="0">hi</text></svg>`;
+    const plan = B.build({ kind: "lines", svgText: svg }, { pens: PENS, sheet: [186, 200], margin: 8, rotate: 0, fills: "outline" });
+    assert.equal(plan.art, true);
+    assert.deepEqual(plan.pens.map((p) => p.pen).sort(), ["black", "blue", "red"].sort().filter((x) => plan.pens.some((p) => p.pen === x)));
+    assert.ok(plan.sources.find((s) => s.color === "#2a9d8f").far);
+    assert.ok(plan.warnings.some((w) => w.code === "far") && plan.warnings.some((w) => w.code === "text"));
+    const [x0, y0, x1, y1] = plan.bounds;
+    assert.ok(Math.abs(x1 - x0 - 170) < 1e-6 && Math.abs((x0 + 3) - (186 - 170) / 2) < 1e-6, "170 mm wide, centred");
+    const red = plan.strokes.filter((s) => s.pen === "red");
+    assert.equal(red.length, 1);
+    assert.ok(red[0].pts.every((p) => Math.abs(p[1] - y1) < 1e-6), "the file's top edge is at the back of the sheet");
+    const b2 = B.build({ kind: "lines", svgText: svg }, { pens: PENS, sheet: [186, 200], margin: 8, fills: "skip", penMap: { "#2a9d8f": "black" } });
+    assert.ok(!b2.sources.find((s) => s.color === "#2a9d8f").far);
+    assert.equal(b2.strokes.filter((s) => s.pen === "black").length, 1, "the black square is left out; teal goes to black");
+});
+test("build: a picture is traced into hatched shapes in its pens", () => {
+    const plan = B.build({ kind: "picture", image: card(100, 50) }, { pens: PENS, sheet: [186, 200], margin: 8, minShape: 1.5, style: "hatch" });
+    assert.deepEqual(plan.pens.map((p) => p.pen).sort(), ["blue", "red"]);
+    assert.ok(plan.strokes.length > 20 && plan.copper.length >= 2);
+});

@@ -618,8 +618,19 @@ class PlotApi:
             if not isinstance(body, dict):
                 raise Refused(400, "Send the drawing as a JSON object.")
             self._design(did)
-            if body.get("layer") not in LAYERS:
-                raise Refused(400, "layer must be top or bottom.")
+            art = body.get("layer") == "art"
+            if body.get("layer") not in LAYERS and not art:
+                raise Refused(400, "layer must be top, bottom or art.")
+            pens = body.get("pens")
+            if pens is not None:
+                if not art or not isinstance(pens, list) or len(pens) > ps.PENS_MAX:
+                    raise Refused(400, "pens is a list of up to %d pens, for pen art only." % ps.PENS_MAX)
+                for p in pens:
+                    if (not isinstance(p, dict) or set(p) != {"id", "name", "mm", "skipped"} or not isinstance(p["id"], str)
+                            or not isinstance(p["name"], str) or len(p["id"]) > 24 or len(p["name"]) > 32
+                            or isinstance(p["mm"], bool) or not isinstance(p["mm"], (int, float)) or not 0 <= p["mm"] < 1e9
+                            or not isinstance(p["skipped"], bool)):
+                        raise Refused(400, "Each pen is {id, name, mm, skipped}.")
             rev = body.get("revision")
             if isinstance(rev, bool) or not isinstance(rev, int):
                 raise Refused(400, "revision must be a revision number like 1.")
@@ -631,7 +642,7 @@ class PlotApi:
                 if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v < 1e9:
                     raise Refused(400, "%s must be a number of 0 or more." % k)
             png = _png(body["stroke_png_b64"]) if body.get("stroke_png_b64") else None
-            entry = {k: body.get(k) for k in ("revision", "layer", "seconds", "passes", "pen_mm", "result", "note")
+            entry = {k: body.get(k) for k in ("revision", "layer", "seconds", "passes", "pen_mm", "result", "note", "pens")
                      if body.get(k) is not None}
             hid = self.store.add_history(did, entry)
             if png is not None:
@@ -639,6 +650,8 @@ class PlotApi:
                     self.store.save_image(did, "history/%s.png" % hid, png)
                 except (ValueError, ps.NotFound):
                     pass  # the drawing is recorded; only its thumbnail is missing
+            if art:
+                return 200, {"id": hid}      # art pens are not the PCB pen: its counter stays as it is
             with self._lock:
                 s = self._settings()
                 s["penUsedM"] = min(ps.PLOT_LIMITS["penUsedM"]["max"], round(s["penUsedM"] + body["pen_mm"] / 1000.0, 3))
