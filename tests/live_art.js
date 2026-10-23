@@ -106,6 +106,15 @@ function summary(d) { return { id: d.id, name: d.name, original: d.original, siz
   const posPost = POSTS.filter(x => /\/designs\/spiro-a1b2$/.test(x.path)).map(x => x.body).pop() || "";
   const pos = (/"artPos":\[([\d.]+),([\d.]+)\]/.exec(posPost) || []).slice(1).map(Number);
   ok("P dragging the drawing saves its new place, snapped to the 5 mm grid", pos.length === 2 && pos.every(v => Math.abs(v / 5 - Math.round(v / 5)) < 1e-9), posPost.slice(0, 200));
+  // two quick drags in a row: the second starts where the first was dropped (no jump back while the plan is redone)
+  const center = () => p.evaluate(() => { const r = document.querySelector("#kui-plot-svg .kp-g-artbox").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+  let c1 = await center();
+  await p.mouse.move(c1.x, c1.y); await p.mouse.down(); await p.mouse.move(c1.x + 50, c1.y, { steps: 4 }); await p.mouse.up();
+  const c2 = await center();
+  await p.mouse.move(c2.x, c2.y); await p.mouse.down(); await p.mouse.move(c2.x + 50, c2.y, { steps: 4 }); await p.mouse.up();
+  await p.waitForTimeout(700);
+  const xs2 = POSTS.filter(x => /\/designs\/spiro-a1b2$/.test(x.path)).map(x => (/"artPos":\[([\d.]+),/.exec(x.body) || [])[1]).filter(Boolean).map(Number).slice(-3);
+  ok("P quick drags add up: each starts where the last one dropped", c2.x > c1.x + 30 && xs2.length === 3 && xs2[2] > xs2[1] && xs2[1] > xs2[0], { c1, c2, xs2 });
   await p.waitForTimeout(800);
   const hb = await p.evaluate(() => { const r = document.querySelector("#kui-plot-svg .kp-g-arthandle").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
   await p.mouse.move(hb.x, hb.y); await p.mouse.down(); await p.mouse.move(hb.x + 60, hb.y - 40, { steps: 6 });

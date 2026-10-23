@@ -560,7 +560,9 @@ window.KobraPlotBench = function (self, h) {
         polys.forEach(function (pts) { if (!pts.length) return; out.push("M" + pts.map(function (q) { return P(q[0], q[1]); }).join(" L") + (close ? "Z" : "")); });
         return out.join("");
     }
+    self.plotArtDragging = ko.observable(false);          // while a drag is on, the board isn't redrawn under the pointer
     ko.computed(function () {
+        if (self.plotArtDragging()) return;
         var plan = self.plotPlan(), pl = plate(), v = view(), ru = v.ru, host = document.getElementById("kui-plot-g");
         if (!host) return;
         if (!plan) { host.innerHTML = ""; return; }
@@ -827,7 +829,7 @@ window.KobraPlotBench = function (self, h) {
             drag = { mode: handle ? "size" : "move", x: e.clientX, y: e.clientY, k: 1, px: m.a, b: b, id: e.pointerId, svg: svg, dx: 0, dy: 0,
                      pct: Number(eff().artScale) || 100, free: e.altKey };
             drag.newPct = drag.pct; drag.pos = [b[0] + MARGIN, b[1] + MARGIN];
-            svg.classList.add("kp-dragging");
+            svg.classList.add("kp-dragging"); self.plotArtDragging(true);
             svg.setPointerCapture(e.pointerId); e.preventDefault();
         });
         document.addEventListener("pointermove", function (e) {
@@ -840,11 +842,25 @@ window.KobraPlotBench = function (self, h) {
             if (raf) { cancelAnimationFrame(raf); raf = 0; paint(); }
             var d = drag; drag = null;
             d.svg.classList.remove("kp-dragging"); self.plotArtDragText("");
-            var back = function () { var g = document.getElementById("kui-plot-artg"); if (g) g.removeAttribute("transform"); };
+            var plan0 = self.plotPlan();
+            var back = function () { if (self.plotPlan() !== plan0) self.plotPlan(plan0); };
             var ch = d.mode === "move" ? (Math.abs(d.pos[0] - d.b[0] - MARGIN) < 0.05 && Math.abs(d.pos[1] - d.b[1] - MARGIN) < 0.05 ? null : { artPos: [r1(d.pos[0]), r1(d.pos[1])] })
                 : (Math.abs(d.newPct - d.pct) < 0.05 ? null : { artScale: r1(d.newPct), artPos: [r1(d.b[0] + MARGIN), r1(d.b[1] + MARGIN)] });
-            if (!ch) { back(); return; }
-            saveDesignSettings(ch).catch(back);           // the redrawn plan replaces the moved frame
+            if (ch) self.plotPlan(placed(plan0, d));       // the board shows the new place at once; the worker's plan follows
+            self.plotArtDragging(false);
+            if (ch) saveDesignSettings(ch).catch(back);   // one save, on release
+        }
+        // the plan moved or scaled about its lower-left corner, as the drag left it (exact for a move; a preview for a resize)
+        function placed(plan, d) {
+            var b = plan.bounds, k = d.mode === "move" ? 1 : d.k, ox = b[0], oy = b[1];
+            var tx = d.mode === "move" ? d.pos[0] - (b[0] + MARGIN) : 0, ty = d.mode === "move" ? d.pos[1] - (b[1] + MARGIN) : 0;
+            var f = function (q) { return [ox + (q[0] - ox) * k + tx, oy + (q[1] - oy) * k + ty]; };
+            return Object.assign({}, plan, {
+                strokes: plan.strokes.map(function (st) { return Object.assign({}, st, { pts: st.pts.map(f) }); }),
+                copper: plan.copper.map(function (poly) { return poly.map(f); }),
+                bounds: [ox + tx, oy + ty, ox + (b[2] - ox) * k + tx, oy + (b[3] - oy) * k + ty],
+                size: [plan.size[0] * k, plan.size[1] * k]
+            });
         }
         document.addEventListener("pointerup", end);
         document.addEventListener("pointercancel", end);
