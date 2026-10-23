@@ -863,9 +863,9 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                 <g id="kui-plot-g"></g>
                 <path class="kp-g-pen kp-g-drawn" id="kui-plot-drawn" data-bind="attr: { d: plotDrawnD() }, visible: plotDrawingView() && plotHasMap()"></path>
                 <g data-bind="visible: !!plotPlan()">
-                  <path class="kp-g-org" data-bind="attr: { d: plotOrgD() }"></path>
-                  <text class="kp-g-lbl" data-bind="attr: { x: plotOrgLbl().x, y: plotOrgLbl().y, 'font-size': plotOrgLbl().fs }">origin</text>
-                  <text class="kp-g-lbl" text-anchor="end" data-bind="attr: { x: plotPlateLbl().x, y: plotPlateLbl().y, 'font-size': plotPlateLbl().fs }, text: plotPlateLbl().text"></text>
+                  <path class="kp-g-org" data-bind="attr: { d: plotOrgD() }, visible: !plotArt()"></path>
+                  <text class="kp-g-lbl" data-bind="attr: { x: plotOrgLbl().x, y: plotOrgLbl().y, 'font-size': plotOrgLbl().fs }, visible: !plotArt()">origin</text>
+                  <text class="kp-g-lbl" text-anchor="end" data-bind="visible: !plotArt(), attr: { x: plotPlateLbl().x, y: plotPlateLbl().y, 'font-size': plotPlateLbl().fs }, text: plotPlateLbl().text"></text>
                 </g>
                 <g class="kp-g-penat" data-bind="attr: { transform: plotPenTf() }, visible: plotPlan() && plotPenShow()">
                   <circle class="kp-g-ring" cx="0" cy="0" data-bind="attr: { r: plotRingR() }"></circle>

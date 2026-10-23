@@ -528,9 +528,15 @@ window.KobraPlotBench = function (self, h) {
     // padded for the labels and the legend; a board that doesn't fit the plate also shows the real plate, in warning colour
     var view = ko.pureComputed(function () {
         var plan = self.plotPlan(), pl = plate(), W = plan ? plan.bounds[2] : 52, H = plan ? plan.bounds[3] : 38;
-        if (plan && plan.art) { W = pl[0] - 2 * MARGIN; H = pl[1] - 2 * MARGIN; }      // pen art: the plate is the sheet
+        if (plan && plan.art) { W = pl[0] - 2 * MARGIN; H = pl[1] - 2 * MARGIN; }      // pen art: the plate is the pen's reach
         var bx = W + 2 * MARGIN, by = H + 2 * MARGIN, R = Math.max(bx, by) / 58, ru = R / 9;          // ru: one reference unit in mm
         var box = [-26 * ru, -64 * ru, bx + 26 * ru, by + 40 * ru];
+        var o = self.plotOrigin();
+        if (plan && plan.art && o) {                     // pen art: the whole bed, in its own coordinates, around the reach
+            R = (BED[2] - BED[0]) / 58; ru = R / 9;
+            box = [BED[0] - o[0] - 40 * ru, BED[1] - o[1] - 52 * ru, BED[2] - o[0] + 26 * ru, BED[3] - o[1] + 30 * ru];
+            return { box: box, ru: ru, bx: bx, by: by, bed: true };
+        }
         if (offPlate()) box = [Math.min(box[0], -4 * ru), box[1], Math.max(box[2], pl[0] + 26 * ru), Math.max(box[3], pl[1] + 40 * ru)];
         return { box: box, ru: ru, bx: bx, by: by };
     });
@@ -581,8 +587,16 @@ window.KobraPlotBench = function (self, h) {
         if (!plan.art) o.push(grid(v.bx, v.by, ""));
         if (offPlate()) o.push('<rect class="kp-g-plateoff" x="0" y="' + (-pl[1]) + '" width="' + pl[0] + '" height="' + pl[1] + '"/>');
         if (plan.art) {                                  // pen art: the sheet, the file's shapes, one path per pen in its own colour
-            o.push('<rect class="kp-g-sheet" x="0" y="' + (-pl[1]).toFixed(3) + '" width="' + pl[0].toFixed(3) + '" height="' + pl[1].toFixed(3) + '"/>');
-            o.push(grid(pl[0], pl[1], "paper"));
+            var og = self.plotOrigin() || [0, 0], bx0 = BED[0] - og[0], by0 = BED[1] - og[1], bw = BED[2] - BED[0], bh = BED[3] - BED[1], fs = pxs(7);
+            o.push('<rect class="kp-g-sheet" x="' + bx0.toFixed(3) + '" y="' + (-(by0 + bh)).toFixed(3) + '" width="' + bw + '" height="' + bh + '"/>');
+            o.push('<g transform="translate(' + bx0.toFixed(3) + ' ' + (-by0).toFixed(3) + ')">' + grid(bw, bh, "paper") + '</g>');   // the grid is on bed coordinates
+            o.push('<rect class="kp-g-reach" x="0" y="' + (-pl[1]).toFixed(3) + '" width="' + pl[0].toFixed(3) + '" height="' + pl[1].toFixed(3) + '"/>');
+            for (var t = 0; t <= bw + 1e-6; t += 50) {      // rulers every 50 mm along the front and the left edge
+                o.push('<text class="kp-g-lbl kp-g-ruler" text-anchor="middle" x="' + (bx0 + t).toFixed(3) + '" y="' + (-by0 + 11 * ru).toFixed(3) + '" font-size="' + fs + '">' + (BED[0] + t) + '</text>');
+                o.push('<text class="kp-g-lbl kp-g-ruler" text-anchor="end" x="' + (bx0 - 3 * ru).toFixed(3) + '" y="' + (-(by0 + t) + 2.5 * ru).toFixed(3) + '" font-size="' + fs + '">' + (BED[1] + t) + '</text>');
+            }
+            o.push('<text class="kp-g-lbl" text-anchor="middle" x="' + (bx0 + bw / 2).toFixed(3) + '" y="' + (-by0 + 22 * ru).toFixed(3) + '" font-size="' + fs + '">front of the bed (X →, Y ↑)</text>');
+            o.push('<text class="kp-g-lbl kp-g-reachlbl" x="' + (2 * ru).toFixed(3) + '" y="' + (-pl[1] + 9 * ru).toFixed(3) + '" font-size="' + fs + '">pen reach X ' + f1(og[0]) + '–' + f1(og[0] + pl[0]) + ', Y ' + f1(og[1]) + '–' + f1(og[1] + pl[1]) + '</text>');
             o.push('<path class="kp-g-src" d="' + pathOf(plan.copper, true) + '"/>');
             o.push('<g id="kui-plot-artg">');
             plan.pens.forEach(function (pp) {
@@ -590,7 +604,8 @@ window.KobraPlotBench = function (self, h) {
                 o.push('<path class="kp-g-pen kp-g-art" style="stroke:' + pp.color + '" d="' + pathOf(plan.strokes.filter(function (st) { return st.pen === pp.pen; }).map(function (st) { return st.pts; }), false) + '"/>');
             });
             o.push('<rect class="kp-g-artbox" x="' + (MARGIN + plan.bounds[0]).toFixed(3) + '" y="' + (-(MARGIN + plan.bounds[3])).toFixed(3) + '" width="' + (plan.bounds[2] - plan.bounds[0]).toFixed(3) + '" height="' + (plan.bounds[3] - plan.bounds[1]).toFixed(3) + '"/>');
-            var hs = ru * 9;
+            var hs = ru * 9, sx0 = og[0] + MARGIN + plan.bounds[0], sy0 = og[1] + MARGIN + plan.bounds[1];
+            o.push('<text class="kp-g-lbl kp-g-startlbl" x="' + (MARGIN + plan.bounds[0]).toFixed(3) + '" y="' + (-(MARGIN + plan.bounds[1]) + 9 * ru).toFixed(3) + '" font-size="' + fs + '">starts X ' + f1(sx0) + ' Y ' + f1(sy0) + '</text>');
             o.push('<rect class="kp-g-arthandle" x="' + (MARGIN + plan.bounds[2] - hs / 2).toFixed(3) + '" y="' + (-(MARGIN + plan.bounds[3]) - hs / 2).toFixed(3) + '" width="' + hs.toFixed(3) + '" height="' + hs.toFixed(3) + '"/></g>');
         } else {
         o.push('<rect class="kp-g-board" x="' + MARGIN + '" y="' + (-(MARGIN + H)).toFixed(3) + '" width="' + W.toFixed(3) + '" height="' + H.toFixed(3) + '"/>');
@@ -813,7 +828,8 @@ window.KobraPlotBench = function (self, h) {
             var d = drag, g = document.getElementById("kui-plot-artg"); if (!d || !g) return;
             var b = d.b, llx = MARGIN + b[0], lly = -(MARGIN + b[1]);
             if (d.mode === "move") {
-                d.pos = [snap(b[0] + MARGIN + d.dx, d.free), snap(b[1] + MARGIN + d.dy, d.free)];
+                var og = self.plotOrigin() || [0, 0];        // snap on bed coordinates, so the drawing starts on round bed numbers
+                d.pos = [snap(og[0] + b[0] + MARGIN + d.dx, d.free) - og[0], snap(og[1] + b[1] + MARGIN + d.dy, d.free) - og[1]];
                 g.setAttribute("transform", "translate(" + (d.pos[0] - (b[0] + MARGIN)).toFixed(3) + " " + (-(d.pos[1] - (b[1] + MARGIN))).toFixed(3) + ")");
             } else {
                 var W0 = b[2] - b[0], H0 = b[3] - b[1], k = ((W0 + d.dx) / W0 + (H0 + d.dy) / H0) / 2;
@@ -821,7 +837,8 @@ window.KobraPlotBench = function (self, h) {
                 d.k = pct / d.pct; d.newPct = pct;
                 g.setAttribute("transform", "translate(" + llx.toFixed(3) + " " + lly.toFixed(3) + ") scale(" + d.k.toFixed(5) + ") translate(" + (-llx).toFixed(3) + " " + (-lly).toFixed(3) + ")");
             }
-            self.plotArtDragText(d.mode === "move" ? "corner at X " + r1(d.pos[0]) + "  Y " + r1(d.pos[1]) + " mm" : mmText(W0 * d.k) + " × " + mmText(H0 * d.k) + " mm (" + Math.round(d.newPct) + " %)");
+            var oo = self.plotOrigin() || [0, 0];
+            self.plotArtDragText(d.mode === "move" ? "starts at X " + r1(oo[0] + d.pos[0]) + "  Y " + r1(oo[1] + d.pos[1]) + " on the bed" : mmText(W0 * d.k) + " × " + mmText(H0 * d.k) + " mm (" + Math.round(d.newPct) + " %)");
         }
         document.addEventListener("pointerdown", function (e) {
             var svg = svgOf(e), plan = self.plotPlan();

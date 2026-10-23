@@ -1777,3 +1777,6 @@ html.kui-on #offline_overlay .btn:hover, html.kui-on #reloadui_overlay .btn:hove
 #kui .kp-dragging .kp-g-art, #kui .kp-dragging .kp-g-trv { display: none; }
 #kui .kp-dragging .kp-g-artbox { fill: var(--accent-a25); opacity: 1; stroke-dasharray: none; }
 #kui .kp-dragtip { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); padding: 4px 10px; border-radius: var(--r-pill); background: var(--glass); color: var(--text); font: var(--fs-small) var(--mono); pointer-events: none; white-space: nowrap; }
+#kui .kp-g-reach { fill: none; stroke: var(--accent); stroke-width: 1.2; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; pointer-events: none; }
+#kui .kp-g-reachlbl, #kui .kp-g-startlbl { fill: var(--accent-ink); }
+#kui .kp-g-ruler { fill: var(--muted); }
