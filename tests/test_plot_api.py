@@ -445,6 +445,13 @@ def test_bad_stored_settings_fall_back_per_key(rig):
     assert s["tip"] == 0.4 and s["drawSpeed"] == 30 and "junk" not in s
 
 
+def test_old_default_plate_reads_as_the_largest_safe_area(rig):
+    rig.saved = {"plate": [70, 100], "tip": 0.5}
+    assert rig.api.settings_get()[1]["settings"]["plate"] is None
+    rig.saved = {"plate": [150, 120]}                     # a size somebody chose stays
+    assert rig.api.settings_get()[1]["settings"]["plate"] == [150, 120]
+
+
 def test_new_pen_resets_metres(rig):
     did = new_design(rig)
     rig.api.add_history(did, {"revision": 1, "layer": "top", "seconds": 1, "passes": 1, "pen_mm": 3000})

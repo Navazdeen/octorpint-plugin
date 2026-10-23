@@ -1926,7 +1926,9 @@ $(function () {
         /* ====================== data in ============================ */
         self.fromCurrentData = function (data) {
             if (data.state) self.flags(data.state.flags || {});
-            if (data.temps && data.temps.length) {
+            // OctoPrint's readings come every 4-5 s and lag; Klipper's arrive every 0.5 s (applyKlipper): OctoPrint's are
+            // only the fallback while the plugin has no Klipper connection
+            if (data.temps && data.temps.length && !self.kconnected()) {
                 var t = data.temps[data.temps.length - 1];
                 if (t.tool0) { self.toolActual(t.tool0.actual || 0); self.toolTarget(t.tool0.target || 0); }
                 if (t.bed) { self.bedActual(t.bed.actual || 0); self.bedTarget(t.bed.target || 0); }
@@ -1948,6 +1950,12 @@ $(function () {
             }).fail(function () { self.fileLayers({ path: path, total: 0, z: [], tracking: false }); });
         };
         self.filePath.subscribe(self.loadFileLayers);
+        // nozzle and bed straight from Klipper's push (every 0.5 s)
+        function liveTemps() {
+            var e = self.kstat().extruder, b = self.kstat().heater_bed;
+            if (e && typeof e.temperature === "number") { self.toolActual(e.temperature); if (typeof e.target === "number") self.toolTarget(e.target); }
+            if (b && typeof b.temperature === "number") { self.bedActual(b.temperature); if (typeof b.target === "number") self.bedTarget(b.target); }
+        }
         self.applyKlipper = function (p) {
             if (!p) return;
             if (p.connected !== undefined) self.kconnected(!!p.connected);
@@ -1956,6 +1964,7 @@ $(function () {
             if (p.commands) self.kcommandsObs(p.commands);
             if (p.status) self.kstat(p.status);
             if (p.delta) { var s = self.kstat(); merge(s, p.delta); self.kstat.valueHasMutated(); }
+            if (self.kconnected()) liveTemps();
             if (self.route() === "mesh") self.drawMesh3d(false);
         };
         self.onDataUpdaterPluginMessage = function (plugin, data) {

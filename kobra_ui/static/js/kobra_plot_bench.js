@@ -10,6 +10,7 @@ window.KobraPlotBench = function (self, h) {
     var PLUGIN = h.PLUGIN, store = h.store, k = h.k;
     var BASE = "plugin/" + PLUGIN + "/plot";
     var MARGIN = 3, Z_FLOOR = 1, JOG_F = 3000;
+    var BED = [0, 0, 220, 220], SAFE = 10;   // the bed in Klipper's coordinates; the plate keeps 10 mm inside the pen's reach
     // Klipper's travel (printer.cfg) and the mesh's reach, used when configfile doesn't say
     var LIMITS = { x: [-14, 235], y: [-3, 240], z: [-4, 250] }, MESH = [14, 11, 210, 215], PROBE_OFF = [24, 13.35];
     var EDGE = { "x-min": "X min", "x-max": "X max", "y-min": "Y min", "y-max": "Y max", "z-min": "Z min", "z-max": "Z max" };
@@ -85,6 +86,24 @@ window.KobraPlotBench = function (self, h) {
     self.plotEff = eff;
     var penOffset = ko.pureComputed(function () { var o = globalS().penOffset; return Array.isArray(o) && o.length === 2 ? [Number(o[0]), Number(o[1])] : null; });
     var pen = ko.pureComputed(function () { var n = nozzle(), o = penOffset() || [0, 0]; return [n[0] + o[0], n[1] + o[1], n[2]]; });
+    // where the pen can draw: the nozzle's travel moved by the pen offset, within the bed; the safe area keeps SAFE mm
+    // inside it on every side. A design without its own plate size uses the whole safe area.
+    var safeArea = ko.pureComputed(function () {
+        var L = limits(), o = penOffset() || [0, 0];
+        var x0 = Math.max(BED[0], L.x[0] + o[0]) + SAFE, x1 = Math.min(BED[2], L.x[1] + o[0]) - SAFE;
+        var y0 = Math.max(BED[1], L.y[0] + o[1]) + SAFE, y1 = Math.min(BED[3], L.y[1] + o[1]) - SAFE;
+        return { x0: x0, y0: y0, x1: x1, y1: y1, w: Math.max(10, Math.floor(x1 - x0)), h: Math.max(10, Math.floor(y1 - y0)) };
+    });
+    function plate() { var p = eff().plate; return Array.isArray(p) && p.length === 2 ? [Number(p[0]), Number(p[1])] : [safeArea().w, safeArea().h]; }
+    self.plotPlateAuto = ko.pureComputed(function () { var p = eff().plate; return !(Array.isArray(p) && p.length === 2); });
+    self.plotSafeText = ko.pureComputed(function () {
+        var a = safeArea();
+        return "Largest safe plate " + a.w + " × " + a.h + " mm: the pen reaches X " + f1(a.x0 - SAFE) + "–" + f1(a.x1 + SAFE) + ", Y " + f1(a.y0 - SAFE) + "–" + f1(a.y1 + SAFE) +
+            (penOffset() ? "" : " (no pen offset yet: calibrate it for the real reach)") + ", less " + SAFE + " mm on each side.";
+    });
+    // the plate for any design's settings (the library's previews have no bench open)
+    self.plotPlateFor = function (st) { var p = st && st.plate; return Array.isArray(p) && p.length === 2 ? [Number(p[0]), Number(p[1])] : [safeArea().w, safeArea().h]; };
+    self.plotPlateLargest = function () { saveDesignSettings({ plate: null }, true).then(refreshFields, function () {}); };
 
     /* ====================== the design, its import and plan ====================== */
     self.plotLayer = ko.observable("top");
@@ -124,7 +143,7 @@ window.KobraPlotBench = function (self, h) {
 
     var planOpts = ko.pureComputed(function () {
         var s = eff(), layer = self.plotLayer();
-        return { tip: s.tip, overlap: s.overlap, passes: s.passes, fill: s.fill, holeMin: s.holeMin, plate: s.plate,
+        return { tip: s.tip, overlap: s.overlap, passes: s.passes, fill: s.fill, holeMin: s.holeMin, plate: plate(),
                  mirror: layer === "bottom" ? s.mirror !== false : false, rotate: Number(s.rotate) || 0 };
     });
     var planTimer = null, planKey = null;
@@ -158,7 +177,7 @@ window.KobraPlotBench = function (self, h) {
     self.plotEstText = ko.pureComputed(function () { return durText(self.plotEstSec()); });
     self.plotSize = ko.pureComputed(function () { var p = self.plotPlan(); return p ? [p.bounds[2], p.bounds[3]] : null; });
     self.plotFinding = ko.pureComputed(function () {
-        var sz = self.plotSize(), pl = eff().plate || [70, 100];
+        var sz = self.plotSize(), pl = plate();
         return sz ? mmText(sz[0]) + " × " + mmText(sz[1]) + " mm on a " + pl[0] + " × " + pl[1] + " plate" : "";
     });
     self.plotLayers = ko.pureComputed(function () {
@@ -190,7 +209,7 @@ window.KobraPlotBench = function (self, h) {
     var meshKey = ko.pureComputed(function () { var m = kst().bed_mesh || {}; return JSON.stringify([m.profile_name || "", m.probed_matrix || []]); });
     meshKey.subscribe(dropTouch);
     var offKey = ko.pureComputed(function () { return JSON.stringify(penOffset()); });
-    offKey.subscribe(function () { self.plotOrigin(null); self.plotFramed(false); });
+    offKey.subscribe(function () { self.plotFramed(false); });   // the corner is marked with the nozzle: it survives a new offset
     self.plotDropTouch = dropTouch;                      // after every plot (kobra_plot_draw.js): touch off again
 
     self.plotJob = ko.pureComputed(function () {
@@ -222,7 +241,7 @@ window.KobraPlotBench = function (self, h) {
     }
     function edgeText(e) { return "Out of reach at " + EDGE[e] + (e.charAt(0) === "z" ? ": touch off again" : ": move the origin"); }
     function offPlate() {
-        var plan = self.plotPlan(), pl = eff().plate || [70, 100];
+        var plan = self.plotPlan(), pl = plate();
         return !!plan && (MARGIN + plan.bounds[2] > pl[0] + 1e-9 || MARGIN + plan.bounds[3] > pl[1] + 1e-9);
     }
     function pressTooDeep() { return Number(eff().press) > Z_FLOOR + 1e-9; }
@@ -239,7 +258,7 @@ window.KobraPlotBench = function (self, h) {
     self.plotBlock = ko.pureComputed(function () {
         var w = machineWhy(); if (w) return w;
         if (!penOffset()) return "Calibrate the pen offset";
-        if (!self.plotOrigin()) return "Set the origin";
+        if (!self.plotOrigin()) return "Mark the plate corner";
         if (self.plotTouchZ() === null) return "Set the pen Z";
         if (heatersOn()) return "Turn the hotend and bed off";
         if (!self.plotPlan()) return self.plotPlanErr() || "Planning the strokes…";
@@ -251,7 +270,7 @@ window.KobraPlotBench = function (self, h) {
     self.plotFrameBlock = ko.pureComputed(function () {
         var w = machineWhy(); if (w) return w;
         if (!penOffset()) return "Calibrate the pen offset";
-        if (!self.plotOrigin()) return "Set the origin";
+        if (!self.plotOrigin()) return "Mark the plate corner";
         if (self.plotTouchZ() === null) return "Set the pen Z";
         if (!self.plotPlan()) return self.plotPlanErr() || "Planning the strokes…";
         var e = reachEdge(self.plotOrigin(), self.plotTouchZ()); if (e) return edgeText(e);
@@ -262,9 +281,9 @@ window.KobraPlotBench = function (self, h) {
     /* ====================== steps ====================== */
     var done = {
         1: function () { return homed(); },
-        2: function () { return !!self.plotProbe() || self.plotPen(); },
-        3: function () { return self.plotPen(); },
-        4: function () { return !!self.plotOrigin(); },
+        2: function () { return !!self.plotOrigin(); },
+        3: function () { return !!self.plotProbe() || self.plotPen(); },
+        4: function () { return self.plotPen(); },
         5: function () { return self.plotTouchZ() !== null; },
         6: function () { return self.plotFramed(); },
         7: function () { return false; }
@@ -289,10 +308,10 @@ window.KobraPlotBench = function (self, h) {
         var st = self.plotStepState(n), s = eff(), o = self.plotOrigin(), p = pen();
         switch (n) {
             case 1: self.now(); return st === "done" ? (homedAt() ? agoText(homedAt()) : "Homed") : "";
-            case 2: if (self.plotFlatness() !== null) return f2(self.plotFlatness()) + " mm";
+            case 2: { var nz = nozzle(); return o ? "X " + mmText(o[0]) + " Y " + mmText(o[1]) : st === "now" ? "X " + mmText(nz[0]) + " Y " + mmText(nz[1]) : ""; }
+            case 3: if (self.plotFlatness() !== null) return f2(self.plotFlatness()) + " mm";
                     return st === "done" ? "Skipped" : "5 × 5 points";
-            case 3: return st === "done" ? "Z homing off" : "";
-            case 4: return o ? "X " + mmText(o[0]) + " Y " + mmText(o[1]) : st === "now" ? "X " + mmText(p[0]) + " Y " + mmText(p[1]) : "";
+            case 4: return st === "done" ? "Z homing off" : "";
             case 5: return self.plotTouchZ() !== null ? "Z " + f2(self.plotTouchZ()) : "Z jog";
             case 6: return mmText(Number(s.lift) || 2) + " mm up";
             case 7: return self.plotEstText();
@@ -323,11 +342,12 @@ window.KobraPlotBench = function (self, h) {
 
     // the probe box: the board's area on the plate (from the last origin of this design, else the pen's position now), in
     // bed coordinates (which are the probe's: nozzle + probe offset), clamped to the mesh's reach
+    // probing comes after the corner is marked (step 2), so it measures where the board will be
     var probeOrigin = ko.pureComputed(function () {
-        if (self.plotOrigin()) return { at: self.plotOrigin(), from: "the origin" };
+        if (self.plotOrigin()) return { at: self.plotOrigin(), from: "the marked corner" };
         var d = self.plotBenchDesign(), o = d && d.settings && d.settings.origin;
-        if (Array.isArray(o) && o.length === 2) return { at: [Number(o[0]), Number(o[1])], from: "the origin set last time" };
-        var p = pen(); return { at: [p[0], p[1]], from: "the pen's position now" };
+        if (Array.isArray(o) && o.length === 2) return { at: [Number(o[0]), Number(o[1])], from: "the corner marked last time" };
+        var n = nozzle(); return { at: [n[0], n[1]], from: "the nozzle's position now" };
     });
     self.plotProbeBox = ko.pureComputed(function () {
         var plan = self.plotPlan(); if (!plan) return null;
@@ -346,6 +366,7 @@ window.KobraPlotBench = function (self, h) {
     self.plotProbeWhy = ko.pureComputed(function () {
         if (self.plotPen()) return "Only before the pen is mounted: probing is blocked while it is on.";
         if (!homed()) return "Home first.";
+        if (!self.plotOrigin()) return "Mark the plate corner first (step 2): the probe measures the board's area from it.";
         if (!self.canMachine() || running()) return "The printer is busy.";
         if (!self.plotProbeBox()) return " ";
         return "";
@@ -374,6 +395,29 @@ window.KobraPlotBench = function (self, h) {
         var z = axis === "z", d = dir * (z ? self.plotZSize() : self.plotJogSize());
         self.gcode("G91\nG0 " + axis.toUpperCase() + g3(d) + " F" + (z ? feed(Number(eff().zSpeed) || 8) : JOG_F) + "\nG90", null, null);
     };
+    // the corner that puts the plate in the middle of the pen's safe area: the nozzle goes there to show where the plate goes
+    self.plotCentreCorner = ko.pureComputed(function () {
+        var a = safeArea(), pl = plate();
+        return [Math.round(((a.x0 + a.x1) / 2 - pl[0] / 2) * 10) / 10, Math.round(((a.y0 + a.y1) / 2 - pl[1] / 2) * 10) / 10];
+    });
+    self.plotGoCentre = function () {
+        if (!self.plotCanJog()) return;
+        var c = self.plotCentreCorner(), L = limits(), s = eff(), zNow = nozzle()[2], lines = ["G90"];
+        if (zNow < 5 && L.z[1] >= 5) lines.push("G1 Z5 F" + feed(Number(s.zSpeed) || 8));
+        lines.push("G0 X" + f3(Math.max(L.x[0], Math.min(L.x[1], c[0]))) + " Y" + f3(Math.max(L.y[0], Math.min(L.y[1], c[1]))) + " F" + feed(Number(s.travelSpeed) || 120));
+        self.gcode(lines.join("\n"), null, null);
+    };
+    // touch-off: the pen over the middle of the board's area (not the plate's edge), lifted
+    self.plotGoBoard = function () {
+        var o = self.plotOrigin(), off = penOffset(), plan = self.plotPlan(), s = eff();
+        if (!o || !off || !self.plotCanJog()) return;
+        var w = plan ? plan.bounds[2] : 0, h = plan ? plan.bounds[3] : 0, L = limits(), zNow = nozzle()[2];
+        var x = o[0] + MARGIN + w / 2 - off[0], y = o[1] + MARGIN + h / 2 - off[1], lines = ["G90"];
+        var up = self.plotTouchZ() !== null ? self.plotTouchZ() + Number(s.lift) : zNow + (Number(s.lift) || 2);
+        lines.push("G1 Z" + f3(Math.min(L.z[1], Math.max(up, zNow))) + " F" + feed(Number(s.zSpeed) || 8));
+        lines.push("G0 X" + f3(Math.max(L.x[0], Math.min(L.x[1], x))) + " Y" + f3(Math.max(L.y[0], Math.min(L.y[1], y))) + " F" + feed(Number(s.travelSpeed) || 120));
+        self.gcode(lines.join("\n"), null, null);
+    };
     self.plotGoOrigin = function () {
         var o = self.plotOrigin(), off = penOffset() || [0, 0], s = eff();
         if (!o || !self.plotCanJog()) return;
@@ -389,9 +433,12 @@ window.KobraPlotBench = function (self, h) {
     self.plotPenX = ko.pureComputed(function () { return f1(pen()[0]); });
     self.plotPenY = ko.pureComputed(function () { return f1(pen()[1]); });
     self.plotPenZ = ko.pureComputed(function () { return f2(pen()[2]); });
+    self.plotNozX = ko.pureComputed(function () { return f1(nozzle()[0]); });
+    self.plotNozY = ko.pureComputed(function () { return f1(nozzle()[1]); });
+    // the corner is where the nozzle tip points (no pen needed yet): bed coordinates, the same ones the pen is sent to
     self.plotSetOrigin = function () {
         if (!homed()) return;
-        var p = pen(), o = [Math.round(p[0] * 1000) / 1000, Math.round(p[1] * 1000) / 1000];
+        var n = nozzle(), o = [Math.round(n[0] * 1000) / 1000, Math.round(n[1] * 1000) / 1000];
         self.plotOrigin(o);
         saveDesignSettings({ origin: o }, true);   // placement is kept with the design (spec §2.3); this session's job uses it now
     };
@@ -428,11 +475,11 @@ window.KobraPlotBench = function (self, h) {
     self.plotDrawText = ko.pureComputed(function () { var t = self.plotEstText(); return t ? "Draw " + t : "Draw"; });
 
     /* ====================== preview ====================== */
-    var originEff = ko.pureComputed(function () { var o = self.plotOrigin(); if (o) return o; var p = pen(); return [p[0], p[1]]; });
+    var originEff = ko.pureComputed(function () { var o = self.plotOrigin(); if (o) return o; var n = nozzle(); return [n[0], n[1]]; });
     // the view follows the reference: the board with its 3 mm margin to the origin (dashed, the part of the plate in use),
     // padded for the labels and the legend; a board that doesn't fit the plate also shows the real plate, in warning colour
     var view = ko.pureComputed(function () {
-        var plan = self.plotPlan(), pl = eff().plate || [70, 100], W = plan ? plan.bounds[2] : 52, H = plan ? plan.bounds[3] : 38;
+        var plan = self.plotPlan(), pl = plate(), W = plan ? plan.bounds[2] : 52, H = plan ? plan.bounds[3] : 38;
         var bx = W + 2 * MARGIN, by = H + 2 * MARGIN, R = Math.max(bx, by) / 58, ru = R / 9;          // ru: one reference unit in mm
         var box = [-26 * ru, -64 * ru, bx + 26 * ru, by + 40 * ru];
         if (offPlate()) box = [Math.min(box[0], -4 * ru), box[1], Math.max(box[2], pl[0] + 26 * ru), Math.max(box[3], pl[1] + 40 * ru)];
@@ -459,7 +506,7 @@ window.KobraPlotBench = function (self, h) {
     self.plotOrgD = ko.pureComputed(function () { var c = pxs(10.5), m = pxs(-10.5); return "M" + m + " 0 L" + c + " 0 M0 " + m + " L0 " + c; });
     self.plotOrgLbl = ko.pureComputed(function () { return { x: pxs(7), y: pxs(14), fs: pxs(7) }; });
     self.plotPlateLbl = ko.pureComputed(function () {
-        var v = view(), pl = eff().plate || [70, 100];
+        var v = view(), pl = plate();
         return { x: v.bx.toFixed(3), y: (-v.by - 5 * px()).toFixed(3), fs: pxs(7), text: "plate " + pl[0] + " × " + pl[1] + " mm" };
     });
     function P(x, y) { return (MARGIN + x).toFixed(3) + " " + (-(MARGIN + y)).toFixed(3); }
@@ -469,7 +516,7 @@ window.KobraPlotBench = function (self, h) {
         return out.join("");
     }
     ko.computed(function () {
-        var plan = self.plotPlan(), pl = eff().plate || [70, 100], v = view(), ru = v.ru, host = document.getElementById("kui-plot-g");
+        var plan = self.plotPlan(), pl = plate(), v = view(), ru = v.ru, host = document.getElementById("kui-plot-g");
         if (!host) return;
         if (!plan) { host.innerHTML = ""; return; }
         var o = [], W = plan.bounds[2], H = plan.bounds[3];
@@ -567,7 +614,12 @@ window.KobraPlotBench = function (self, h) {
     ];
     var F = {};
     FIELDS.forEach(function (f) { f.text = ko.observable(""); f.err = ko.observable(""); F[f.id] = f; });
-    function valOf(f, src) { var v = src[f.key]; if (f.idx !== undefined) v = Array.isArray(v) ? v[f.idx] : null; return v === null || v === undefined ? null : Number(v); }
+    function valOf(f, src) {
+        var v = src[f.key];
+        if (f.key === "plate" && !Array.isArray(v) && src === eff()) v = plate();       // no size of its own: the largest safe area
+        if (f.idx !== undefined) v = Array.isArray(v) ? v[f.idx] : null;
+        return v === null || v === undefined ? null : Number(v);
+    }
     function show(f, v) {
         if (v === null || !isFinite(v)) return "";
         var t = (v * (f.scale || 1)).toFixed(f.dec);
@@ -653,11 +705,11 @@ window.KobraPlotBench = function (self, h) {
     self.plotCalDx = ko.observable("");
     self.plotCalDy = ko.observable("");
     self.plotCalErr = ko.observable("");
-    function calCentre() { var o = self.plotOrigin(), pl = eff().plate || [70, 100]; return o ? [o[0] + pl[0] / 2, o[1] + pl[1] / 2] : null; }
+    function calCentre() { var o = self.plotOrigin(), pl = plate(); return o ? [o[0] + pl[0] / 2, o[1] + pl[1] / 2] : null; }
     function calNozzle() { var c = calCentre(), off = penOffset() || [0, 0]; return c ? [c[0] - off[0], c[1] - off[1]] : null; }
     self.plotCalWhy = ko.pureComputed(function () {
         var w = machineWhy(); if (w) return w;
-        if (!self.plotOrigin()) return "Set the origin first (step 4)";
+        if (!self.plotOrigin()) return "Mark the plate corner first (step 2)";
         if (self.plotTouchZ() === null) return "Set the pen Z first (step 5)";
         if (heatersOn()) return "Turn the hotend and bed off";
         if (pressTooDeep()) return PRESS_TEXT;
@@ -682,7 +734,7 @@ window.KobraPlotBench = function (self, h) {
     }
     self.plotCalibrate = function () {
         if (self.plotCalWhy()) return;
-        var c = calCentre(), pl = eff().plate || [70, 100], text;
+        var c = calCentre(), pl = plate(), text;
         try { text = crossGcode(); } catch (x) { self.plotCalErr(gcodeErr(x)); return; }
         self.confirm("Draw the calibration cross?", "The pen draws a 10 mm cross at the plate centre (X " + mmText(c[0]) + " Y " + mmText(c[1]) + ", " +
             mmText(pl[0] / 2) + " × " + mmText(pl[1] / 2) + " mm from the origin), pressing " + mmText(Number(eff().press)) + " mm below the touch-off.", "Draw the cross", false, function () {
@@ -697,8 +749,41 @@ window.KobraPlotBench = function (self, h) {
         if (nx < lim.min || nx > lim.max || ny < lim.min || ny > lim.max) { self.plotCalErr("That makes the offset " + g3(nx) + ", " + g3(ny) + " mm, outside " + lim.min + "…" + lim.max + " mm. Measure again."); return; }
         saveGlobal({ penOffset: [nx, ny] }).then(function () {
             self.plotCalOn(false); refreshFields();
-            self.toast("Pen offset saved", "good", "X " + g3(nx) + " Y " + g3(ny) + " mm. Set the origin again so it uses the new offset.");
+            self.toast("Pen offset saved", "good", "X " + g3(nx) + " Y " + g3(ny) + " mm.");
         }, function (x) { self.plotCalErr(errText(x, "OctoPrint didn't take it").replace(/\.?$/, ".")); });
     };
     self.plotCalCancel = function () { self.plotCalOn(false); };
+
+    // mark and match: the nozzle tip on a mark, then (pen mounted) the pen tip on the same mark; the offset is the
+    // difference of the two nozzle positions. No drawing and no measuring.
+    self.plotMatchAt = ko.observable(null);              // [x, y]: the nozzle on the mark
+    self.plotMatchOn = ko.observable(false);
+    self.plotMatchErr = ko.observable("");
+    self.plotMatchWhy = ko.pureComputed(function () {
+        if (!homed()) return "Home first (step 1)";
+        if (!self.plotCanJog()) return "The printer is busy";
+        return "";
+    });
+    self.plotMatchStart = function () { self.plotMatchAt(null); self.plotMatchErr(""); self.plotMatchOn(true); };
+    self.plotMatchCancel = function () { self.plotMatchOn(false); self.plotMatchAt(null); self.plotMatchErr(""); };
+    self.plotMatchNozzle = function () {
+        if (self.plotMatchWhy()) return;
+        var n = nozzle();
+        self.plotMatchAt([Math.round(n[0] * 1000) / 1000, Math.round(n[1] * 1000) / 1000]);
+        var L = limits(), up = Math.min(10, L.z[1] - n[2]);          // room to clip the pen on
+        if (up > 0.001) self.gcode("G91\nG1 Z" + g3(up) + " F" + feed(Number(eff().zSpeed) || 8) + "\nG90", null, null);
+    };
+    self.plotMatchPen = function () {
+        var m = self.plotMatchAt(); if (!m || self.plotMatchWhy()) return;
+        var n = nozzle(), lim = limitsS().penOffset || { min: -60, max: 60 };
+        var off = [Math.round((m[0] - n[0]) * 1000) / 1000, Math.round((m[1] - n[1]) * 1000) / 1000];
+        if (off[0] < lim.min || off[0] > lim.max || off[1] < lim.min || off[1] > lim.max) {
+            self.plotMatchErr("That gives an offset of " + g3(off[0]) + ", " + g3(off[1]) + " mm, outside " + lim.min + "…" + lim.max + " mm. Check the pen tip is on the same mark.");
+            return;
+        }
+        saveGlobal({ penOffset: off }).then(function () {
+            self.plotMatchOn(false); self.plotMatchAt(null); refreshFields();
+            self.toast("Pen offset saved", "good", "X " + g3(off[0]) + " Y " + g3(off[1]) + " mm from the nozzle.");
+        }, function (x) { self.plotMatchErr(errText(x, "OctoPrint didn't take it").replace(/\.?$/, ".")); });
+    };
 };

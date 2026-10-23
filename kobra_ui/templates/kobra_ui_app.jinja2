@@ -244,6 +244,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                 <button role="tab" id="kui-tab-3d" aria-controls="kui-v-3d" data-bind="attr: { 'aria-selected': viewMode() === '3d' ? 'true' : 'false', tabindex: viewMode() === '3d' ? 0 : -1 }, click: function() { setViewMode('3d') }"><i class="fa-solid fa-cube"></i><span>3D<span class="long"> toolpath</span></span></button>
                 <button role="tab" id="kui-tab-2d" aria-controls="kui-v-2d" data-bind="attr: { 'aria-selected': viewMode() === '2d' ? 'true' : 'false', tabindex: viewMode() === '2d' ? 0 : -1 }, click: function() { setViewMode('2d') }"><i class="fa-regular fa-square"></i><span>2D<span class="long"> layer</span></span></button>
               </span></h2>
+            <div class="hstage">
             <div class="pane">
               <div class="v" id="kui-v-webcam" role="tabpanel" aria-labelledby="kui-tab-webcam" data-bind="visible: viewMode() === 'webcam'">
                 <div class="skel camskel" aria-hidden="true" data-bind="visible: webcamUrl() && camState() === 'connecting'"></div>
@@ -290,7 +291,9 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                 </g>
                 <!-- /ko -->
               </svg>
-              <div class="hhud" data-bind="visible: hero()">
+              <div class="hud" data-bind="visible: !hero() && viewMode() !== 'webcam' && layerTotal() > 0 && (isPrinting() || isPaused())">Following layer <span class="num" data-bind="text: layerCurrent()"></span> · Z <span class="num" data-bind="text: zNow()"></span> mm</div>
+            </div>
+              <div class="hhud" data-bind="visible: hero(), css: { over: viewMode() === 'webcam' }">
                 <div class="hh-pct"><span>Progress</span><b class="num" data-bind="text: heroPct()"></b></div>
                 <div class="hh-layer" data-bind="visible: layerTotal() > 0"><span>Layer</span><b class="num"><span data-bind="text: layerCurrent()"></span><small data-bind="text: '/' + layerTotal()"></small></b></div>
                 <div class="hh-left"><span>Left</span><b class="num" data-bind="text: heroLeft()"></b></div>
@@ -298,7 +301,6 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                 <div><span>Bed</span><b class="num"><span data-bind="text: bedActual().toFixed(1)"></span><small>&nbsp;°C</small></b></div>
                 <div class="hh-bar" role="progressbar" aria-label="Print progress" aria-valuemin="0" aria-valuemax="100" data-bind="attr: { 'aria-valuenow': Math.floor(progress()) }"><i data-bind="style: { transform: barX(progress()) }"></i></div>
               </div>
-              <div class="hud" data-bind="visible: !hero() && viewMode() !== 'webcam' && layerTotal() > 0 && (isPrinting() || isPaused())">Following layer <span class="num" data-bind="text: layerCurrent()"></span> · Z <span class="num" data-bind="text: zNow()"></span> mm</div>
             </div>
             <!-- ko ifnot: hero() --><div data-bind="template: { name: 'kui-track' }"></div><!-- /ko -->
           </section>
@@ -930,48 +932,50 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
               <div data-step="2" data-bind="css: plotStepCss(2)">
                 <button type="button" class="kp-shead" data-bind="click: function () { plotToggleStep(2) }, attr: { 'aria-expanded': plotIsOpen(2) ? 'true' : 'false' }">
                   <span class="kp-dot"><!-- ko if: plotStepState(2) === 'done' --><i class="fa-solid fa-check im-pop" aria-hidden="true"></i><!-- /ko --><!-- ko ifnot: plotStepState(2) === 'done' -->2<!-- /ko --></span>
-                  <span class="kp-t">Probe the plate <span class="kp-opt">optional</span></span><span class="kp-r" data-bind="text: plotStepResult(2)"></span></button>
+                  <span class="kp-t">Mark the plate’s lower-left corner with the nozzle</span><span class="kp-r" data-bind="text: plotStepResult(2)"></span></button>
                 <!-- ko if: plotIsOpen(2) --><div class="kp-sbody">
-                  <p data-bind="text: plotProbeText()"></p>
-                  <div class="kp-acts"><button type="button" class="kb accent" id="kui-plot-probe" data-bind="enable: !plotProbeWhy() && !plotProbing(), click: plotProbeRun"><i class="fa-solid fa-ruler-combined"></i>Probe the plate</button>
-                    <button type="button" class="kb" id="kui-plot-skipprobe" data-bind="visible: !plotPen(), click: plotProbeSkip"><i class="fa-solid fa-forward"></i>Skip</button></div>
-                  <p class="kp-why" data-bind="visible: plotProbeWhy().trim(), text: plotProbeWhy()"></p>
-                </div><!-- /ko -->
-              </div>
-              <!-- 3 -->
-              <div data-step="3" data-bind="css: plotStepCss(3)">
-                <button type="button" class="kp-shead" data-bind="click: function () { plotToggleStep(3) }, attr: { 'aria-expanded': plotIsOpen(3) ? 'true' : 'false' }">
-                  <span class="kp-dot"><!-- ko if: plotStepState(3) === 'done' --><i class="fa-solid fa-check im-pop" aria-hidden="true"></i><!-- /ko --><!-- ko ifnot: plotStepState(3) === 'done' -->3<!-- /ko --></span>
-                  <span class="kp-t">Mount the pen</span><span class="kp-r" data-bind="text: plotStepResult(3)"></span></button>
-                <!-- ko if: plotIsOpen(3) --><div class="kp-sbody">
-                  <!-- ko ifnot: plotPen() --><p>Clip the pen holder on to the right of the hotend, then confirm. Homing, probing and heating stay blocked until you take it off again.</p>
-                  <div class="kp-acts"><button type="button" class="kb accent" id="kui-plot-mount" data-bind="enable: !plotBusy(), click: plotMount"><i class="fa-solid fa-pen-nib"></i>Pen mounted</button></div><!-- /ko -->
-                  <!-- ko if: plotPen() --><p>The pen is mounted: homing, probing and heating are blocked. Take it off before printing again.</p>
-                  <div class="kp-acts"><button type="button" class="kb" id="kui-plot-unmount" data-bind="click: plotUnmount"><i class="fa-solid fa-hand"></i>Take the pen off</button></div><!-- /ko -->
-                </div><!-- /ko -->
-              </div>
-              <!-- 4 -->
-              <div data-step="4" data-bind="css: plotStepCss(4)">
-                <button type="button" class="kp-shead" data-bind="click: function () { plotToggleStep(4) }, attr: { 'aria-expanded': plotIsOpen(4) ? 'true' : 'false' }">
-                  <span class="kp-dot"><!-- ko if: plotStepState(4) === 'done' --><i class="fa-solid fa-check im-pop" aria-hidden="true"></i><!-- /ko --><!-- ko ifnot: plotStepState(4) === 'done' -->4<!-- /ko --></span>
-                  <span class="kp-t">Place on the plate’s lower-left corner</span><span class="kp-r" data-bind="text: plotStepResult(4)"></span></button>
-                <!-- ko if: plotIsOpen(4) --><div class="kp-sbody">
-                  <p>Jog the pen over the plate’s corner, then set the origin. The board starts 3 mm in from it.</p>
+                  <p>With the pen still off, jog the nozzle tip over the plate’s lower-left corner, then set the corner. The board starts 3 mm in from it, and the probe measures from here.</p>
+                  <p class="kp-small" data-bind="text: plotSafeText()"></p>
                   <div class="kp-jog">
                     <div class="kp-pad">
                       <span></span><button type="button" class="im-jog-up" data-jog="y+" aria-label="Y plus" data-bind="enable: plotCanJog(), click: function () { plotJog('y', 1) }"><i class="fa-solid fa-arrow-up"></i></button><span></span>
                       <button type="button" class="im-jog-left" data-jog="x-" aria-label="X minus" data-bind="enable: plotCanJog(), click: function () { plotJog('x', -1) }"><i class="fa-solid fa-arrow-left"></i></button>
-                      <button type="button" class="c" aria-label="Go to the origin" title="Go to the origin" data-bind="enable: plotCanJog() && !!plotOrigin(), click: plotGoOrigin"><i class="fa-solid fa-crosshairs"></i></button>
+                      <button type="button" class="c" aria-label="Go to the corner" title="Go to the corner" data-bind="enable: plotCanJog() && !!plotOrigin(), click: plotGoOrigin"><i class="fa-solid fa-crosshairs"></i></button>
                       <button type="button" class="im-jog-right" data-jog="x+" aria-label="X plus" data-bind="enable: plotCanJog(), click: function () { plotJog('x', 1) }"><i class="fa-solid fa-arrow-right"></i></button>
                       <span></span><button type="button" class="im-jog-down" data-jog="y-" aria-label="Y minus" data-bind="enable: plotCanJog(), click: function () { plotJog('y', -1) }"><i class="fa-solid fa-arrow-down"></i></button><span></span>
                     </div>
                     <div class="kp-jogside">
                       <div class="kp-stepsz"><i class="fa-solid fa-ruler-horizontal" aria-hidden="true"></i><span class="seg kp-seg" role="group" aria-label="Step size" data-bind="foreach: plotJogSizes">
                         <button type="button" data-bind="attr: { 'data-size': String($data), 'aria-pressed': $root.plotJogSize() === $data ? 'true' : 'false' }, click: function () { $root.plotJogSize($data) }, text: String($data)"></button></span>mm</div>
-                      <div class="kp-readout"><span>pen X <b data-bind="text: plotPenX()"></b></span> <span>Y <b data-bind="text: plotPenY()"></b></span></div>
-                      <button type="button" class="kb accent" id="kui-plot-setorigin" data-bind="enable: plotCanJog(), click: plotSetOrigin"><i class="fa-solid fa-crosshairs" data-bind="css: { 'fa-beat': plotStep() === 4 }"></i>Set origin</button>
+                      <div class="kp-readout"><span>nozzle X <b data-bind="text: plotNozX()"></b></span> <span>Y <b data-bind="text: plotNozY()"></b></span></div>
+                      <button type="button" class="kb sm" id="kui-plot-centre" data-bind="enable: plotCanJog(), click: plotGoCentre, attr: { title: 'Moves the nozzle to X ' + plotCentreCorner()[0] + ' Y ' + plotCentreCorner()[1] + ': put the plate’s corner there' }"><i class="fa-solid fa-arrows-to-dot"></i>Centre the plate</button>
+                      <button type="button" class="kb accent" id="kui-plot-setorigin" data-bind="enable: plotCanJog(), click: plotSetOrigin"><i class="fa-solid fa-crosshairs" data-bind="css: { 'fa-beat': plotStep() === 2 }"></i>Set corner</button>
                     </div>
                   </div>
+                </div><!-- /ko -->
+              </div>
+              <!-- 3 -->
+              <div data-step="3" data-bind="css: plotStepCss(3)">
+                <button type="button" class="kp-shead" data-bind="click: function () { plotToggleStep(3) }, attr: { 'aria-expanded': plotIsOpen(3) ? 'true' : 'false' }">
+                  <span class="kp-dot"><!-- ko if: plotStepState(3) === 'done' --><i class="fa-solid fa-check im-pop" aria-hidden="true"></i><!-- /ko --><!-- ko ifnot: plotStepState(3) === 'done' -->3<!-- /ko --></span>
+                  <span class="kp-t">Probe the plate <span class="kp-opt">optional</span></span><span class="kp-r" data-bind="text: plotStepResult(3)"></span></button>
+                <!-- ko if: plotIsOpen(3) --><div class="kp-sbody">
+                  <p data-bind="text: plotProbeText()"></p>
+                  <div class="kp-acts"><button type="button" class="kb accent" id="kui-plot-probe" data-bind="enable: !plotProbeWhy() && !plotProbing(), click: plotProbeRun"><i class="fa-solid fa-ruler-combined"></i>Probe the plate</button>
+                    <button type="button" class="kb" id="kui-plot-skipprobe" data-bind="visible: !plotPen(), click: plotProbeSkip"><i class="fa-solid fa-forward"></i>Skip</button></div>
+                  <p class="kp-why" data-bind="visible: plotProbeWhy().trim(), text: plotProbeWhy()"></p>
+                </div><!-- /ko -->
+              </div>
+              <!-- 4 -->
+              <div data-step="4" data-bind="css: plotStepCss(4)">
+                <button type="button" class="kp-shead" data-bind="click: function () { plotToggleStep(4) }, attr: { 'aria-expanded': plotIsOpen(4) ? 'true' : 'false' }">
+                  <span class="kp-dot"><!-- ko if: plotStepState(4) === 'done' --><i class="fa-solid fa-check im-pop" aria-hidden="true"></i><!-- /ko --><!-- ko ifnot: plotStepState(4) === 'done' -->4<!-- /ko --></span>
+                  <span class="kp-t">Mount the pen</span><span class="kp-r" data-bind="text: plotStepResult(4)"></span></button>
+                <!-- ko if: plotIsOpen(4) --><div class="kp-sbody">
+                  <!-- ko ifnot: plotPen() --><p>Clip the pen holder on to the right of the hotend, then confirm. Homing, probing and heating stay blocked until you take it off again.</p>
+                  <div class="kp-acts"><button type="button" class="kb accent" id="kui-plot-mount" data-bind="enable: !plotBusy(), click: plotMount"><i class="fa-solid fa-pen-nib"></i>Pen mounted</button></div><!-- /ko -->
+                  <!-- ko if: plotPen() --><p>The pen is mounted: homing, probing and heating are blocked. Take it off before printing again.</p>
+                  <div class="kp-acts"><button type="button" class="kb" id="kui-plot-unmount" data-bind="click: plotUnmount"><i class="fa-solid fa-hand"></i>Take the pen off</button></div><!-- /ko -->
                 </div><!-- /ko -->
               </div>
               <!-- 5 -->
@@ -980,7 +984,9 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                   <span class="kp-dot"><!-- ko if: plotStepState(5) === 'done' --><i class="fa-solid fa-check im-pop" aria-hidden="true"></i><!-- /ko --><!-- ko ifnot: plotStepState(5) === 'done' -->5<!-- /ko --></span>
                   <span class="kp-t">Touch off: lower until it just touches</span><span class="kp-r" data-bind="text: plotStepResult(5)"></span></button>
                 <!-- ko if: plotIsOpen(5) --><div class="kp-sbody">
-                  <p>Lower the pen in small steps until its tip just touches the copper, then set the pen Z. Drawing presses into the spring below it.</p>
+                  <p>Move the pen over the board, then lower it in small steps until its tip just touches the copper and set the pen Z. Drawing presses into the spring below it.</p>
+                  <div class="kp-acts"><button type="button" class="kb" id="kui-plot-goboard" data-bind="enable: plotCanJog() && !!plotOrigin() && !!plotEff().penOffset, click: plotGoBoard"><i class="fa-solid fa-location-arrow"></i>Move the pen over the board</button></div>
+                  <p class="kp-why" data-bind="visible: !plotEff().penOffset, text: 'Calibrate the pen offset first (settings, Pen): the pen’s position comes from it.'"></p>
                   <div class="kp-jog">
                     <div class="kp-pad">
                       <span></span><button type="button" class="im-jog-up" data-jog="z+" aria-label="Z up" data-bind="enable: plotCanJog(), click: function () { plotJog('z', 1) }"><i class="fa-solid fa-arrow-up"></i></button><span></span>
@@ -1043,9 +1049,42 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                     <!-- ko template: { name: 'kui-plot-field', data: { id: 'offx', label: 'Offset from nozzle X', hint: '' } } --><!-- /ko -->
                     <!-- ko template: { name: 'kui-plot-field', data: { id: 'offy', label: 'Offset from nozzle Y', hint: '' } } --><!-- /ko -->
                   </div>
+                  <div class="kp-match" id="kui-plot-match">
+                    <div class="kp-calib">
+                      <i class="fa-solid fa-location-crosshairs kp-matchi" aria-hidden="true"></i>
+                      <span>Find the offset by eye: put the nozzle tip on a mark, then the pen tip on the same mark.</span>
+                      <button type="button" class="kb sm accent" id="kui-plot-match-start" data-bind="visible: !plotMatchOn(), enable: !plotMatchWhy(), click: plotMatchStart, attr: { title: plotMatchWhy() || 'Calibrate by marking' }"><i class="fa-solid fa-location-crosshairs"></i>Mark and match</button>
+                    </div>
+                    <p class="kp-why" data-bind="visible: plotMatchWhy() && !plotMatchOn(), text: plotMatchWhy()"></p>
+                    <div class="kp-calin" data-bind="visible: plotMatchOn()">
+                      <p data-bind="text: !plotMatchAt() ? '1. With the pen off, make a dot on the plate (or pick a feature) and jog the nozzle tip onto it. Lower Z to see it closely.' : '2. Z went up 10 mm. Clip the pen on (and confirm it in step 4), then jog until the pen tip sits on the same dot.'"></p>
+                      <div class="kp-jog">
+                        <div class="kp-pad">
+                          <span></span><button type="button" aria-label="Y plus" data-bind="enable: plotCanJog(), click: function () { plotJog('y', 1) }"><i class="fa-solid fa-arrow-up"></i></button><span></span>
+                          <button type="button" aria-label="X minus" data-bind="enable: plotCanJog(), click: function () { plotJog('x', -1) }"><i class="fa-solid fa-arrow-left"></i></button><span class="kp-padc" aria-hidden="true"><i class="fa-solid fa-location-crosshairs"></i></span>
+                          <button type="button" aria-label="X plus" data-bind="enable: plotCanJog(), click: function () { plotJog('x', 1) }"><i class="fa-solid fa-arrow-right"></i></button>
+                          <span></span><button type="button" aria-label="Y minus" data-bind="enable: plotCanJog(), click: function () { plotJog('y', -1) }"><i class="fa-solid fa-arrow-down"></i></button><span></span>
+                        </div>
+                        <div class="kp-jogside">
+                          <div class="kp-stepsz"><i class="fa-solid fa-ruler-horizontal" aria-hidden="true"></i><span class="seg kp-seg" role="group" aria-label="XY step" data-bind="foreach: plotJogSizes">
+                            <button type="button" data-bind="attr: { 'aria-pressed': $root.plotJogSize() === $data ? 'true' : 'false' }, click: function () { $root.plotJogSize($data) }, text: String($data)"></button></span>mm</div>
+                          <div class="kp-stepsz"><button type="button" class="kb sm" aria-label="Z up" data-bind="enable: plotCanJog(), click: function () { plotJog('z', 1) }"><i class="fa-solid fa-arrow-up"></i>Z</button>
+                            <button type="button" class="kb sm" aria-label="Z down" data-bind="enable: plotCanJog(), click: function () { plotJog('z', -1) }"><i class="fa-solid fa-arrow-down"></i>Z</button>
+                            <span class="seg kp-seg" role="group" aria-label="Z step" data-bind="foreach: plotZSizes"><button type="button" data-bind="attr: { 'aria-pressed': $root.plotZSize() === $data ? 'true' : 'false' }, click: function () { $root.plotZSize($data) }, text: String($data)"></button></span>mm</div>
+                          <div class="kp-readout"><span>nozzle X <b data-bind="text: plotNozX()"></b></span> <span>Y <b data-bind="text: plotNozY()"></b></span></div>
+                        </div>
+                      </div>
+                      <div class="kp-acts">
+                        <button type="button" class="kb sm accent" id="kui-plot-match-nozzle" data-bind="visible: !plotMatchAt(), enable: !plotMatchWhy(), click: plotMatchNozzle"><i class="fa-solid fa-check"></i>Nozzle is on the mark</button>
+                        <button type="button" class="kb sm accent" id="kui-plot-match-pen" data-bind="visible: !!plotMatchAt(), enable: !plotMatchWhy(), click: plotMatchPen"><i class="fa-solid fa-check"></i>Pen is on the mark</button>
+                        <button type="button" class="kb sm" data-bind="click: plotMatchCancel"><i class="fa-solid fa-xmark"></i>Cancel</button>
+                      </div>
+                      <p class="kp-ferr" data-bind="visible: plotMatchErr(), text: plotMatchErr()"></p>
+                    </div>
+                  </div>
                   <div class="kp-calib">
                     <svg class="kp-mini" width="30" height="30" viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="15" class="kp-mini-o"></circle><path d="M17 6 V28 M6 17 H28" class="kp-mini-x"></path><circle class="kp-penring" cx="17" cy="17" r="4"></circle></svg>
-                    <span>Draws a cross where the nozzle thinks the pen is. Measure the real cross and enter the difference.</span>
+                    <span>Fine-tune: draws a cross where the pen should be. Measure the real cross and enter the difference.</span>
                     <button type="button" class="kb sm" id="kui-plot-calib" data-bind="enable: !plotCalWhy(), click: plotCalibrate, attr: { title: plotCalWhy() || 'Draw the calibration cross' }"><i class="fa-solid fa-crosshairs"></i>Calibrate</button>
                   </div>
                   <p class="kp-why" id="kui-plot-calib-why" data-bind="visible: plotCalWhy() && !plotCalOn(), text: plotCalWhy()"></p>
@@ -1085,6 +1124,8 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                         <span class="u kp-times" aria-hidden="true"></span>
                         <input id="kui-plot-set-plateH" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="Plate height" data-bind="attr: { 'aria-invalid': plotF('plateH').err() ? 'true' : null, 'aria-describedby': plotF('plateW').err() || plotF('plateH').err() ? 'kui-plot-err-plate' : null }, textInput: plotF('plateH').text, event: { keydown: function (d, e) { return plotFKey('plateH', d, e) }, blur: function () { return plotFSave('plateH') } }">
                         <span class="u">mm</span></span>
+                      <span class="kp-small" id="kui-plot-plate-auto" data-bind="text: plotPlateAuto() ? 'Largest safe area for this pen offset' : ''"></span>
+                      <button type="button" class="kb sm" id="kui-plot-plate-largest" data-bind="visible: !plotPlateAuto(), click: plotPlateLargest"><i class="fa-solid fa-maximize"></i>Largest safe</button>
                       <span class="kp-ferr" id="kui-plot-err-plate" data-bind="visible: plotF('plateW').err() || plotF('plateH').err(), text: plotF('plateW').err() || plotF('plateH').err()"></span></div>
                     <div class="kp-f kp-wide"><label class="kp-tog"><input type="checkbox" id="kui-plot-set-mirror" data-bind="checked: plotMirror"><span class="kp-sw" aria-hidden="true"></span>Mirror bottom layers (GBL) automatically</label></div>
                   </div>

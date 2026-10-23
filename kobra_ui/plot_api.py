@@ -643,6 +643,8 @@ class PlotApi:
     def _settings(self):
         """Stored settings, each bad or unknown key replaced by its default."""
         raw = self._settings_load() or {}
+        if raw.get("plate") == ps.OLD_PLATE_DEFAULT:  # the old default, saved by merging, never chosen: the largest safe area
+            raw = dict(raw, plate=None)
         out = copy.deepcopy(ps.PLOT_DEFAULTS)
         for key in ps.PLOT_LIMITS:
             if key in raw:

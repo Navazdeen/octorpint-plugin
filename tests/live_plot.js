@@ -466,45 +466,70 @@ async function bench(b) {
   ok("W opens on the workbench (plan, steps 1-7, step 1 current)", !!s0.job && s0.step === 1 && s0.steps.length === 7 && /^1:now/.test(s0.steps[0]) && /^7:later/.test(s0.steps[6])
     && await p.evaluate(() => !!document.querySelector("#kui-plot-work .kp-board svg") && document.querySelector("#kui-plot-lib").offsetParent === null), s0);
 
-  // ---------------- W steps: 1 -> 6 ----------------
+  // ---------------- W steps: 1 -> 6 (since 2026-10-23: the corner is marked with the nozzle before probing) ----------------
   const steps = {};
   await p.click("#kui-plot-home"); await p.waitForTimeout(300); steps.home = await GC(p);
   await sim(p, { toolhead: { homed_axes: "xyz" } }); await p.waitForTimeout(300); steps.s1 = await bstate(p);
   const plan = await p.evaluate(`${VM}.plotPlan().bounds`);
+  steps.probeWhy = await p.evaluate(`${VM}.plotProbeWhy()`);                    // no corner yet: probing waits for it
+  // step 2: jog the nozzle onto the plate corner, set it
+  await p.click('#kui-plot-steps .kp-stepsz button[data-size="10"]'); await p.click('#kui-plot-steps .kp-pad button[data-jog="x+"]'); await p.waitForTimeout(200);
+  await p.click('#kui-plot-steps .kp-stepsz button[data-size="0.1"]'); await p.click('#kui-plot-steps .kp-pad button[data-jog="y-"]'); await p.waitForTimeout(200); steps.jog = await GC(p);
+  await sim(p, { gcode_move: { gcode_position: [42, 31.5, 10, 0] } }); await p.waitForTimeout(300); steps.s2a = await bstate(p);
+  await p.click("#kui-plot-setorigin"); await p.waitForTimeout(400); steps.s2 = await bstate(p); calls();
+  // step 3: probe the board's area from that corner
   await p.click("#kui-plot-probe"); await p.waitForTimeout(300); steps.probe = await GC(p);
-  await sim(p, { bed_mesh: { probed_matrix: [[0.10, 0.20, 0.15], [0.31, 0.05, 0.12]] } }); await p.waitForTimeout(400); steps.s2 = await bstate(p);
+  await sim(p, { bed_mesh: { probed_matrix: [[0.10, 0.20, 0.15], [0.31, 0.05, 0.12]] } }); await p.waitForTimeout(400); steps.s3 = await bstate(p);
+  // step 4: mount; the pen offset (drawer)
   await p.click("#kui-plot-mount"); await p.waitForTimeout(400); steps.mount = calls();
-  await sim(p, { save_variables: { variables: { plot_pen: 1 } } }); await p.waitForTimeout(300); steps.s3 = await bstate(p);
-  // the pen offset (drawer) and a jog to the plate corner
+  await sim(p, { save_variables: { variables: { plot_pen: 1 } } }); await p.waitForTimeout(300); steps.s4 = await bstate(p);
   await p.click("#kui-plot-gear"); await p.waitForTimeout(400);
   await setField(p, "#kui-plot-set-offx", "28"); await setField(p, "#kui-plot-set-offy", "-4.5"); steps.offset = calls();
   await p.click("#kui-plot-drawer-close"); await p.waitForTimeout(400);
-  await p.click('#kui-plot-steps .kp-stepsz button[data-size="10"]'); await p.click('#kui-plot-steps .kp-pad button[data-jog="x+"]'); await p.waitForTimeout(200);
-  await p.click('#kui-plot-steps .kp-stepsz button[data-size="0.1"]'); await p.click('#kui-plot-steps .kp-pad button[data-jog="y-"]'); await p.waitForTimeout(200); steps.jog = await GC(p);
-  await sim(p, { gcode_move: { gcode_position: [14, 36, 10, 0] } }); await p.waitForTimeout(300); steps.s4a = await bstate(p);
-  await p.click("#kui-plot-setorigin"); await p.waitForTimeout(400); steps.s4 = await bstate(p); calls();
+  // step 5: the pen over the board, lower, set Z
+  await p.click("#kui-plot-goboard"); await p.waitForTimeout(300); steps.goboard = await GC(p);
   await p.click('#kui-plot-steps .kp-pad button[data-jog="z-"]'); await p.waitForTimeout(200); steps.zjog = await GC(p);
   await sim(p, { gcode_move: { gcode_position: [14, 36, 1.2, 0] } }); await p.waitForTimeout(300);
   await p.click("#kui-plot-setz"); await p.waitForTimeout(400); steps.s5 = await bstate(p);
   await p.click("#kui-plot-frame"); await p.waitForTimeout(500); steps.frame = await GC(p); steps.s6 = await bstate(p);
   const fr = (steps.frame[0] || "").split("\n"), fz = fr.map(zOf).filter(z => z !== null), touch = 1.2, lift = 2;
-  const box = [Math.max(14, 42 + 3), Math.max(11, 31.5 + 3), Math.min(210, 42 + 3 + plan[2]), Math.min(215, 31.5 + 3 + plan[3])].map(v => v.toFixed(1));
-  // the probe box is planned from the pen position at the time (no origin yet: the pen at 100, 100 with no offset)
-  const pbox = [103, 103, 103 + plan[2], 103 + plan[3]].map(v => Math.min(v, 210).toFixed(1));
+  // the probe box: the board's area from the marked corner (+3 mm margin), within the mesh's reach
+  const pbox = [Math.max(14, 42 + 3), Math.max(11, 31.5 + 3), Math.min(210, 42 + 3 + plan[2]), Math.min(215, 31.5 + 3 + plan[3])].map(v => v.toFixed(1));
+  // the pen goes over the middle of the board: nozzle = corner + margin + half the board - pen offset
+  const gb = [42 + 3 + plan[2] / 2 - 28, 31.5 + 3 + plan[3] / 2 + 4.5].map(v => v.toFixed(3));
   ok("W steps (each step's button sends or posts the right thing, results shown)", steps.home.join() === "G28" && /^1:done/.test(steps.s1.steps[0]) && steps.s1.step === 2
-    && steps.probe.length === 1 && steps.probe[0] === "BED_MESH_CALIBRATE MESH_MIN=" + pbox[0] + "," + pbox[1] + " MESH_MAX=" + pbox[2] + "," + pbox[3] + " PROBE_COUNT=5,5 PROFILE=plot"
-    && /^2:done:0\.26 mm$/.test(steps.s2.steps[1]) && steps.s2.step === 3
-    && steps.mount.length === 1 && steps.mount[0] === 'POST /pen {"mounted":true}' && /^3:done/.test(steps.s3.steps[2]) && steps.s3.step === 4
-    && steps.offset.length === 1 && steps.offset[0] === 'POST /settings {"settings":{"penOffset":[28,-4.5]}}'
+    && /Mark the plate corner first/.test(steps.probeWhy)
     && steps.jog.length === 2 && /^G91\nG0 X10 F\d+\nG90$/.test(steps.jog[0]) && /^G91\nG0 Y-0\.1 F\d+\nG90$/.test(steps.jog[1])
-    && /pen X 42\.0 Y 31\.5/.test(steps.s4a.readout) && JSON.stringify(steps.s4.job.origin) === "[42,31.5]" && /^4:done:X 42 Y 31\.5$/.test(steps.s4.steps[3]) && steps.s4.step === 5
+    && /nozzle X 42\.0 Y 31\.5/.test(steps.s2a.readout) && JSON.stringify(steps.s2.job.origin) === "[42,31.5]" && /^2:done:X 42 Y 31\.5$/.test(steps.s2.steps[1]) && steps.s2.step === 3
+    && steps.probe.length === 1 && steps.probe[0] === "BED_MESH_CALIBRATE MESH_MIN=" + pbox[0] + "," + pbox[1] + " MESH_MAX=" + pbox[2] + "," + pbox[3] + " PROBE_COUNT=5,5 PROFILE=plot"
+    && /^3:done:0\.26 mm$/.test(steps.s3.steps[2]) && steps.s3.step === 4
+    && steps.mount.length === 1 && steps.mount[0] === 'POST /pen {"mounted":true}' && /^4:done/.test(steps.s4.steps[3]) && steps.s4.step === 5
+    && steps.offset.length === 1 && steps.offset[0] === 'POST /settings {"settings":{"penOffset":[28,-4.5]}}'
+    && steps.goboard.length === 1 && steps.goboard[0].indexOf("G0 X" + gb[0] + " Y" + gb[1]) >= 0
     && steps.zjog.length === 1 && /^G91\nG0 Z-0\.1 F480\nG90$/.test(steps.zjog[0])
     && steps.s5.job.touchZ === 1.2 && /^5:done:Z 1\.20$/.test(steps.s5.steps[4]) && steps.s5.step === 6
     && steps.frame.length === 1 && fr[0] === "; KOBRA_PLOT v1 frame" && fz.length >= 1 && fz.every(z => z >= touch + lift - 0.001) && fr.filter(l => /^G[01] X/.test(l)).length === 5
-    && steps.s6.step === 7 && /^6:done/.test(steps.s6.steps[5]) && steps.s6.block === "" && !steps.s6.drawOff && !steps.s6.frameOff, Object.assign({ box, pbox }, steps));
+    && steps.s6.step === 7 && /^6:done/.test(steps.s6.steps[5]) && steps.s6.block === "" && !steps.s6.drawOff && !steps.s6.frameOff, Object.assign({ pbox, gb }, steps));
   // the generator Task 10 uses: the same job, a full file, Z never below touch - press, no E words
   const gen = await p.evaluate(`(function (v) { try { var g = v.plotGenerate(); return { head: g.text.split("\\n").slice(0, 2), zmin: Math.min.apply(null, g.text.split("\\n").filter(function (l) { return /^G1 Z/.test(l); }).map(function (l) { return parseFloat(/Z(-?[\\d.]+)/.exec(l)[1]); })), e: /\\sE-?\\d/.test(g.text), est: g.estSeconds > 0 }; } catch (e) { return { err: String(e && (e.message || e.code) || e) }; } })(${VM})`);
   ok("W plotGenerate (header, Z floor, no E)", gen.head && gen.head[0] === "; KOBRA_PLOT v1" && Math.abs(gen.zmin - 0.7) < 1e-6 && !gen.e && gen.est, gen);
+
+  // ---------------- W mark and match (pen offset by eye) ----------------
+  {
+    const keep = await p.evaluate(`JSON.stringify(${VM}.plotSettings())`); calls(); await GC(p);
+    await p.click("#kui-plot-gear"); await p.waitForTimeout(400);
+    await p.click("#kui-plot-match-start"); await p.waitForTimeout(200);
+    await sim(p, { gcode_move: { gcode_position: [100, 100, 1, 0] } }); await p.waitForTimeout(300);
+    await p.click("#kui-plot-match-nozzle"); await p.waitForTimeout(300); const lift = await GC(p);
+    const mid = await p.evaluate(() => ({ pen: !!document.querySelector("#kui-plot-match-pen").offsetParent, text: document.querySelector("#kui-plot-match .kp-calin p").textContent }));
+    await sim(p, { gcode_move: { gcode_position: [72, 104.5, 11, 0] } }); await p.waitForTimeout(300);
+    await p.click("#kui-plot-match-pen"); await p.waitForTimeout(500); const saved = calls();
+    ok("W mark and match (nozzle on the mark lifts 10 mm, pen on it saves offset = mark - nozzle)", lift.length === 1 && /^G91\nG1 Z10 F\d+\nG90$/.test(lift[0])
+      && mid.pen && /^2\. /.test(mid.text) && saved.length === 1 && saved[0] === 'POST /settings {"settings":{"penOffset":[28,-4.5]}}', { lift, mid, saved });
+    await p.evaluate(`${VM}.plotSettings(JSON.parse(${JSON.stringify(keep)}))`);
+    await p.click("#kui-plot-drawer-close"); await p.waitForTimeout(300);
+    await sim(p, { gcode_move: { gcode_position: [14, 36, 1.2, 0] } });
+  }
 
   // ---------------- W pen guard ----------------
   await sim(p, { toolhead: { homed_axes: "" } }); await p.waitForTimeout(300);
@@ -525,7 +550,7 @@ async function bench(b) {
   await why("Home first (with the pen off)", () => sim(p, { toolhead: { homed_axes: "xy" } }), () => sim(p, { toolhead: { homed_axes: "xyz" } }));
   await why("Mount the pen and confirm it", () => sim(p, { save_variables: { variables: { plot_pen: 0 } } }), () => sim(p, { save_variables: { variables: { plot_pen: 1 } } }));
   await why("Calibrate the pen offset", vmSet("v._po = v.plotSettings(); var s = JSON.parse(JSON.stringify(v._po)); s.settings.penOffset = null; v.plotSettings(s);"), vmSet("v.plotSettings(v._po);"));
-  await why("Set the origin", vmSet("v._or = v.plotOrigin(); v.plotOrigin(null);"), vmSet("v.plotOrigin(v._or);"));
+  await why("Mark the plate corner", vmSet("v._or = v.plotOrigin(); v.plotOrigin(null);"), vmSet("v.plotOrigin(v._or);"));
   await why("Set the pen Z", vmSet("v._tz = v.plotTouchZ(); v.plotTouchZ(null);"), vmSet("v.plotTouchZ(v._tz);"));
   await why("Turn the hotend and bed off", () => sim(p, { extruder: { target: 200 } }), () => sim(p, { extruder: { target: 0 } }));
   await why("Turn the hotend and bed off", () => sim(p, { heater_bed: { target: 60 } }), () => sim(p, { heater_bed: { target: 0 } }));
@@ -556,7 +581,7 @@ async function bench(b) {
   await p.click("#kui-plot-gear"); await p.waitForTimeout(400); await p.keyboard.press("Escape"); await p.waitForTimeout(500);
   const escClosed = await p.evaluate(() => !document.getElementById("kui-plot-drawer").classList.contains("open"));
   ok("W settings drawer (opens over the panel, all fields, out-of-range refused inline, Defaults, closes)", dr.open && dr.over && dr.vis === "visible"
-    && dr.vals.join() === "tip=0.40,overlap=25,offx=+28.0,offy=\u22124.5,drawSpeed=20,travelSpeed=120,press=0.5,lift=2.0,dwellMs=80,zSpeed=8,passes=2,holeMin=0.6,plateW=70,plateH=100"
+    && dr.vals.join() === "tip=0.40,overlap=25,offx=+28.0,offy=\u22124.5,drawSpeed=20,travelSpeed=120,press=0.5,lift=2.0,dwellMs=80,zSpeed=8,passes=2,holeMin=0.6,plateW=186,plateH=200"
     && dr.fill.join() === "hatch:true,rings:false" && dr.mirror === true && /41 m drawn of about 100 m/.test(dr.life || "") && dr.meter === "scaleX(0.41)" && dr.groups.join() === "Pen,Motion,Fill,This pen"
     && /0\.1.*2/.test(bad.err) && bad.calls.length === 0 && good.length === 1 && good[0] === 'POST /settings {"settings":{"tip":0.5}}' && chg
     && pass.length === 1 && /^POST \/designs\/motor-driver-a1b2 \{"settings":\{.*"passes":1/.test(pass[0])
@@ -569,10 +594,14 @@ async function bench(b) {
   const before = await GC(p), conf = await p.evaluate(() => { const w = [...document.querySelectorAll("#kui .kmodalwrap")].find(e => getComputedStyle(e).display !== "none"); return w ? w.textContent.replace(/\s+/g, " ") : null; });
   await p.click('#kui .kmodalwrap:visible button.kb.primary'); await p.waitForTimeout(500);
   const cross = await GC(p), cl = (cross[0] || "").split("\n"), cz = cl.map(zOf).filter(z => z !== null);
-  const cx = 42 + 35 - 28, cy = 31.5 + 50 + 4.5, xs = cl.filter(l => /^G[01] X/.test(l)).map(l => [parseFloat(/X(-?[\d.]+)/.exec(l)[1]), parseFloat(/Y(-?[\d.]+)/.exec(l)[1])]);
+  // the plate defaults to the largest safe area, so the centre comes from the plate the page uses
+  const pl = await p.evaluate(`${VM}.plotPlateFor(${VM}.plotSettings().settings)`);
+  const cx = 42 + pl[0] / 2 - 28, cy = 31.5 + pl[1] / 2 + 4.5, xs = cl.filter(l => /^G[01] X/.test(l)).map(l => [parseFloat(/X(-?[\d.]+)/.exec(l)[1]), parseFloat(/Y(-?[\d.]+)/.exec(l)[1])]);
   const inputs = await p.evaluate(() => !!document.getElementById("kui-plot-cal-dx") && document.getElementById("kui-plot-cal-dx").offsetParent !== null);
+  const originBefore = await p.evaluate(`JSON.stringify(${VM}.plotOrigin())`);
   await p.fill("#kui-plot-cal-dx", "1.5"); await p.fill("#kui-plot-cal-dy", "-0.5"); await p.click("#kui-plot-cal-save"); await p.waitForTimeout(500); const saved = calls();
-  const originDropped = await p.evaluate(`${VM}.plotOrigin() === null`); await p.evaluate(`${VM}.plotOrigin([42, 31.5])`); await p.waitForTimeout(200);
+  const originKept = originBefore !== 'null' && await p.evaluate(`JSON.stringify(${VM}.plotOrigin())`) === originBefore;   // the corner is marked with the nozzle: a new offset keeps it
+  await p.evaluate(`${VM}.plotOrigin([42, 31.5])`); await p.waitForTimeout(200);
   // a press deeper than the 1 mm floor: the cross is refused, nothing is sent
   await p.evaluate(`(function (v) { var s = JSON.parse(JSON.stringify(v.plotSettings())); s.settings.press = 1.2; v.plotSettings(s); })(${VM})`); await p.waitForTimeout(300);
   const floor = await p.evaluate(() => ({ off: document.getElementById("kui-plot-calib").disabled, why: (document.getElementById("kui-plot-calib-why") || {}).textContent || "" }));
@@ -582,11 +611,11 @@ async function bench(b) {
   ok("W calibrate (confirm first, 10 mm cross at the plate centre, Z floor, offset saved)", before.length === 0 && /cross/i.test(conf || "") && cross.length === 1
     && cz.every(z => z >= touch - 1 - 1e-9) && Math.min(...cz) === 0.7 && Math.max(...cz) === 3.2
     && xs.some(q => Math.abs(q[0] - (cx - 5)) < 1e-6 && Math.abs(q[1] - cy) < 1e-6) && xs.some(q => Math.abs(q[0] - (cx + 5)) < 1e-6) && xs.some(q => Math.abs(q[1] - (cy + 5)) < 1e-6 && Math.abs(q[0] - cx) < 1e-6)
-    && inputs && saved.length === 1 && saved[0] === 'POST /settings {"settings":{"penOffset":[29.5,-5]}}' && originDropped && floor.off && /1 mm/.test(floor.why) && none.length === 0,
+    && inputs && saved.length === 1 && saved[0] === 'POST /settings {"settings":{"penOffset":[29.5,-5]}}' && originKept && floor.off && /1 mm/.test(floor.why) && none.length === 0,
     { before, conf, cross: cl, saved, floor, none });
 
   // ---------------- W motion ----------------
-  await p.evaluate(`${VM}.plotOrigin(null)`); await p.waitForTimeout(300);   // back on step 4: Set origin beats
+  await p.evaluate(`${VM}.plotOrigin(null)`); await p.waitForTimeout(300);   // back on step 2: Set corner beats
   const anim = sel => p.evaluate(s => { const e = document.querySelector(s); return e ? getComputedStyle(e).animationName : "missing"; }, sel);
   const mo = { beat: await anim("#kui-plot-setorigin i"), ring: await anim("#kui-plot-work circle.kp-penring") };
   const icons = await p.evaluate(() => { const all = [...document.querySelectorAll("#kui-plot-work .kp-icon, #kui-plot-work .kp-pad button")];
@@ -862,9 +891,9 @@ async function draw(b) {
   await fresh(); await sim(p, { bed_mesh: { profile_name: "plot", probed_matrix: [[0.1, 0.2], [0.15, 0.05]] } }); await p.waitForTimeout(200); stale.meshNew = await st8();
   await fresh(); await p.evaluate(`(function (v) { var s = JSON.parse(JSON.stringify(v.plotSettings())); s.settings.penOffset = [27, -4]; v.plotSettings(s); })(${VM})`); await p.waitForTimeout(200); stale.offset = await st8();
   await fresh(); await sim(p, { gcode_move: { gcode_position: [60, 60, 5, 0] } }); await p.waitForTimeout(200); stale.moved = await st8();
-  ok("D stale touch-off and origin (remount, re-home, mesh cleared or new: touch-off dropped; new pen offset: origin dropped; a move keeps both)",
+  ok("D stale touch-off and origin (remount, re-home, mesh cleared or new: touch-off dropped; new pen offset: origin kept, frame cleared; a move keeps both)",
     stale.remount.z === null && !stale.remount.f && stale.remount.o && stale.rehome.z === null && !stale.rehome.f && stale.meshClear.z === null && stale.meshNew.z === null
-    && stale.offset.o === null && stale.offset.z === 1.2 && !stale.offset.f && stale.moved.z === 1.2 && stale.moved.o && stale.moved.f, stale);
+    && stale.offset.o && stale.offset.z === 1.2 && !stale.offset.f && stale.moved.z === 1.2 && stale.moved.o && stale.moved.f, stale);
   await p.evaluate(`(function (v) { var s = JSON.parse(JSON.stringify(v.plotSettings())); s.settings.penOffset = [28, -4.5]; v.plotSettings(s); })(${VM})`);
 
   // ---------------- D Go to the origin without a pen Z lifts first ----------------

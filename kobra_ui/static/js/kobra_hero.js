@@ -251,8 +251,10 @@
                 };
             });
         }
-        self.sparkNozzle = tile("n", "nt", 2, "°C", "Nozzle");
-        self.sparkBed = tile("b", "bt", 2, "°C", "Bed");
+        // at least 10 degrees tall: a heater holding within a degree (the PID's normal wobble, the part fan switching)
+        // reads as steady, and a sag or a slow heat-up still shows
+        self.sparkNozzle = tile("n", "nt", 10, "°C", "Nozzle");
+        self.sparkBed = tile("b", "bt", 10, "°C", "Bed");
         self.sparkLoad = tile("load", null, 0.5, "", "Host load");
         self.hostCpu = ko.pureComputed(function () { self.tempsVer(); var v = last("cpu"); return v === null ? "—" : Math.round(v); });
         self.hostLoadNow = ko.pureComputed(function () { self.tempsVer(); var v = last("load"); return v === null ? "—" : v.toFixed(1); });

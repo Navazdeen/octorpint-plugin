@@ -336,18 +336,19 @@ class PlotStore:
 PLOT_DEFAULTS = {
     "tip": 0.4, "overlap": 0.25, "penOffset": None,          # penOffset [dx, dy] comes from calibration
     "drawSpeed": 20, "travelSpeed": 120, "press": 0.5, "lift": 2.0, "dwellMs": 80, "zSpeed": 8,
-    "passes": 2, "fill": "hatch", "holeMin": 0.6, "plate": [70, 100], "mirror": True,
+    "passes": 2, "fill": "hatch", "holeMin": 0.6, "plate": None, "mirror": True,   # plate None: the largest safe area (browser)
     "penUsedM": 0, "penLifeM": 100,
 }
 # The spec gives no range for overlap, holes, plate and pen life: these are ours (spacing stays > 0, the plate
 # fits the 220 mm bed, a pen lasts up to 10 km).
+OLD_PLATE_DEFAULT = [70, 100]  # before 2026-10-23 every stored setting carried it: read as "largest safe area"
 PLOT_LIMITS = {
     "tip": {"min": 0.1, "max": 2.0}, "overlap": {"min": 0, "max": 0.75},
     "penOffset": {"min": -60, "max": 60, "pair": True, "nullable": True},
     "drawSpeed": {"min": 2, "max": 80}, "travelSpeed": {"min": 20, "max": 250}, "press": {"min": 0, "max": 1.5},
     "lift": {"min": 0.5, "max": 10}, "dwellMs": {"min": 0, "max": 1000}, "zSpeed": {"min": 1, "max": 15},
     "passes": {"min": 1, "max": 3, "integer": True}, "fill": {"choices": ["hatch", "rings"]},
-    "holeMin": {"min": 0, "max": 3}, "plate": {"min": 10, "max": 220, "pair": True}, "mirror": {"bool": True},
+    "holeMin": {"min": 0, "max": 3}, "plate": {"min": 10, "max": 220, "pair": True, "nullable": True}, "mirror": {"bool": True},
     "penUsedM": {"min": 0, "max": 100000}, "penLifeM": {"min": 1, "max": 10000},
 }
 # what a design may override (fill and placement); rotate and origin exist only as overrides

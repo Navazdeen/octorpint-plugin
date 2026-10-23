@@ -7,7 +7,7 @@ from plot_store import PLOT_LIMITS, plot_overrides_validate, plot_settings_valid
 SPEC_DEFAULTS = {  # spec §2.3
     "tip": 0.4, "overlap": 0.25, "penOffset": None,
     "drawSpeed": 20, "travelSpeed": 120, "press": 0.5, "lift": 2.0, "dwellMs": 80, "zSpeed": 8,
-    "passes": 2, "fill": "hatch", "holeMin": 0.6, "plate": [70, 100], "mirror": True,
+    "passes": 2, "fill": "hatch", "holeMin": 0.6, "plate": None, "mirror": True,
     "penUsedM": 0, "penLifeM": 100,
 }
 
@@ -68,3 +68,8 @@ def test_design_overrides_only_fill_and_placement():
     for bad in ({"tip": 0.5}, {"drawSpeed": 30}, {"rotate": 45}, {"passes": 4}, {"origin": [1]}, {"penUsedM": 1}):
         with pytest.raises(ValueError):
             plot_overrides_validate(bad)
+
+
+def test_plate_can_be_left_to_the_largest_safe_area():
+    assert plot_settings_validate({"plate": None})["plate"] is None
+    assert plot_settings_validate({})["plate"] is None

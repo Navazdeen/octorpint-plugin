@@ -379,7 +379,10 @@ html.kui-on .modal .table-bordered { border-color: var(--rule); }
 #kui .camtools .iconbtn:hover { background: var(--overlay-chip); }
 #kui .canvas.hero .objs { top: 60px; bottom: auto; right: 12px; }
 #kui .canvas.hero .objs .menu { top: 40px; bottom: auto; }
-#kui .hhud { position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 28px; padding: 12px 16px; border-radius: var(--r-card); background: var(--glass); backdrop-filter: blur(6px); pointer-events: none; }
+/* the HUD floats over the webcam; on 3D / 2D it is a strip under the viewer, whose own sliders and buttons sit at the edges */
+#kui .hstage { position: relative; }
+#kui .hhud { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 28px; margin-top: 12px; padding: 12px 16px; border-radius: var(--r-inner); background: var(--raised); }
+#kui .hhud.over { position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 5; margin-top: 0; border-radius: var(--r-card); background: var(--glass); backdrop-filter: blur(6px); pointer-events: none; }
 #kui .hhud > div:not(.hh-bar) { display: flex; flex-direction: column; }
 #kui .hhud > div > span, #kui .hhud small, #kui .hj-tiles > div > span, #kui .hj-tiles small { font-size: var(--fs-small); color: var(--muted); }
 #kui .hhud b { font: 400 18px/24px var(--mono); color: var(--text); font-variant-numeric: tabular-nums; }
@@ -420,7 +423,8 @@ html.kui-on .modal .table-bordered { border-color: var(--rule); }
 #kui .hjob .track { margin-top: 0; }
 /* Temperatures: sparkline tiles */
 #kui .htiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 16px; }
-#kui .htile { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px 16px; border-radius: var(--r-inner); background: var(--raised); }
+#kui .htiles > div { display: flex; min-width: 0; }   /* each tile sits in its template wrapper: it fills the row's height */
+#kui .htile { flex: 1; display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px 16px; border-radius: var(--r-inner); background: var(--raised); }
 #kui .ht-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; color: var(--muted); }
 #kui .ht-aside { font-size: var(--fs-small); white-space: nowrap; }
 #kui .ht-aside .num { color: var(--text); }
@@ -444,7 +448,8 @@ html.kui-on .modal .table-bordered { border-color: var(--rule); }
   #kui .hr-img i { font-size: 26px; }
   #kui .hj-text { text-align: left; }
   #kui .hj-actions .long { display: none; }
-  #kui .hhud { left: 8px; right: 8px; bottom: 8px; gap: 8px 20px; padding: 8px 12px; }
+  #kui .hhud { gap: 8px 20px; padding: 8px 12px; }
+  #kui .hhud.over { left: 8px; right: 8px; bottom: 8px; }
   #kui .hhud > div.hh-pct, #kui .hhud > div.hh-left { display: none; }
   #kui .htiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   #kui .htile { padding: 12px; }
@@ -1469,6 +1474,9 @@ html.kui-on #offline_overlay .btn:hover, html.kui-on #reloadui_overlay .btn:hove
 #kui .kp-life .kb { margin-left: auto; }
 #kui .kp-calib { display: flex; gap: 12px; align-items: center; padding: 8px 12px; border-radius: var(--r-inner); background: var(--kp-raised); margin-top: 8px; font-size: var(--fs-small); line-height: 1.45; color: var(--muted); }
 #kui .kp-calib .kb { margin-left: auto; flex: none; }
+#kui .kp-matchi { font-size: 18px; width: 30px; text-align: center; color: var(--accent); flex: none; }
+#kui .kp-match .kp-jog { margin-top: 8px; }
+#kui .kp-match .kp-stepsz .kb { padding: 0 8px; }
 #kui .kp-mini { flex: none; }
 #kui .kp-mini-o { fill: none; stroke: var(--control); }
 #kui .kp-mini-x { stroke: var(--accent); stroke-width: 2; }

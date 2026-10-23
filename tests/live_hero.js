@@ -94,9 +94,12 @@ const box = (p, sel) => p.evaluate(s => { const e = document.querySelector(s); i
   const hud = {};
   for (const t of ["webcam", "3d", "2d"]) {
     await p.click("#kui-tab-" + t); await p.waitForTimeout(t === "3d" ? 2500 : 600);
-    hud[t] = await p.evaluate(() => { const h = document.querySelector("#kui .hhud"); return h && h.offsetParent ? h.innerText.replace(/\s+/g, " ").trim() : null; });
+    hud[t] = await p.evaluate(() => { const h = document.querySelector("#kui .hhud"); if (!h || !h.offsetParent) return null;
+      const pane = document.querySelector("#kui-live .pane").getBoundingClientRect(), r = h.getBoundingClientRect();
+      return h.innerText.replace(/\s+/g, " ").trim() + (r.top >= pane.bottom - 1 ? " [below]" : " [over]"); });
     await p.screenshot({ path: SHOT + "1600-print-" + t + ".png" });
   }
+  ok("H11b the HUD floats over the webcam but sits below the 3D and 2D viewers (their controls stay usable)", /\[over\]$/.test(hud.webcam) && /\[below\]$/.test(hud["3d"]) && /\[below\]$/.test(hud["2d"]), hud);
   ok("H11 HUD with progress, layer, left, nozzle, bed on Webcam, 3D and 2D", Object.values(hud).every(x => x && /Progress 46%/.test(x) && /Layer 112 ?\/240/.test(x) && /Nozzle/.test(x) && /Bed/.test(x)), hud);
   await p.click("#kui-tab-webcam"); await p.waitForTimeout(800);
   const cam = await p.evaluate(() => ({ tools: [...document.querySelectorAll("#kui .camtools .iconbtn")].map(b => b.getAttribute("aria-label")), shown: !!document.querySelector("#kui .camtools").offsetParent }));

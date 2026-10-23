@@ -228,7 +228,7 @@ window.KobraPlot = function (self, h) {
     }
     function planOpts(design) {
         var s = Object.assign({}, (self.plotSettings() || {}).settings || {}, (design && design.settings) || {});
-        return { tip: s.tip, overlap: s.overlap, passes: s.passes, fill: s.fill, holeMin: s.holeMin, plate: s.plate, mirror: s.mirror, rotate: s.rotate || 0 };
+        return { tip: s.tip, overlap: s.overlap, passes: s.passes, fill: s.fill, holeMin: s.holeMin, plate: self.plotPlateFor ? self.plotPlateFor(s) : s.plate, mirror: s.mirror, rotate: s.rotate || 0 };
     }
     // copper + pen strokes of the layer that gets drawn (top, else the mirrored bottom), as a PNG data URL
     function renderPreview(imp, design) {
