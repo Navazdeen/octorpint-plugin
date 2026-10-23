@@ -1800,3 +1800,4 @@ html.kui-on #offline_overlay .btn:hover, html.kui-on #reloadui_overlay .btn:hove
 #kui .kp-g-chip.start text { fill: var(--white); }
 #kui .kp-g-startx { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
 #kui .kp-dragging .kp-g-chip.start, #kui .kp-dragging .kp-g-startx { display: none; }
+#kui .kp-pfoot .kp-row .kb.kp-exit { flex: 0 0 auto; padding: 0 14px; }

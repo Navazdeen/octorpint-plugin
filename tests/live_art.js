@@ -184,6 +184,16 @@ function summary(d) { return { id: d.id, name: d.name, original: d.original, siz
   ok("A picture: Outline saves the design's artStyle", /"artStyle":"outline"/.test(post), post.slice(0, 120));
   await p.screenshot({ path: "/home/navaz/kobra-printer/shots/art-picture.png" });
 
+  /* ---- exit the setup half-way ---- */
+  await p.evaluate(VM_ => { const v = eval(VM_); v.plotTouchZ(5.2); v.plotFramed(true); }, VM);
+  await p.evaluate(() => document.getElementById("kui-plot-exit").click()); await p.waitForTimeout(300);
+  const cv = await p.evaluate(VM_ => { const v = eval(VM_); return { vis: v.confirmVisible(), title: v.confirmTitle() }; }, VM);
+  await p.evaluate(() => { const b = [...document.querySelectorAll("#kui .kmodalwrap button.kb")].filter(x => x.offsetParent && /Leave/.test(x.textContent))[0]; if (b) b.click(); });
+  await p.waitForTimeout(600);
+  const ex = await p.evaluate(VM_ => { const v = eval(VM_); return { z: v.plotTouchZ(), f: v.plotFramed(), sub: v.plotSub().design, url: location.search }; }, VM);
+  ok("X Exit asks first, clears touch-off and frame, goes back to the library", cv.vis && /Leave the setup/.test(cv.title) && ex.z === null && !ex.f && !ex.sub, { cv, ex });
+  await p.evaluate(VM_ => eval(VM_).plotOpen("sunset-c3d4", 1), VM); await p.waitForTimeout(1500);
+
   /* ---- pen box ---- */
   await p.evaluate(s => document.querySelector(s).click(), "#kui-plot-gear"); await p.waitForTimeout(500);
   const PB = await p.evaluate(() => ({ rows: document.querySelectorAll("#kui-plot-penbox .kp-prow").length }));

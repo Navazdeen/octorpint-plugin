@@ -1098,6 +1098,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
             </div>
             <div class="kp-pfoot">
               <div class="kp-row" data-bind="visible: !plotDrawingView()">
+                <button type="button" class="kb kp-exit im-nudge" id="kui-plot-exit" title="Stop the setup and go back to the library" data-bind="enable: !plotDrawBusy(), click: plotExitSetup"><i class="fa-solid fa-right-from-bracket"></i>Exit</button>
                 <button type="button" class="kb" id="kui-plot-frame" data-bind="enable: !plotFrameBlock() && !plotDrawBusy(), click: plotFrame, attr: { title: plotFrameBlock() || 'Trace the board outline in the air' }"><i class="fa-regular fa-square"></i>Frame</button>
                 <button type="button" class="kb primary im-draw" id="kui-plot-draw" data-bind="enable: !plotBlock() && !plotDrawBusy(), click: plotDrawClick, css: { 'is-busy': plotDrawStaging() }"><i class="fa-solid fa-pen-nib"></i><span data-bind="text: plotDrawLabel()"></span></button>
               </div>

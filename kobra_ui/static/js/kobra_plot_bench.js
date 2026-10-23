@@ -230,7 +230,17 @@ window.KobraPlotBench = function (self, h) {
     meshKey.subscribe(dropTouch);
     var offKey = ko.pureComputed(function () { return JSON.stringify(penOffset()); });
     offKey.subscribe(function () { self.plotFramed(false); });   // the corner is marked with the nozzle: it survives a new offset
-    self.plotDropTouch = dropTouch;                      // after every plot (kobra_plot_draw.js): touch off again
+    self.plotDropTouch = dropTouch;
+    // leave the setup half-way: confirm, clear this session's steps (touch-off, probe, frame), back to the library.
+    // Nothing is sent to the printer; the pen flag stays, so homing keeps refusing until the pen is marked off.
+    self.plotExitSetup = function () {
+        var pen = self.plotPen();
+        self.confirm("Leave the setup?", "The touch-off, probe and frame are cleared. Nothing moves." + (pen ? " The pen is still marked as mounted: take it off and press 'The pen is off' before homing again." : ""),
+            "Leave", false, function () {
+                dropTouch(); self.plotProbe(null); self.plotOpenStep(null); self.plotDrawerOpen(false);
+                self.plotToLibrary();
+            });
+    };                      // after every plot (kobra_plot_draw.js): touch off again
 
     self.plotJob = ko.pureComputed(function () {
         return { origin: self.plotOrigin(), touchZ: self.plotTouchZ(), penOffset: penOffset(), settings: eff(),
