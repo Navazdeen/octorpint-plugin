@@ -104,7 +104,17 @@ function summary(d) { return { id: d.id, name: d.name, original: d.original, siz
   const bx = await p.evaluate(() => { const r = document.querySelector("#kui-plot-svg .kp-g-artbox").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
   await p.mouse.move(bx.x, bx.y); await p.mouse.down(); await p.mouse.move(bx.x + 40, bx.y - 30, { steps: 5 }); await p.mouse.up(); await p.waitForTimeout(600);
   const posPost = POSTS.filter(x => /\/designs\/spiro-a1b2$/.test(x.path)).map(x => x.body).pop() || "";
-  ok("P dragging the drawing saves its new place (artPos)", /"artPos":\[[\d.]+,[\d.]+\]/.test(posPost), posPost.slice(0, 200));
+  const pos = (/"artPos":\[([\d.]+),([\d.]+)\]/.exec(posPost) || []).slice(1).map(Number);
+  ok("P dragging the drawing saves its new place, snapped to the 5 mm grid", pos.length === 2 && pos.every(v => Math.abs(v / 5 - Math.round(v / 5)) < 1e-9), posPost.slice(0, 200));
+  await p.waitForTimeout(800);
+  const hb = await p.evaluate(() => { const r = document.querySelector("#kui-plot-svg .kp-g-arthandle").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+  await p.mouse.move(hb.x, hb.y); await p.mouse.down(); await p.mouse.move(hb.x + 60, hb.y - 40, { steps: 6 });
+  const tip = await p.evaluate(() => { const t = document.querySelector("#kui .kp-dragtip"); return t && t.offsetParent ? t.textContent : ""; });
+  const hidden = await p.evaluate(() => getComputedStyle(document.querySelector("#kui-plot-svg .kp-g-art")).display === "none");
+  await p.mouse.up(); await p.waitForTimeout(600);
+  const sizePost = POSTS.filter(x => /\/designs\/spiro-a1b2$/.test(x.path)).map(x => x.body).pop() || "";
+  const sc = Number((/"artScale":([\d.]+)/.exec(sizePost) || [])[1]);
+  ok("P the corner handle resizes (artScale grows, the strokes hide while dragging, the size shows on the board)", sc > 50 && hidden && / mm \(\d+ %\)/.test(tip), { sc, hidden, tip });
   await p.evaluate(VM_ => { const v = eval(VM_); v.plotArtScale(100); v.plotArtScale.save(); v.plotArtCropR(0); v.plotArtCropR.save(); v.plotArtCentre(); }, VM);
   await p.waitForTimeout(1200);
 

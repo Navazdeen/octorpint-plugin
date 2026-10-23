@@ -566,16 +566,26 @@ window.KobraPlotBench = function (self, h) {
         if (!plan) { host.innerHTML = ""; return; }
         var o = [], W = plan.bounds[2], H = plan.bounds[3];
         o.push('<rect class="kp-g-plate" x="0" y="' + (-v.by).toFixed(3) + '" width="' + v.bx.toFixed(3) + '" height="' + v.by.toFixed(3) + '"/>');
+        function grid(w, h, cls) {                          // a 5 mm grid, every 10 mm stronger
+            var mi = [], ma = [];
+            for (var gx = GRID; gx < w - 1e-6; gx += GRID) (Math.round(gx / GRID) % 2 ? mi : ma).push("M" + gx.toFixed(2) + " 0V" + (-h).toFixed(2));
+            for (var gy = GRID; gy < h - 1e-6; gy += GRID) (Math.round(gy / GRID) % 2 ? mi : ma).push("M0 " + (-gy).toFixed(2) + "H" + w.toFixed(2));
+            return '<path class="kp-g-grid ' + cls + '" d="' + mi.join("") + '"/><path class="kp-g-grid major ' + cls + '" d="' + ma.join("") + '"/>';
+        }
+        if (!plan.art) o.push(grid(v.bx, v.by, ""));
         if (offPlate()) o.push('<rect class="kp-g-plateoff" x="0" y="' + (-pl[1]) + '" width="' + pl[0] + '" height="' + pl[1] + '"/>');
         if (plan.art) {                                  // pen art: the sheet, the file's shapes, one path per pen in its own colour
             o.push('<rect class="kp-g-sheet" x="0" y="' + (-pl[1]).toFixed(3) + '" width="' + pl[0].toFixed(3) + '" height="' + pl[1].toFixed(3) + '"/>');
+            o.push(grid(pl[0], pl[1], "paper"));
             o.push('<path class="kp-g-src" d="' + pathOf(plan.copper, true) + '"/>');
             o.push('<g id="kui-plot-artg">');
             plan.pens.forEach(function (pp) {
                 if (self.plotArtIso() && self.plotArtIso() !== pp.pen) return;
                 o.push('<path class="kp-g-pen kp-g-art" style="stroke:' + pp.color + '" d="' + pathOf(plan.strokes.filter(function (st) { return st.pen === pp.pen; }).map(function (st) { return st.pts; }), false) + '"/>');
             });
-            o.push('<rect class="kp-g-artbox" x="' + (MARGIN + plan.bounds[0]).toFixed(3) + '" y="' + (-(MARGIN + plan.bounds[3])).toFixed(3) + '" width="' + (plan.bounds[2] - plan.bounds[0]).toFixed(3) + '" height="' + (plan.bounds[3] - plan.bounds[1]).toFixed(3) + '"/></g>');
+            o.push('<rect class="kp-g-artbox" x="' + (MARGIN + plan.bounds[0]).toFixed(3) + '" y="' + (-(MARGIN + plan.bounds[3])).toFixed(3) + '" width="' + (plan.bounds[2] - plan.bounds[0]).toFixed(3) + '" height="' + (plan.bounds[3] - plan.bounds[1]).toFixed(3) + '"/>');
+            var hs = ru * 9;
+            o.push('<rect class="kp-g-arthandle" x="' + (MARGIN + plan.bounds[2] - hs / 2).toFixed(3) + '" y="' + (-(MARGIN + plan.bounds[3]) - hs / 2).toFixed(3) + '" width="' + hs.toFixed(3) + '" height="' + hs.toFixed(3) + '"/></g>');
         } else {
         o.push('<rect class="kp-g-board" x="' + MARGIN + '" y="' + (-(MARGIN + H)).toFixed(3) + '" width="' + W.toFixed(3) + '" height="' + H.toFixed(3) + '"/>');
         o.push('<path class="kp-g-cu" d="' + pathOf(plan.copper, true) + '"/>');
@@ -779,36 +789,62 @@ window.KobraPlotBench = function (self, h) {
     self.plotArtCropL = trim(0); self.plotArtCropT = trim(1); self.plotArtCropR = trim(2); self.plotArtCropB = trim(3);
     self.plotArtSizeText = ko.pureComputed(function () { var p = self.plotPlan(); return p && p.art ? mmText(p.size[0]) + " × " + mmText(p.size[1]) + " mm" : ""; });
     self.plotArtPlaced = ko.pureComputed(function () { return !!eff().artPos; });
+    self.plotArtDragText = ko.observable("");             // what a drag would set, shown on the board while dragging
     self.plotArtCentre = function () { saveDesignSettings({ artPos: null }).catch(function () {}); };
     self.plotArtCropReset = function () { saveDesignSettings({ artCrop: null }).catch(function () {}); };
-    // drag the drawing on the board to move it; saved as artPos (its lower-left corner on the plate) on release
+    // drag the drawing to move it, or its top-right handle to resize it; both snap to the plate's grid (Alt: no snap).
+    // While dragging only the drawing's frame moves (the strokes are hidden), one update per frame: thousands of
+    // strokes redrawn on every pointer move made it lag.
+    var GRID = 5;                                       // mm: the plate grid and the snap
+    self.plotGrid = GRID;
     (function () {
-        var drag = null;
+        var drag = null, raf = 0;
         function svgOf(e) { return e.target && e.target.closest ? e.target.closest("#kui-plot-svg") : null; }
+        function snap(v, free) { return free ? v : Math.round(v / GRID) * GRID; }
+        function r1(v) { return Math.round(v * 10) / 10; }
+        function paint() {
+            raf = 0;
+            var d = drag, g = document.getElementById("kui-plot-artg"); if (!d || !g) return;
+            var b = d.b, llx = MARGIN + b[0], lly = -(MARGIN + b[1]);
+            if (d.mode === "move") {
+                d.pos = [snap(b[0] + MARGIN + d.dx, d.free), snap(b[1] + MARGIN + d.dy, d.free)];
+                g.setAttribute("transform", "translate(" + (d.pos[0] - (b[0] + MARGIN)).toFixed(3) + " " + (-(d.pos[1] - (b[1] + MARGIN))).toFixed(3) + ")");
+            } else {
+                var W0 = b[2] - b[0], H0 = b[3] - b[1], k = ((W0 + d.dx) / W0 + (H0 + d.dy) / H0) / 2;
+                var w = Math.max(GRID, snap(W0 * k, d.free)), pct = Math.max(10, Math.min(100, d.pct * w / W0));
+                d.k = pct / d.pct; d.newPct = pct;
+                g.setAttribute("transform", "translate(" + llx.toFixed(3) + " " + lly.toFixed(3) + ") scale(" + d.k.toFixed(5) + ") translate(" + (-llx).toFixed(3) + " " + (-lly).toFixed(3) + ")");
+            }
+            self.plotArtDragText(d.mode === "move" ? "corner at X " + r1(d.pos[0]) + "  Y " + r1(d.pos[1]) + " mm" : mmText(W0 * d.k) + " × " + mmText(H0 * d.k) + " mm (" + Math.round(d.newPct) + " %)");
+        }
         document.addEventListener("pointerdown", function (e) {
             var svg = svgOf(e), plan = self.plotPlan();
             if (!svg || !plan || !plan.art || self.plotDrawingView() || e.button !== 0) return;
             var m = svg.getScreenCTM(); if (!m) return;
             var pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY; var u = pt.matrixTransform(m.inverse());
-            var x = u.x - MARGIN, y = -u.y - MARGIN, b = plan.bounds;
-            if (x < b[0] || x > b[2] || y < b[1] || y > b[3]) return;
-            drag = { x: e.clientX, y: e.clientY, k: m.a, b: b, id: e.pointerId, svg: svg, dx: 0, dy: 0 };
+            var x = u.x - MARGIN, y = -u.y - MARGIN, b = plan.bounds, handle = e.target.classList && e.target.classList.contains("kp-g-arthandle");
+            if (!handle && (x < b[0] || x > b[2] || y < b[1] || y > b[3])) return;
+            drag = { mode: handle ? "size" : "move", x: e.clientX, y: e.clientY, k: 1, px: m.a, b: b, id: e.pointerId, svg: svg, dx: 0, dy: 0,
+                     pct: Number(eff().artScale) || 100, free: e.altKey };
+            drag.newPct = drag.pct; drag.pos = [b[0] + MARGIN, b[1] + MARGIN];
+            svg.classList.add("kp-dragging");
             svg.setPointerCapture(e.pointerId); e.preventDefault();
         });
         document.addEventListener("pointermove", function (e) {
             if (!drag || e.pointerId !== drag.id) return;
-            drag.dx = (e.clientX - drag.x) / drag.k; drag.dy = -(e.clientY - drag.y) / drag.k;
-            var g = document.getElementById("kui-plot-artg");
-            if (g) g.setAttribute("transform", "translate(" + drag.dx.toFixed(3) + " " + (-drag.dy).toFixed(3) + ")");
+            drag.dx = (e.clientX - drag.x) / drag.px; drag.dy = -(e.clientY - drag.y) / drag.px; drag.free = e.altKey;
+            if (!raf) raf = requestAnimationFrame(paint);
         });
         function end(e) {
             if (!drag || e.pointerId !== drag.id) return;
+            if (raf) { cancelAnimationFrame(raf); raf = 0; paint(); }
             var d = drag; drag = null;
-            if (Math.abs(d.dx) < 0.2 && Math.abs(d.dy) < 0.2) return;
-            var r1 = function (v) { return Math.round(v * 10) / 10; };
-            saveDesignSettings({ artPos: [r1(d.b[0] + MARGIN + d.dx), r1(d.b[1] + MARGIN + d.dy)] }).catch(function () {
-                var g = document.getElementById("kui-plot-artg"); if (g) g.removeAttribute("transform");
-            });
+            d.svg.classList.remove("kp-dragging"); self.plotArtDragText("");
+            var back = function () { var g = document.getElementById("kui-plot-artg"); if (g) g.removeAttribute("transform"); };
+            var ch = d.mode === "move" ? (Math.abs(d.pos[0] - d.b[0] - MARGIN) < 0.05 && Math.abs(d.pos[1] - d.b[1] - MARGIN) < 0.05 ? null : { artPos: [r1(d.pos[0]), r1(d.pos[1])] })
+                : (Math.abs(d.newPct - d.pct) < 0.05 ? null : { artScale: r1(d.newPct), artPos: [r1(d.b[0] + MARGIN), r1(d.b[1] + MARGIN)] });
+            if (!ch) { back(); return; }
+            saveDesignSettings(ch).catch(back);           // the redrawn plan replaces the moved frame
         }
         document.addEventListener("pointerup", end);
         document.addEventListener("pointercancel", end);

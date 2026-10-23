@@ -858,6 +858,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
               </div>
             </div>
             <div class="kp-board" data-bind="css: 'kp-v-' + plotView() + (plotDrawingView() && plotHasMap() ? ' kp-drawing' : '')">
+              <span class="kp-dragtip num" data-bind="visible: plotArtDragText(), text: plotArtDragText()"></span>
               <svg class="kp-pcb" id="kui-plot-svg" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Preview of the copper, the pen strokes and the plate" data-bind="attr: { viewBox: plotVB() }">
                 <g id="kui-plot-g"></g>
                 <path class="kp-g-pen kp-g-drawn" id="kui-plot-drawn" data-bind="attr: { d: plotDrawnD() }, visible: plotDrawingView() && plotHasMap()"></path>
@@ -972,7 +973,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                   </div>
                   <div class="kp-acts"><button type="button" class="kb sm im-lift" id="kui-plot-artcentre" data-bind="enable: plotArtPlaced(), click: plotArtCentre"><i class="fa-solid fa-arrows-to-dot"></i>Centre on the plate</button>
                     <button type="button" class="kb sm" id="kui-plot-cropreset" data-bind="click: plotArtCropReset"><i class="fa-solid fa-rotate-left"></i>No crop</button></div>
-                  <p class="kp-hint">Drag the drawing on the board to move it.</p>
+                  <p class="kp-hint">Drag the drawing on the board to move it, or its corner handle to resize it. Both snap to the 5 mm grid; hold Alt for no snap.</p>
                 </div>
                 <div class="kp-asect"><h3><i class="fa-solid fa-palette" aria-hidden="true"></i>Pens</h3>
                   <div class="kp-map" data-bind="foreach: plotArtRows">
