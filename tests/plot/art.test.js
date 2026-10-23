@@ -176,3 +176,26 @@ test("build: a picture is traced into hatched shapes in its pens", () => {
     assert.deepEqual(plan.pens.map((p) => p.pen).sort(), ["blue", "red"]);
     assert.ok(plan.strokes.length > 20 && plan.copper.length >= 2);
 });
+
+test("build: crop keeps part of the file, scale shrinks it, position places its lower-left corner", () => {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="50mm" viewBox="0 0 100 50">
+      <path d="M0 10 L100 10" stroke="#e63946" fill="none"/><path d="M0 40 L100 40" stroke="#222" fill="none"/></svg>`;
+    const base = { pens: PENS, sheet: [186, 200], margin: 8, rotate: 0, fills: "outline" };
+    const full = B.build({ kind: "lines", svgText: svg }, base);
+    // keep the top half only (file y down: 0..25): the black line at y=40 is cropped away, red stays
+    const top = B.build({ kind: "lines", svgText: svg }, Object.assign({ crop: [0, 0, 1, 0.5] }, base));
+    assert.deepEqual(top.pens.map((p) => p.pen), ["red"]);
+    assert.ok(Math.abs((top.size[0] / top.size[1]) - 4) < 1e-6, "100 × 25 keeps its 4:1 shape");
+    // keep the left 40 %: the red line is cut at x = 40 of the file
+    const left = B.build({ kind: "lines", svgText: svg }, Object.assign({ crop: [0, 0, 0.4, 1] }, base));
+    const red = left.strokes.find((s) => s.pen === "red").pts, xs = red.map((p) => p[0]);
+    assert.ok(Math.abs(Math.max(...xs) - Math.min(...xs) - left.size[0]) < 1e-6, "the line spans the cropped width");
+    const half = B.build({ kind: "lines", svgText: svg }, Object.assign({ scale: 50 }, base));
+    assert.ok(Math.abs(half.size[0] - full.size[0] / 2) < 1e-6);
+    const at = B.build({ kind: "lines", svgText: svg }, Object.assign({ pos: [20, 30] }, base));
+    assert.ok(Math.abs(at.bounds[0] + 3 - 20) < 1e-6 && Math.abs(at.bounds[1] + 3 - 30) < 1e-6, "lower-left at (20, 30) on the plate");
+});
+test("build: a cropped picture traces only the kept part", () => {
+    const plan = B.build({ kind: "picture", image: card(100, 50) }, { pens: PENS, sheet: [186, 200], margin: 8, minShape: 1.5, crop: [0, 0, 0.5, 1] });
+    assert.deepEqual(plan.pens.map((p) => p.pen), ["red"], "the blue block is right of the cut");
+});

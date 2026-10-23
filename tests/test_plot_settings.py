@@ -12,7 +12,7 @@ SPEC_DEFAULTS = {  # spec §2.3
     # pen art (spec 2026-10-23-pen-art §2)
     "pens": [{"id": "black", "name": "Black", "color": "#1c1c1f", "tip": 0.4, "on": True}],
     "artStyle": "hatch", "artMinShape": 1.5, "artDark": 0.6, "artLight": 3.2, "artFills": "outline", "artMargin": 8,
-    "artPenMap": {},
+    "artPenMap": {}, "artCrop": [0, 0, 1, 1], "artScale": 100, "artPos": None,
 }
 
 # spec §2.3 ranges (overlap, holeMin, plate and pen life have none in the spec: ours, see PLOT_LIMITS)
@@ -32,7 +32,7 @@ def test_spec_ranges_are_the_limits():
     assert PLOT_LIMITS["fill"]["choices"] == ["hatch", "rings"]
 
 
-@pytest.mark.parametrize("key", sorted(k for k, v in PLOT_LIMITS.items() if "min" in v and k not in ("penOffset", "plate")))
+@pytest.mark.parametrize("key", sorted(k for k, v in PLOT_LIMITS.items() if "min" in v and k not in ("penOffset", "plate", "artPos")))
 def test_each_range_refused_just_outside(key):
     lo, hi = PLOT_LIMITS[key]["min"], PLOT_LIMITS[key]["max"]
     eps = 1 if PLOT_LIMITS[key].get("integer") else 0.001
@@ -97,5 +97,15 @@ def test_art_settings_and_overrides():
     assert plot_overrides_validate({"artStyle": "cross", "artPenMap": {"#2a9d8f": "green"}}) == {"artStyle": "cross", "artPenMap": {"#2a9d8f": "green"}}
     for bad in ({"artStyle": "solid"}, {"artMinShape": 9}, {"artPenMap": {"teal": "green"}}, {"artPenMap": {"#2a9d8f": ""}},
                 {"artFills": "fill"}, {"artMargin": -1}):
+        with pytest.raises(ValueError):
+            plot_overrides_validate(bad)
+
+
+def test_art_crop_scale_and_position():
+    ok = {"artCrop": [0.1, 0, 0.9, 0.5], "artScale": 50, "artPos": [20, 30]}
+    assert plot_overrides_validate(ok) == ok
+    assert plot_overrides_validate({"artPos": None}) == {"artPos": None}
+    for bad in ({"artCrop": [0.5, 0, 0.5, 1]}, {"artCrop": [0, 0, 1]}, {"artCrop": [-0.1, 0, 1, 1]}, {"artCrop": [0, 0.8, 1, 0.6]},
+                {"artScale": 5}, {"artScale": 101}, {"artPos": [400, 0]}):
         with pytest.raises(ValueError):
             plot_overrides_validate(bad)

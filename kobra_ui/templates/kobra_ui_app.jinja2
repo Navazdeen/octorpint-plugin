@@ -962,6 +962,18 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                   </span></div>
                   <!-- /ko -->
                 </div>
+                <div class="kp-asect" id="kui-plot-artsize"><h3><i class="fa-solid fa-crop-simple" aria-hidden="true"></i>Size and crop <span class="num kp-asize" data-bind="text: plotArtSizeText()"></span></h3>
+                  <label class="kp-range"><span>Size, % of the plate <b class="num" data-bind="text: Math.round(plotArtScale()) + ' %'"></b></span><input type="range" id="kui-plot-artscale" min="10" max="100" step="1" data-bind="value: plotArtScale, valueUpdate: 'input', event: { change: plotArtScale.save }"></label>
+                  <div class="kp-crops">
+                    <label class="kp-range"><span>Crop left <b class="num" data-bind="text: plotArtCropL() + ' %'"></b></span><input type="range" id="kui-plot-cropl" min="0" max="45" step="1" data-bind="value: plotArtCropL, valueUpdate: 'input', event: { change: plotArtCropL.save }"></label>
+                    <label class="kp-range"><span>Crop right <b class="num" data-bind="text: plotArtCropR() + ' %'"></b></span><input type="range" id="kui-plot-cropr" min="0" max="45" step="1" data-bind="value: plotArtCropR, valueUpdate: 'input', event: { change: plotArtCropR.save }"></label>
+                    <label class="kp-range"><span>Crop top <b class="num" data-bind="text: plotArtCropT() + ' %'"></b></span><input type="range" id="kui-plot-cropt" min="0" max="45" step="1" data-bind="value: plotArtCropT, valueUpdate: 'input', event: { change: plotArtCropT.save }"></label>
+                    <label class="kp-range"><span>Crop bottom <b class="num" data-bind="text: plotArtCropB() + ' %'"></b></span><input type="range" id="kui-plot-cropb" min="0" max="45" step="1" data-bind="value: plotArtCropB, valueUpdate: 'input', event: { change: plotArtCropB.save }"></label>
+                  </div>
+                  <div class="kp-acts"><button type="button" class="kb sm im-lift" id="kui-plot-artcentre" data-bind="enable: plotArtPlaced(), click: plotArtCentre"><i class="fa-solid fa-arrows-to-dot"></i>Centre on the plate</button>
+                    <button type="button" class="kb sm" id="kui-plot-cropreset" data-bind="click: plotArtCropReset"><i class="fa-solid fa-rotate-left"></i>No crop</button></div>
+                  <p class="kp-hint">Drag the drawing on the board to move it.</p>
+                </div>
                 <div class="kp-asect"><h3><i class="fa-solid fa-palette" aria-hidden="true"></i>Pens</h3>
                   <div class="kp-map" data-bind="foreach: plotArtRows">
                     <div class="kp-mrow" data-bind="css: { far: far }">
@@ -1010,6 +1022,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                         <button type="button" data-bind="attr: { 'data-size': String($data), 'aria-pressed': $root.plotJogSize() === $data ? 'true' : 'false' }, click: function () { $root.plotJogSize($data) }, text: String($data)"></button></span>mm</div>
                       <div class="kp-readout"><span>nozzle X <b data-bind="text: plotNozX()"></b></span> <span>Y <b data-bind="text: plotNozY()"></b></span></div>
                       <button type="button" class="kb sm" id="kui-plot-centre" data-bind="enable: plotCanJog(), click: plotGoCentre, attr: { title: 'Moves the nozzle to X ' + plotCentreCorner()[0] + ' Y ' + plotCentreCorner()[1] + ': put the plate’s corner there' }"><i class="fa-solid fa-arrows-to-dot"></i>Centre the plate</button>
+                      <p class="kp-fit" id="kui-plot-markfit" data-bind="visible: !!plotMarkFit(), css: { ok: plotMarkFit() && plotMarkFit().ok }"><i aria-hidden="true" data-bind="css: plotMarkFit() && plotMarkFit().ok ? 'fa-solid fa-circle-check' : 'fa-solid fa-triangle-exclamation'"></i><span data-bind="text: plotMarkFit() ? plotMarkFit().text : ''"></span></p>
                       <button type="button" class="kb accent" id="kui-plot-setorigin" data-bind="enable: plotCanJog(), click: plotSetOrigin"><i class="fa-solid fa-crosshairs" data-bind="css: { 'fa-beat': plotStep() === 2 }"></i>Set corner</button>
                     </div>
                   </div>
@@ -1111,9 +1124,9 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                   <h3><i class="fa-solid fa-box-open" aria-hidden="true"></i>Pen box (pen art)</h3>
                   <div class="kp-pens" data-bind="foreach: plotPens">
                     <div class="kp-prow" data-bind="css: { out: !on }">
-                      <input type="color" data-bind="value: color, event: { change: function (d, e) { $root.plotPenEdit(d, 'color', e) } }, attr: { 'aria-label': name + ' colour' }">
-                      <input class="kp-inp kp-pname" maxlength="32" data-bind="value: name, event: { change: function (d, e) { $root.plotPenEdit(d, 'name', e) } }, attr: { 'aria-label': 'Pen name' }">
-                      <select data-bind="value: String(tip), event: { change: function (d, e) { $root.plotPenEdit(d, 'tip', e) } }, attr: { 'aria-label': name + ' tip' }"><option value="0.1">0.1</option><option value="0.2">0.2</option><option value="0.3">0.3</option><option value="0.4">0.4</option><option value="0.5">0.5</option><option value="0.7">0.7</option><option value="1">1.0</option></select>
+                      <label class="kp-pcol" data-bind="style: { background: color }"><input type="color" data-bind="value: color, event: { change: function (d, e) { $root.plotPenEdit(d, 'color', e) } }, attr: { 'aria-label': name + ' colour' }"></label>
+                      <input class="kp-ptxt" maxlength="32" data-bind="value: name, event: { change: function (d, e) { $root.plotPenEdit(d, 'name', e) } }, attr: { 'aria-label': 'Pen name' }">
+                      <select class="kp-psel" data-bind="value: String(tip), event: { change: function (d, e) { $root.plotPenEdit(d, 'tip', e) } }, attr: { 'aria-label': name + ' tip' }"><option value="0.1">0.1</option><option value="0.2">0.2</option><option value="0.3">0.3</option><option value="0.4">0.4</option><option value="0.5">0.5</option><option value="0.7">0.7</option><option value="1">1.0</option></select>
                       <label class="kp-on"><input type="checkbox" data-bind="checked: on, event: { change: function (d, e) { $root.plotPenEdit(d, 'on', e) } }">In the box</label>
                       <button type="button" class="kb sm kp-icon" aria-label="Move up" data-bind="click: function (d) { $root.plotPenMove(d, -1) }"><i class="fa-solid fa-chevron-up"></i></button>
                       <button type="button" class="kb sm kp-icon im-shake" aria-label="Remove pen" data-bind="click: $root.plotPenDel"><i class="fa-regular fa-trash-can"></i></button>
@@ -1613,7 +1626,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
   <div class="kmodalwrap" id="kui-plot-up" data-bind="visible: !!plotUp()" role="dialog" aria-modal="true" aria-labelledby="kui-plot-up-h">
     <div class="kmodal kp-up" data-bind="with: plotUp">
       <button type="button" class="iconbtn sm kclose kp-icon" aria-label="Close" data-bind="click: $root.plotUpCancel"><i class="fa-solid fa-xmark"></i></button>
-      <h2 id="kui-plot-up-h"><i class="fa-solid fa-file-zipper"></i><span data-bind="text: 'Add ' + title"></span></h2>
+      <h2 id="kui-plot-up-h"><i data-bind="css: kind === 'art-lines' ? 'fa-solid fa-bezier-curve' : kind === 'art-traced' ? 'fa-regular fa-image' : 'fa-solid fa-file-zipper'"></i><span data-bind="text: 'Add ' + title"></span></h2>
       <p class="kp-upsum num" data-bind="text: summary"></p>
       <div class="kp-choices" role="radiogroup" aria-label="Where it goes">
         <!-- ko if: match -->

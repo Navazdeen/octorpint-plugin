@@ -248,7 +248,8 @@ window.KobraPlotBench = function (self, h) {
     function reachEdge(origin, touchZ) {
         var plan = self.plotPlan(), off = penOffset(), L = limits(), s = eff();
         if (!plan || !origin || !off) return "";
-        var x0 = origin[0] + MARGIN - off[0], y0 = origin[1] + MARGIN - off[1], x1 = x0 + plan.bounds[2], y1 = y0 + plan.bounds[3];
+        var bx = origin[0] + MARGIN - off[0], by = origin[1] + MARGIN - off[1], b = plan.bounds;
+        var x0 = bx + b[0], y0 = by + b[1], x1 = bx + b[2], y1 = by + b[3];      // pen art doesn't start at the corner
         if (x0 < L.x[0] - 1e-9) return "x-min";
         if (x1 > L.x[1] + 1e-9) return "x-max";
         if (y0 < L.y[0] - 1e-9) return "y-min";
@@ -456,6 +457,29 @@ window.KobraPlotBench = function (self, h) {
     self.plotNozX = ko.pureComputed(function () { return f1(nozzle()[0]); });
     self.plotNozY = ko.pureComputed(function () { return f1(nozzle()[1]); });
     // the corner is where the nozzle tip points (no pen needed yet): bed coordinates, the same ones the pen is sent to
+    // live, while jogging to the corner: would the drawing fit if the corner were marked here?
+    self.plotMarkFit = ko.pureComputed(function () {
+        var plan = self.plotPlan(), off = penOffset(), L = limits();
+        if (!plan || !homed()) return null;
+        if (!off) return { ok: false, text: "Calibrate the pen offset (settings, Pen) to check the reach from here." };
+        var n = nozzle(), b = plan.bounds, bx = n[0] + MARGIN - off[0], by = n[1] + MARGIN - off[1];
+        var over = { left: L.x[0] - (bx + b[0]), right: (bx + b[2]) - L.x[1], front: L.y[0] - (by + b[1]), back: (by + b[3]) - L.y[1] };
+        var w = b[2] - b[0], h = b[3] - b[1], rw = L.x[1] - L.x[0], rh = L.y[1] - L.y[0];
+        if (w > rw + 1e-6 || h > rh + 1e-6) {
+            return { ok: false, text: "The drawing is " + mmText(w) + " × " + mmText(h) + " mm; the pen reaches " + mmText(rw) + " × " + mmText(rh) +
+                     " mm. Scale it down" + (plan.art ? " (Size and crop)." : ".") };
+        }
+        var moves = [];
+        if (over.right > 1e-6) moves.push("left " + mmText(over.right));
+        if (over.left > 1e-6) moves.push("right " + mmText(over.left));
+        if (over.back > 1e-6) moves.push("to the front " + mmText(over.back));
+        if (over.front > 1e-6) moves.push("to the back " + mmText(over.front));
+        if (!moves.length) {
+            var spare = Math.min(-over.left, -over.right, -over.front, -over.back);
+            return { ok: true, text: "Fits from here, with " + mmText(Math.max(0, spare)) + " mm to spare at the tightest edge." };
+        }
+        return { ok: false, text: "From here the drawing would run out of reach. Move the corner " + moves.join(" and ") + " mm, or scale it down." };
+    });
     self.plotSetOrigin = function () {
         if (!homed()) return;
         var n = nozzle(), o = [Math.round(n[0] * 1000) / 1000, Math.round(n[1] * 1000) / 1000];
@@ -500,6 +524,7 @@ window.KobraPlotBench = function (self, h) {
     // padded for the labels and the legend; a board that doesn't fit the plate also shows the real plate, in warning colour
     var view = ko.pureComputed(function () {
         var plan = self.plotPlan(), pl = plate(), W = plan ? plan.bounds[2] : 52, H = plan ? plan.bounds[3] : 38;
+        if (plan && plan.art) { W = pl[0] - 2 * MARGIN; H = pl[1] - 2 * MARGIN; }      // pen art: the plate is the sheet
         var bx = W + 2 * MARGIN, by = H + 2 * MARGIN, R = Math.max(bx, by) / 58, ru = R / 9;          // ru: one reference unit in mm
         var box = [-26 * ru, -64 * ru, bx + 26 * ru, by + 40 * ru];
         if (offPlate()) box = [Math.min(box[0], -4 * ru), box[1], Math.max(box[2], pl[0] + 26 * ru), Math.max(box[3], pl[1] + 40 * ru)];
@@ -543,12 +568,14 @@ window.KobraPlotBench = function (self, h) {
         o.push('<rect class="kp-g-plate" x="0" y="' + (-v.by).toFixed(3) + '" width="' + v.bx.toFixed(3) + '" height="' + v.by.toFixed(3) + '"/>');
         if (offPlate()) o.push('<rect class="kp-g-plateoff" x="0" y="' + (-pl[1]) + '" width="' + pl[0] + '" height="' + pl[1] + '"/>');
         if (plan.art) {                                  // pen art: the sheet, the file's shapes, one path per pen in its own colour
-            o.push('<rect class="kp-g-sheet" x="' + MARGIN + '" y="' + (-(MARGIN + pl[1] - 2 * MARGIN)).toFixed(3) + '" width="' + (pl[0] - 2 * MARGIN).toFixed(3) + '" height="' + (pl[1] - 2 * MARGIN).toFixed(3) + '"/>');
+            o.push('<rect class="kp-g-sheet" x="0" y="' + (-pl[1]).toFixed(3) + '" width="' + pl[0].toFixed(3) + '" height="' + pl[1].toFixed(3) + '"/>');
             o.push('<path class="kp-g-src" d="' + pathOf(plan.copper, true) + '"/>');
+            o.push('<g id="kui-plot-artg">');
             plan.pens.forEach(function (pp) {
                 if (self.plotArtIso() && self.plotArtIso() !== pp.pen) return;
                 o.push('<path class="kp-g-pen kp-g-art" style="stroke:' + pp.color + '" d="' + pathOf(plan.strokes.filter(function (st) { return st.pen === pp.pen; }).map(function (st) { return st.pts; }), false) + '"/>');
             });
+            o.push('<rect class="kp-g-artbox" x="' + (MARGIN + plan.bounds[0]).toFixed(3) + '" y="' + (-(MARGIN + plan.bounds[3])).toFixed(3) + '" width="' + (plan.bounds[2] - plan.bounds[0]).toFixed(3) + '" height="' + (plan.bounds[3] - plan.bounds[1]).toFixed(3) + '"/></g>');
         } else {
         o.push('<rect class="kp-g-board" x="' + MARGIN + '" y="' + (-(MARGIN + H)).toFixed(3) + '" width="' + W.toFixed(3) + '" height="' + H.toFixed(3) + '"/>');
         o.push('<path class="kp-g-cu" d="' + pathOf(plan.copper, true) + '"/>');
@@ -737,6 +764,55 @@ window.KobraPlotBench = function (self, h) {
         map[row.color] = v; self.plotArtSet("artPenMap", map);
     };
     self.plotArtFar = ko.pureComputed(function () { return self.plotArtRows().filter(function (r) { return r.far; }); });
+
+    // size and crop (spec 2026-10-23-pen-art §2, added after the first test): % of the fitted size, trims per side in %
+    self.plotArtScale = slider("artScale", 100);
+    function trim(i) {
+        var o = ko.observable(0);
+        ko.computed(function () { var c = eff().artCrop || [0, 0, 1, 1]; o(Math.round((i < 2 ? c[i] : 1 - c[i]) * 100)); });
+        o.save = function () {
+            var c = (eff().artCrop || [0, 0, 1, 1]).slice(), v = Math.max(0, Math.min(45, Number(o()) || 0)) / 100;
+            c[i] = i < 2 ? v : 1 - v; self.plotArtSet("artCrop", c);
+        };
+        return o;
+    }
+    self.plotArtCropL = trim(0); self.plotArtCropT = trim(1); self.plotArtCropR = trim(2); self.plotArtCropB = trim(3);
+    self.plotArtSizeText = ko.pureComputed(function () { var p = self.plotPlan(); return p && p.art ? mmText(p.size[0]) + " × " + mmText(p.size[1]) + " mm" : ""; });
+    self.plotArtPlaced = ko.pureComputed(function () { return !!eff().artPos; });
+    self.plotArtCentre = function () { saveDesignSettings({ artPos: null }).catch(function () {}); };
+    self.plotArtCropReset = function () { saveDesignSettings({ artCrop: null }).catch(function () {}); };
+    // drag the drawing on the board to move it; saved as artPos (its lower-left corner on the plate) on release
+    (function () {
+        var drag = null;
+        function svgOf(e) { return e.target && e.target.closest ? e.target.closest("#kui-plot-svg") : null; }
+        document.addEventListener("pointerdown", function (e) {
+            var svg = svgOf(e), plan = self.plotPlan();
+            if (!svg || !plan || !plan.art || self.plotDrawingView() || e.button !== 0) return;
+            var m = svg.getScreenCTM(); if (!m) return;
+            var pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY; var u = pt.matrixTransform(m.inverse());
+            var x = u.x - MARGIN, y = -u.y - MARGIN, b = plan.bounds;
+            if (x < b[0] || x > b[2] || y < b[1] || y > b[3]) return;
+            drag = { x: e.clientX, y: e.clientY, k: m.a, b: b, id: e.pointerId, svg: svg, dx: 0, dy: 0 };
+            svg.setPointerCapture(e.pointerId); e.preventDefault();
+        });
+        document.addEventListener("pointermove", function (e) {
+            if (!drag || e.pointerId !== drag.id) return;
+            drag.dx = (e.clientX - drag.x) / drag.k; drag.dy = -(e.clientY - drag.y) / drag.k;
+            var g = document.getElementById("kui-plot-artg");
+            if (g) g.setAttribute("transform", "translate(" + drag.dx.toFixed(3) + " " + (-drag.dy).toFixed(3) + ")");
+        });
+        function end(e) {
+            if (!drag || e.pointerId !== drag.id) return;
+            var d = drag; drag = null;
+            if (Math.abs(d.dx) < 0.2 && Math.abs(d.dy) < 0.2) return;
+            var r1 = function (v) { return Math.round(v * 10) / 10; };
+            saveDesignSettings({ artPos: [r1(d.b[0] + MARGIN + d.dx), r1(d.b[1] + MARGIN + d.dy)] }).catch(function () {
+                var g = document.getElementById("kui-plot-artg"); if (g) g.removeAttribute("transform");
+            });
+        }
+        document.addEventListener("pointerup", end);
+        document.addEventListener("pointercancel", end);
+    })();
 
     // the pen box: global, edited in the settings drawer
     self.plotPens = ko.pureComputed(function () { return (globalS().pens || []).map(function (p) { return Object.assign({}, p); }); });

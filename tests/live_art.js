@@ -86,6 +86,28 @@ function summary(d) { return { id: d.id, name: d.name, original: d.original, siz
   ok("A line SVG: Lines step offers the fills choice, no line style; no Top/Bottom layer switch", L.fills && !L.style && !L.layerSeg, L);
   await p.screenshot({ path: "/home/navaz/kobra-printer/shots/art-lines.png" });
 
+  /* ---- placing: live reach check from the nozzle, size, crop, drag ---- */
+  const fitFar = await p.evaluate(VM_ => { const v = eval(VM_); return v.plotMarkFit(); }, VM);
+  await ak({ toolhead: { homed_axes: "xyz", position: [150, 150, 5.4, 0] }, gcode_move: { gcode_position: [150, 150, 5.4, 0] } });
+  const fitOut = await p.evaluate(VM_ => eval(VM_).plotMarkFit(), VM);
+  await ak({ toolhead: { homed_axes: "xyz", position: [60, 60, 5.4, 0] }, gcode_move: { gcode_position: [60, 60, 5.4, 0] } });
+  ok("P mark-corner check: names the edge and the move when the drawing would run out of reach", !!fitOut && !fitOut.ok && /Move the corner (left|to the front)/.test(fitOut.text), { fitFar, fitOut });
+  const size0 = await p.evaluate(VM_ => eval(VM_).plotPlan().size, VM);
+  await p.evaluate(VM_ => { const v = eval(VM_); v.plotArtScale(50); v.plotArtScale.save(); }, VM);
+  await p.waitForFunction(([VM_, w]) => { const pl = eval(VM_).plotPlan(); return pl && Math.abs(pl.size[0] - w / 2) < 0.5; }, [VM, size0[0]], { timeout: 10000 }).catch(() => {});
+  const size1 = await p.evaluate(VM_ => eval(VM_).plotPlan().size, VM);
+  ok("P size 50 % halves the drawing", Math.abs(size1[0] - size0[0] / 2) < 0.5, { size0, size1 });
+  await p.evaluate(VM_ => { const v = eval(VM_); v.plotArtCropR(40); v.plotArtCropR.save(); }, VM);
+  await p.waitForTimeout(800);
+  const cropPost = POSTS.filter(x => /\/designs\/spiro-a1b2$/.test(x.path)).map(x => x.body).pop() || "";
+  ok("P crop right 40 % saves artCrop [0, 0, 0.6, 1]", /"artCrop":\[0,0,0\.6,1\]/.test(cropPost), cropPost.slice(0, 160));
+  const bx = await p.evaluate(() => { const r = document.querySelector("#kui-plot-svg .kp-g-artbox").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+  await p.mouse.move(bx.x, bx.y); await p.mouse.down(); await p.mouse.move(bx.x + 40, bx.y - 30, { steps: 5 }); await p.mouse.up(); await p.waitForTimeout(600);
+  const posPost = POSTS.filter(x => /\/designs\/spiro-a1b2$/.test(x.path)).map(x => x.body).pop() || "";
+  ok("P dragging the drawing saves its new place (artPos)", /"artPos":\[[\d.]+,[\d.]+\]/.test(posPost), posPost.slice(0, 200));
+  await p.evaluate(VM_ => { const v = eval(VM_); v.plotArtScale(100); v.plotArtScale.save(); v.plotArtCropR(0); v.plotArtCropR.save(); v.plotArtCentre(); }, VM);
+  await p.waitForTimeout(1200);
+
   /* ---- draw: pen 1 file, swap card, pen 2 file ---- */
   await p.evaluate(VM_ => { const v = eval(VM_); v.plotOrigin([30, 30]); v.plotTouchZ(5.4); v.plotProbe({ skipped: true }); v.plotFramed(true); }, VM);
   const block = await p.evaluate(VM_ => eval(VM_).plotBlock(), VM);

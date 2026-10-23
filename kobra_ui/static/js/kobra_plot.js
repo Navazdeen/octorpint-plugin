@@ -269,7 +269,8 @@ window.KobraPlot = function (self, h) {
     self.plotArtOpts = function (s, input) {
         var sheet = self.plotPlateFor ? self.plotPlateFor(s) : [186, 200];
         return { pens: s.pens || [], style: s.artStyle, minShape: s.artMinShape, dark: s.artDark, light: s.artLight, fills: s.artFills,
-                 margin: s.artMargin, sheet: sheet, rotate: Number(s.rotate) || 0, penMap: s.artPenMap || {} };
+                 margin: s.artMargin, sheet: sheet, rotate: Number(s.rotate) || 0, penMap: s.artPenMap || {},
+                 crop: s.artCrop || [0, 0, 1, 1], scale: s.artScale || 100, pos: s.artPos || null };
     };
     function artPreview(input, design) {
         var s = Object.assign({}, (self.plotSettings() || {}).settings || {}, (design && design.settings) || {});

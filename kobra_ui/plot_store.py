@@ -341,7 +341,7 @@ PLOT_DEFAULTS = {
     # pen art (spec 2026-10-23-pen-art §2): the pen box and the Lines step's defaults
     "pens": [{"id": "black", "name": "Black", "color": "#1c1c1f", "tip": 0.4, "on": True}],
     "artStyle": "hatch", "artMinShape": 1.5, "artDark": 0.6, "artLight": 3.2, "artFills": "outline", "artMargin": 8,
-    "artPenMap": {},
+    "artPenMap": {}, "artCrop": [0, 0, 1, 1], "artScale": 100, "artPos": None,    # crop: fractions [left, top, right, bottom]
 }
 PENS_MAX = 16
 _PEN_ID = re.compile(r"^[a-z0-9_-]{1,24}\Z")
@@ -359,11 +359,12 @@ PLOT_LIMITS = {
     "penUsedM": {"min": 0, "max": 100000}, "penLifeM": {"min": 1, "max": 10000},
     "pens": {"pens": True}, "artStyle": {"choices": ["hatch", "cross", "outline"]}, "artMinShape": {"min": 0.5, "max": 4},
     "artDark": {"min": 0.1, "max": 2}, "artLight": {"min": 1.2, "max": 5}, "artFills": {"choices": ["outline", "hatch", "skip"]},
-    "artMargin": {"min": 0, "max": 30}, "artPenMap": {"penmap": True},
+    "artMargin": {"min": 0, "max": 30}, "artPenMap": {"penmap": True}, "artCrop": {"crop": True},
+    "artScale": {"min": 10, "max": 100}, "artPos": {"min": -50, "max": 260, "pair": True, "nullable": True},
 }
 # what a design may override (fill and placement); rotate and origin exist only as overrides
 OVERRIDE_KEYS = ("passes", "fill", "holeMin", "plate", "mirror", "rotate", "origin",
-                 "artStyle", "artMinShape", "artDark", "artLight", "artFills", "artMargin", "artPenMap")
+                 "artStyle", "artMinShape", "artDark", "artLight", "artFills", "artMargin", "artPenMap", "artCrop", "artScale", "artPos")
 _OVERRIDE_LIMITS = dict(PLOT_LIMITS, rotate={"choices": [0, 90, 180, 270]},
                         origin={"min": -20, "max": 260, "pair": True})
 
@@ -416,6 +417,13 @@ def _check(key, v, lim):
         return _pens(v)
     if lim.get("penmap"):
         return _penmap(v)
+    if lim.get("crop"):
+        if not isinstance(v, (list, tuple)) or len(v) != 4:
+            raise ValueError("artCrop is [left, top, right, bottom], fractions of the picture.")
+        c = [_num(key, x, {"min": 0, "max": 1}) for x in v]
+        if c[2] - c[0] < 0.05 or c[3] - c[1] < 0.05:
+            raise ValueError("artCrop must keep at least 5 % of the picture each way.")
+        return c
     if "choices" in lim:
         if isinstance(v, bool) or v not in lim["choices"]:
             raise ValueError("%s must be one of %s." % (key, ", ".join(str(c) for c in lim["choices"])))
