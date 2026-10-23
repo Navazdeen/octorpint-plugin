@@ -26,6 +26,7 @@ test("status pill: printing, paused, filament change, no layers", () => {
     assert.deepEqual(U.pillText({ paused: true, layer: 140, total: 240 }), { text: "Paused at layer 140", kind: "warn" });
     assert.deepEqual(U.pillText({ paused: true, m600: true, layer: 140, total: 240 }), { text: "Filament change at layer 140", kind: "warn" });
     assert.deepEqual(U.pillText({ paused: true, layer: 0, total: 0 }), { text: "Paused", kind: "warn" });
+    assert.deepEqual(U.pillText({ starting: true, layer: 0, total: 205 }), { text: "Starting: heating and probing", kind: "run" });
 });
 
 test("scale covers values and target, with a minimum span", () => {

@@ -105,6 +105,14 @@ const box = (p, sel) => p.evaluate(s => { const e = document.querySelector(s); i
   BLOCKED.length = 0;
   await p.evaluate(() => document.querySelector('#kui .kc-job #kui-layers > button[data-layer="150"]').click()); await p.waitForTimeout(500);
   ok("H13 clicking layer 150 on the track asks for SET_PAUSE_AT_LAYER (intercepted)", BLOCKED.some(x => /SET_PAUSE_AT_LAYER LAYER=150/.test(x)), BLOCKED);
+  // until Klipper answers (it may be busy with START_PRINT for minutes) the request shows as waiting, on the row and the track
+  const pend = await p.evaluate(() => ({ armed: document.querySelector("#kui .hjob .armed").innerText.trim(), cls: document.querySelector('#kui-layers > button[data-layer="150"]').className }));
+  ok("H13b the request shows at once as waiting for Klipper", /^Pause at layer 150, waiting for Klipper/.test(pend.armed) && /\bpause\b/.test(pend.cls) && /\bpending\b/.test(pend.cls), pend);
+  const runId = (BLOCKED.map(x => /"id":"([^"]+)"/.exec(x)).filter(Boolean)[0] || [])[1];
+  await p.evaluate(id => ko.dataFor(document.getElementById("kui")).onDataUpdaterPluginMessage("kobra_ui", { run: { id: id, ok: true } }), runId);
+  await p.waitForTimeout(300);
+  const done = await p.evaluate(() => ({ armed: document.querySelector("#kui .hjob .armed").innerText.trim(), cls: document.querySelector('#kui-layers > button[data-layer="150"]').className }));
+  ok("H13c once Klipper has run it the waiting state goes (the synthetic Klipper state has nothing armed)", done.armed === "No pause armed" && !/pending/.test(done.cls), done);
   await p.click("#kui .hj-later summary"); await p.waitForTimeout(300);
   const later = await p.evaluate(() => ({ open: document.querySelector("#kui details.hj-later").open, input: !!document.querySelector("#kui details.hj-later .layerbox input").offsetParent, m600: !!document.querySelector('#kui details.hj-later .seg button:nth-child(2)').offsetParent }));
   ok("H14 'Pause later' opens to the layer box, Next layer and Pause / M600", later.open && later.input && later.m600, later);
@@ -121,6 +129,11 @@ const box = (p, sel) => p.evaluate(s => { const e = document.querySelector(s); i
   ok("H32 dense track: layer 112 and the armed layer 150 sit at 112/240 and 150/240 of the track", marks.dense && Math.abs(marks.now - 111.5 / 240) < 0.01 && Math.abs(marks.m600 - 149.5 / 240) < 0.01 && /m600/.test(marks.m600cls), marks);
   ok("H33 arming a filament change and a past pause keep the Print job card the same height", h0 === h1 && /Filament change at layer 150/.test(marks.armed), { h0, h1, armed: marks.armed });
   await p.screenshot({ path: SHOT + "1600-armed.png" });
+  // a tracked file before its first layer: START_PRINT's probing moves Z, which must not read as a layer
+  const early = await p.evaluate(() => { const v = ko.dataFor(document.getElementById("kui"));
+    v._synth.ak.call(v, { delta: { print_stats: { info: { current_layer: null, total_layer: null } }, gcode_move: { gcode_position: [71, 137, 3.0, 100] } } });
+    const n = v.layerCurrent(); v._synth.ak.call(v, { delta: { print_stats: { info: { current_layer: 112, total_layer: 240 } } } }); return n; });
+  ok("H34 during START_PRINT (no layer yet) the current layer is 0, not one read from the probing height", early === 0, early);
   // temperatures: range tabs
   const t1 = TEMPS.length;
   await p.click("#kui-tr-1h"); await p.waitForTimeout(800);

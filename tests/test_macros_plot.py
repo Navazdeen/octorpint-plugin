@@ -151,12 +151,17 @@ def test_wrappers_rename_what_they_wrap():
 
 
 def test_other_macros_unchanged():
-    changed = {"PAUSE", "RESUME", "CANCEL_PRINT", "Z_ENDSTOP_HIT"}
+    changed = {"PAUSE", "RESUME", "CANCEL_PRINT", "Z_ENDSTOP_HIT",
+               # 2026-10-23: idle purges moved from the X0 Y0 tower to a front-edge line (_GOTO_PURGE, _FRONT_PURGE)
+               "LOAD_FILAMENT", "UNLOAD_FILAMENT", "PURGE_FILAMENT"}
+    removed = {"_GOTO_TOWER"}
     for name, mac in OLD.items():
-        if name not in changed and name != "_PRINTER_SETTINGS":
+        if name not in changed | removed and name != "_PRINTER_SETTINGS":
             assert NEW[name]["gcode"] == mac["gcode"], name
-    assert {k: v for k, v in NEW["_PRINTER_SETTINGS"]["vars"].items() if k in OLD["_PRINTER_SETTINGS"]["vars"]} \
-        == OLD["_PRINTER_SETTINGS"]["vars"]
+    assert not removed & set(NEW)
+    gone = {"tower_x", "tower_y", "tower_z"}
+    old_vars = {k: v for k, v in OLD["_PRINTER_SETTINGS"]["vars"].items() if k not in gone}
+    assert {k: v for k, v in NEW["_PRINTER_SETTINGS"]["vars"].items() if k in old_vars} == old_vars
 
 
 # --- G28 and heater guards ---------------------------------------------------------------------
@@ -235,9 +240,9 @@ def test_macros_that_home_or_heat_refused_when_pen_mounted():
         assert refusal(render(name, pen=1, **kw)) == PEN_MSG, name
 
 
+# Load / Unload / Purge left this list on 2026-10-23 (idle purge moved to the front edge): tested below instead
 CALLERS = ["START_PRINT", "_RECOVER_XY", "_ENSURE_HOMED", "CLEAN_NOZZLE", "MESH_CALIBRATE", "PREHEAT", "COOLDOWN",
-           "DRY_FILAMENT", "STOP_DRYING", "_HEAT_FOR_FILAMENT", "LOAD_FILAMENT", "UNLOAD_FILAMENT", "PURGE_FILAMENT",
-           "PRINT_END", "PID_HOTEND", "PID_BED", "PARK", "Z_ENDSTOP_HIT"]
+           "DRY_FILAMENT", "STOP_DRYING", "_HEAT_FOR_FILAMENT", "PRINT_END", "PID_HOTEND", "PID_BED", "PARK", "Z_ENDSTOP_HIT"]
 
 
 @pytest.mark.parametrize("name", CALLERS)
@@ -246,6 +251,44 @@ CALLERS = ["START_PRINT", "_RECOVER_XY", "_ENSURE_HOMED", "CLEAN_NOZZLE", "MESH_
 def test_callers_render_as_before_without_the_pen(name, raw, homed):
     st = state(pen=0, homed=homed, ext_target=0.0)
     assert unrename(run(NEW, name, raw, st)) == run(OLD, name, raw, st)
+
+
+# --- idle purge: a line along the front edge where START_PRINT primes, never the old X0 Y0 tower -------------------
+
+def moves(lines):
+    return [l for l in lines if re.match(r"G1 ", l)]
+
+
+def test_idle_load_purges_a_front_line_then_wipes():
+    out = run(NEW, "LOAD_FILAMENT", "", state(pen=0, ext_target=220.0))
+    mv = moves(out)
+    assert not any(re.search(r"X0(\.0)? Y0(\.0)?\b", l) for l in mv)                     # the tower is gone
+    assert any(re.match(r"G1 X70(\.0)? Y-2(\.0)? ", l) for l in mv)                      # hovers over the line start
+    line = [l for l in mv if " E" in l and " X" in l]
+    assert line == ["G1 X118.0 E20.0 F900"]                                               # 20 mm purge: 48 mm of line
+    assert out.index("G1 Z0.60 F600") < out.index(line[0])                                 # laid at prime height
+    assert any(l.startswith("G1 X140") for l in mv)                                       # wipe off the end
+    assert "G1 X95.0 Y240.0 F9000.0" in out or any("Y240" in l for l in mv)               # then the rear wiper
+
+
+def test_long_purge_stacks_passes_back_and_forth():
+    out = run(NEW, "PURGE_FILAMENT", "LENGTH=60", state(pen=0, ext_target=220.0))
+    line = [l for l in moves(out) if " E" in l and " X" in l]
+    assert line == ["G1 X130.0 E25.0 F900", "G1 X70.0 E25.0 F900", "G1 X94.0 E10.0 F900"]   # 10 mm left: a 24 mm line
+    zs = [l for l in out if re.match(r"G1 Z\d", l) and "F600" in l]
+    assert zs[:3] == ["G1 Z0.60 F600", "G1 Z1.20 F600", "G1 Z1.80 F600"]
+
+
+def test_idle_unload_hovers_left_of_the_line():
+    mv = moves(run(NEW, "UNLOAD_FILAMENT", "", state(pen=0, ext_target=220.0)))
+    assert any(re.match(r"G1 X45(\.0)? Y-2(\.0)? ", l) for l in mv)
+    assert not any(re.match(r"G1 X70(\.0)? Y-2", l) for l in mv)
+
+
+def test_paused_load_and_purge_stay_at_the_park_spot():
+    for name in ("LOAD_FILAMENT", "PURGE_FILAMENT", "UNLOAD_FILAMENT"):
+        out = run(NEW, name, "", state(pen=0, ext_target=220.0, filename="x.gcode", paused=True))
+        assert not any("Y-2" in l for l in moves(out)), name
 
 
 # what the live-tuning wizards and the Kobra UI send (kobra_wizards.js, kobra_ui.js)

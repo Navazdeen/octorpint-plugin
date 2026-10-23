@@ -528,7 +528,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
               <button class="kb sm" data-bind="enable: canFilament(), click: function() { gcode('_EXTRUDE LENGTH=-5 SPEED=30') }"><i class="fa-solid fa-angles-up"></i>Retract <span class="num">5</span></button>
               <button class="kb kspan2" data-bind="enable: canFilament(), click: function() { gcode('PURGE_FILAMENT LENGTH=20') }"><i class="fa-solid fa-droplet"></i>Purge <span class="num">20</span> mm</button>
             </div>
-            <p class="note">While printing, load and purge happen at the park spot. When idle, the head goes to the purge tower at X0 and wipes afterwards.</p>
+            <p class="note">While printing, load and purge happen at the park spot. When idle, it purges a line along the front edge (where prints prime) and wipes afterwards.</p>
           </section>
 
           <section class="card kc-mach" aria-labelledby="kui-h-mach">

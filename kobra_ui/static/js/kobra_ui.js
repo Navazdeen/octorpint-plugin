@@ -181,7 +181,7 @@ $(function () {
         self.layerCurrent = ko.pureComputed(function () {
             var live = self.flags().printing || self.flags().paused || self.flags().pausing || self.flags().resuming;
             if (!live) return 0;
-            if (self.layerTracking() && self.kLayerTotal() > 0) return self.kLayerCurrent();
+            if (self.layerTracking()) return self.kLayerTotal() > 0 ? self.kLayerCurrent() : 0;   // 0 until the slicer's first layer: START_PRINT's probing moves Z
             return self.layerFromZ();
         });
         self.layerEstimated = ko.pureComputed(function () { return self.layerCurrent() > 0 && !(self.layerTracking() && self.kLayerTotal() > 0); });
@@ -419,19 +419,29 @@ $(function () {
         self.pauseLayerInput = ko.observable("");
         self.pauseMacro = ko.observable(store("pauseMacro") || "PAUSE");
         self.pauseMacro.subscribe(function (v) { store("pauseMacro", v); });
+        // what was last asked of Klipper and not yet answered: Klipper runs one command at a time, so a request made during
+        // START_PRINT (heating, probing) waits minutes; the card shows it as waiting instead of "No pause armed"
+        self.armPending = ko.observable(null);
+        var armSeq = 0;
+        function armSend(cmd, want) {
+            var seq = ++armSeq;
+            self.armPending(want);
+            self.gcode(cmd, function () { if (seq === armSeq) self.armPending(null); });
+        }
+        function kindOf(macro) { return macro === "M600" ? "Filament change" : "Pause"; }
         self.setPauseAtLayer = function () {
             var n = parseInt(self.pauseLayerInput(), 10);
             if (!(n > 0)) { self.toast("Type a layer number first.", "bad"); return; }
-            self.gcode("SET_PAUSE_AT_LAYER LAYER=" + n + " MACRO=" + self.pauseMacro());
+            armSend("SET_PAUSE_AT_LAYER LAYER=" + n + " MACRO=" + self.pauseMacro(), { kind: kindOf(self.pauseMacro()), layer: n });
         };
         self.pauseLayerKey = function (d, e) { if (e.key === "Enter") { self.setPauseAtLayer(); return false; } return true; };
-        self.setPauseNextLayer = function () { self.gcode("SET_PAUSE_NEXT_LAYER MACRO=" + self.pauseMacro()); };
-        self.clearPauseLayer = function () { self.gcode("SET_PAUSE_AT_LAYER ENABLE=0\nSET_PAUSE_NEXT_LAYER ENABLE=0"); };
+        self.setPauseNextLayer = function () { armSend("SET_PAUSE_NEXT_LAYER MACRO=" + self.pauseMacro(), { kind: kindOf(self.pauseMacro()), next: true }); };
+        self.clearPauseLayer = function () { armSend("SET_PAUSE_AT_LAYER ENABLE=0\nSET_PAUSE_NEXT_LAYER ENABLE=0", { clear: true }); };
         self.pauseAtLayerClick = function (layer) {
             if (!self.layerTracking()) { self.toast("This file was sliced without layer tracking. Re-slice it in Orca to pause at a layer.", "bad"); return; }
             if (!self.isOperational() || layer <= self.layerCurrent()) return;
             self.pauseLayerInput(String(layer));
-            self.gcode("SET_PAUSE_AT_LAYER LAYER=" + layer + " MACRO=" + self.pauseMacro());
+            armSend("SET_PAUSE_AT_LAYER LAYER=" + layer + " MACRO=" + self.pauseMacro(), { kind: kindOf(self.pauseMacro()), layer: layer });
         };
         self.armed = ko.pureComputed(function () {
             var at = k("gcode_macro SET_PRINT_STATS_INFO", "pause_at_layer", {}) || {};
@@ -441,6 +451,9 @@ $(function () {
             return null;
         });
         self.armedText = ko.pureComputed(function () {
+            var w = self.armPending();
+            if (w) return w.clear ? "Clearing the armed pause, waiting for Klipper…"
+                : esc(w.kind) + (w.next ? " at the next layer" : " at layer " + bnum(w.layer)) + ", waiting for Klipper…";
             var a = self.armed();
             if (!a) return "";
             if (a.next) return esc(a.kind) + " at the next layer";
@@ -474,11 +487,13 @@ $(function () {
             return bits;
         };
         self.layerCells = ko.pureComputed(function () {
-            var tot = self.layerTotal(), cur = self.layerCurrent(), a = self.armed(), out = [];
+            var tot = self.layerTotal(), cur = self.layerCurrent(), a = self.armed(), w = self.armPending(), out = [];
+            if (w && w.layer) a = { kind: w.kind, layer: w.layer, pending: true };   // the request shows on the track at once
+            else if (w && w.clear) a = null;
             var past = {}; self.pauseHistory().forEach(function (h) { past[h.layer] = h.kind; });
             for (var i = 1; i <= tot; i++) {
                 var cls = i < cur ? "done" : (i === cur ? "now" : "");
-                if (a && a.layer === i && i >= cur) cls = a.kind === "Pause" ? "pause" : "m600";
+                if (a && a.layer === i && i >= cur) cls = (a.kind === "Pause" ? "pause" : "m600") + (a.pending ? " pending" : "");
                 if (past[i]) cls += " was-" + past[i];
                 out.push({ layer: i, cls: cls, title: "Layer " + i + ", " + self.layerInfo(i).join(", ") });
             }
@@ -491,10 +506,14 @@ $(function () {
         // leave, in one rAF loop, so re-entering mid-way continues from where the bars are instead of snapping.
         var trackFrame = null, trackX = 0, trackHover = false, trackRect = null, barLefts = null, barW = 0, lastHot = -1;
         var amp = 0, ampT = 0, lastTs = 0, reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        // the bars are equal flex items, so their unmagnified layout follows from the track width and the gap; reading
+        // each bar's rect instead picked up the magnifier's own transforms mid-ease (the lens drifted up to 13 layers)
         function measureTrack(el) {
             trackRect = el.getBoundingClientRect();
-            barLefts = Array.prototype.map.call(el.children, function (b) { return b.getBoundingClientRect().left - trackRect.left; });
-            barW = el.children.length ? el.children[0].getBoundingClientRect().width : 0;
+            var n = el.children.length, gap = parseFloat(getComputedStyle(el).columnGap) || 0;
+            barW = n ? Math.max(0, (trackRect.width - gap * (n - 1)) / n) : 0;
+            barLefts = [];
+            for (var i = 0; i < n; i++) barLefts.push(i * (barW + gap));
         }
         function kick() { if (!trackFrame) { lastTs = 0; trackFrame = requestAnimationFrame(magnify); } }
         var mag = null, magLT = [];
@@ -560,7 +579,7 @@ $(function () {
         $(window).on("resize", function () { trackRect = null; barLefts = null; });
         document.addEventListener("scroll", function () { trackRect = null; }, true);
         self.trackMove = function (d, e) {
-            if (!trackHover) { trackHover = true; trackRect = null; mag = { n: 0, ex: 0, exMax: 0, gap: 0, gapMax: 0, slow: 0, last: 0, t: performance.now(), moves: 0 }; magLT = []; }
+            if (!trackHover) { trackHover = true; trackRect = null; barLefts = null; mag = { n: 0, ex: 0, exMax: 0, gap: 0, gapMax: 0, slow: 0, last: 0, t: performance.now(), moves: 0 }; magLT = []; }
             if (mag) mag.moves++;
             ampT = 1;
             trackX = (e.originalEvent || e).clientX;
@@ -1866,7 +1885,9 @@ $(function () {
         // smeared into blocks): drop the gaps so every layer is an exact slice and the marks sit on their layer
         function denseTrack() {
             var el = document.getElementById("kui-layers");
-            if (el) el.classList.toggle("dense", el.clientWidth / Math.max(1, el.children.length) < 3);
+            if (el && el.classList.contains("dense") !== (el.clientWidth / Math.max(1, el.children.length) < 3)) {
+                el.classList.toggle("dense"); barLefts = null;   // the gap changed: the lens re-measures
+            }
         }
         self.layerCells.subscribe(function () { setTimeout(denseTrack, 0); });
         // Live view: as many card columns as the screen height can feed at the camera's 4:3, keeping two

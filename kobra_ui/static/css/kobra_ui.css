@@ -78,7 +78,11 @@ html.kui-on .ui-pnotify a { color: var(--accent-ink) !important; }
 html.kui-on .ui-pnotify .btn { border-radius: var(--r-pill); background: none; border: 1px solid var(--control); color: var(--text); text-shadow: none; box-shadow: none; }
 html.kui-on .ui-pnotify .btn-primary { background: var(--white); color: var(--ink-dark); border-color: var(--white); }
 /* every OctoPrint / plugin dialog in the app's theme */
-html.kui-on .modal-backdrop, html.kui-on .modal-backdrop.fade.in { background: var(--black); opacity: .55; }
+/* the backdrop must start transparent and fade: Bootstrap (and OctoPrint's modal manager) only shows the dialog on the
+   backdrop's transitionend, so a backdrop already at .55 never fired it and left an empty overlay eating every click */
+html.kui-on .modal-backdrop { background: var(--black); opacity: .55; }
+html.kui-on .modal-backdrop.fade { opacity: 0; }
+html.kui-on .modal-backdrop.fade.in { opacity: .55; }
 html.kui-on .modal { background: var(--raised); color: var(--soft); border: 0; border-radius: var(--r-card); box-shadow: var(--shadow-overlay); font: var(--fs-body)/20px var(--font); }
 html.kui-on .modal-header { background: var(--raised); border-bottom: 1px solid var(--rule); padding: 16px 20px; }
 html.kui-on .modal-header h3 { color: var(--text); font: 600 18px/26px var(--font); letter-spacing: -.01em; }
@@ -405,6 +409,7 @@ html.kui-on .modal .table-bordered { border-color: var(--rule); }
 #kui .hjob .track-head > span:last-child { display: none; }   /* the armed row above already says it */
 #kui .hjob .armed.none { color: var(--muted); }
 #kui .layers.dense { gap: 0; }
+#kui .layers button.pending { opacity: .5; }   /* asked for, Klipper hasn't run it yet (busy with START_PRINT) */
 #kui .layers.dense button { border-radius: 0; will-change: auto; }   /* a layer per bar left seams between ~1 px layers */
 #kui .hj-later summary { display: flex; align-items: center; gap: 8px; min-height: var(--control-sm); color: var(--muted); font-size: var(--fs-small); cursor: pointer; list-style: none; border-radius: var(--r-inner); }
 #kui .hj-later summary::-webkit-details-marker { display: none; }

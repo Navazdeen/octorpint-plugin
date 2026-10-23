@@ -39,6 +39,7 @@
         var at = s.total > 0 && s.layer > 0 ? " at layer " + s.layer : "";
         if (s.paused && s.m600) return { text: "Filament change" + at, kind: "warn" };
         if (s.paused) return { text: "Paused" + at, kind: "warn" };
+        if (s.starting) return { text: "Starting: heating and probing", kind: "run" };
         if (s.total > 0 && s.layer > 0) return { text: "Printing layer " + s.layer + " of " + s.total, kind: "run" };
         return { text: "Printing " + Math.floor(Number(s.progress) || 0) + "%", kind: "run" };
     }
@@ -174,8 +175,10 @@
         self.hero.subscribe(function (on) { if (on) self.loadTemps(); h.schedulePack(); });
         self.heroPill = ko.pureComputed(function () {
             return pillText({ paused: self.isPaused(), m600: self.kPaused() && self.pauseReason() === "m600", layer: self.layerCurrent(),
-                              total: self.layerTotal(), progress: self.progress() });
+                              total: self.layerTotal(), progress: self.progress(), starting: self.heroStarting() });
         });
+        // a tracked file before its first layer: START_PRINT is heating, homing and probing
+        self.heroStarting = ko.pureComputed(function () { return self.isPrinting() && self.layerTracking() && !(self.kLayerTotal() > 0); });
         self.heroFinish = ko.pureComputed(function () { return finishText(self.now(), self.timeLeft()); });
         self.heroRing = ko.pureComputed(function () { return ringOffset(self.progress()); });
         self.heroRingC = +RING_C.toFixed(1);
