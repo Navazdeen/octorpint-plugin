@@ -609,7 +609,8 @@ window.KobraPlotBench = function (self, h) {
             o.push('<rect class="kp-g-bedshadow" x="' + bx0.toFixed(3) + '" y="' + (top + P1 * 3).toFixed(3) + '" width="' + bw + '" height="' + bh + '" rx="' + rr + '"/>');
             o.push('<rect class="kp-g-sheet" x="' + bx0.toFixed(3) + '" y="' + top.toFixed(3) + '" width="' + bw + '" height="' + bh + '" rx="' + rr + '"/>');
             var reach = "M0 " + (-pl[1]).toFixed(3) + "h" + pl[0].toFixed(3) + "v" + pl[1].toFixed(3) + "h" + (-pl[0]).toFixed(3) + "Z";
-            o.push('<path class="kp-g-offreach" fill-rule="evenodd" d="M' + bx0.toFixed(3) + ' ' + top.toFixed(3) + 'h' + bw + 'v' + bh + 'h' + (-bw) + 'Z' + reach + '"/>');
+            var band = 'd="M' + bx0.toFixed(3) + ' ' + top.toFixed(3) + 'h' + bw + 'v' + bh + 'h' + (-bw) + 'Z' + reach + '"';
+            o.push('<path class="kp-g-offtint" fill-rule="evenodd" ' + band + '/><path class="kp-g-offreach" fill-rule="evenodd" ' + band + '/>');
             var g5 = [], g10 = [], g50 = [];
             for (var gx = BED[0] + 5; gx < BED[2] - 1e-6; gx += 5) (gx % 50 === 0 ? g50 : gx % 10 === 0 ? g10 : g5).push("M" + X(gx) + " " + Y(BED[1]) + "V" + Y(BED[3]));
             for (var gy = BED[1] + 5; gy < BED[3] - 1e-6; gy += 5) (gy % 50 === 0 ? g50 : gy % 10 === 0 ? g10 : g5).push("M" + X(BED[0]) + " " + Y(gy) + "H" + X(BED[2]));

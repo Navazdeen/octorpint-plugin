@@ -1784,12 +1784,13 @@ html.kui-on #offline_overlay .btn:hover, html.kui-on #reloadui_overlay .btn:hove
 #kui .kp-g-bedshadow { fill: var(--black); opacity: .45; }
 #kui .kp-g-sheet { fill: var(--paper); }
 #kui .kp-g-offreach { fill: url(#kp-hatch); }
-#kui .kp-g-hatchline { stroke: var(--dash); stroke-width: 1; vector-effect: non-scaling-stroke; opacity: .35; }
+#kui .kp-g-offtint { fill: var(--paper-2); }
+#kui .kp-g-hatchline { stroke: var(--dash); stroke-width: 1; vector-effect: non-scaling-stroke; opacity: .55; }
 #kui .kp-g-mat { fill: none; stroke: var(--ink-dark); vector-effect: non-scaling-stroke; pointer-events: none; }
 #kui .kp-g-mat.m5 { stroke-width: .5; opacity: .07; }
 #kui .kp-g-mat.m10 { stroke-width: 1; opacity: .1; }
 #kui .kp-g-mat.m50 { stroke-width: 1; opacity: .22; }
-#kui .kp-g-reach { fill: none; stroke: var(--accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; opacity: .75; pointer-events: none; }
+#kui .kp-g-reach { fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: none; vector-effect: non-scaling-stroke; opacity: .75; pointer-events: none; }
 #kui .kp-g-tick { fill: none; stroke: var(--faint); stroke-width: 1; vector-effect: non-scaling-stroke; }
 #kui .kp-g-num { fill: var(--muted); font-family: var(--mono); font-variant-numeric: tabular-nums; }
 #kui .kp-g-edge { fill: var(--muted); }
