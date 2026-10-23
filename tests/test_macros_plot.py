@@ -443,3 +443,18 @@ def test_start_print_clears_the_last_prints_layers_before_anything_slow():
     lines = run(NEW, "START_PRINT", "EXTRUDER_TEMP=220 BED_TEMP=60", state())
     assert lines.count(LAYER_RESET) == 1
     assert lines.index(LAYER_RESET) < 3
+
+
+# --- pen art: between pens the head parks and the motors stay on for the swap -------------------------------
+
+def test_plot_pen_done_parks_like_plot_end_and_holds_the_motors():
+    out = run(NEW, "_PLOT_PEN_DONE", "", state(pen=1, filename="plot/a-r1-p1.gcode"))
+    moves = [l for l in out if re.match(r"(G90|G91|G1)\b", l)]
+    assert moves == ["G91", "G1 Z10.0 F480.0", "G90", "G1 X110.0 Y230.0 F9000.0"]
+    assert "SET_IDLE_TIMEOUT TIMEOUT=3600" in out
+    assert not any(E_MOVE.search(l) or HEATER_CHANGE.match(l) for l in out)
+
+
+def test_plot_end_puts_the_idle_timeout_back():
+    out = run(NEW, "_PLOT_END", "", state(pen=1, filename="plot/a.gcode"))
+    assert any(l.startswith("SET_IDLE_TIMEOUT TIMEOUT=") and not l.endswith("=3600") for l in out), out
