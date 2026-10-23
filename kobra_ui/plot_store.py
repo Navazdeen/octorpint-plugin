@@ -259,7 +259,7 @@ class PlotStore:
                 shutil.rmtree(final, ignore_errors=True)  # stale folder from an old crash
                 os.replace(tmp, final)
                 d["revisions"].append({"n": n, "project": meta.get("project"), "generated": meta.get("generated"),
-                                       "size_mm": meta.get("size_mm"), "layers": meta.get("layers", []),
+                                       "size_mm": meta.get("size_mm"), "layers": meta.get("layers", []), "kind": meta.get("kind", "pcb"),
                                        "files": sorted(clean), "created": time.time()})
                 self._save(d)
             except BaseException:
@@ -338,7 +338,14 @@ PLOT_DEFAULTS = {
     "drawSpeed": 20, "travelSpeed": 120, "press": 0.5, "lift": 2.0, "dwellMs": 80, "zSpeed": 8,
     "passes": 2, "fill": "hatch", "holeMin": 0.6, "plate": None, "mirror": True,   # plate None: the largest safe area (browser)
     "penUsedM": 0, "penLifeM": 100,
+    # pen art (spec 2026-10-23-pen-art §2): the pen box and the Lines step's defaults
+    "pens": [{"id": "black", "name": "Black", "color": "#1c1c1f", "tip": 0.4, "on": True}],
+    "artStyle": "hatch", "artMinShape": 1.5, "artDark": 0.6, "artLight": 3.2, "artFills": "outline", "artMargin": 8,
+    "artPenMap": {},
 }
+PENS_MAX = 16
+_PEN_ID = re.compile(r"^[a-z0-9_-]{1,24}\Z")
+_HEX = re.compile(r"^#[0-9a-fA-F]{6}\Z")
 # The spec gives no range for overlap, holes, plate and pen life: these are ours (spacing stays > 0, the plate
 # fits the 220 mm bed, a pen lasts up to 10 km).
 OLD_PLATE_DEFAULT = [70, 100]  # before 2026-10-23 every stored setting carried it: read as "largest safe area"
@@ -350,9 +357,13 @@ PLOT_LIMITS = {
     "passes": {"min": 1, "max": 3, "integer": True}, "fill": {"choices": ["hatch", "rings"]},
     "holeMin": {"min": 0, "max": 3}, "plate": {"min": 10, "max": 220, "pair": True, "nullable": True}, "mirror": {"bool": True},
     "penUsedM": {"min": 0, "max": 100000}, "penLifeM": {"min": 1, "max": 10000},
+    "pens": {"pens": True}, "artStyle": {"choices": ["hatch", "cross", "outline"]}, "artMinShape": {"min": 0.5, "max": 4},
+    "artDark": {"min": 0.1, "max": 2}, "artLight": {"min": 1.2, "max": 5}, "artFills": {"choices": ["outline", "hatch", "skip"]},
+    "artMargin": {"min": 0, "max": 30}, "artPenMap": {"penmap": True},
 }
 # what a design may override (fill and placement); rotate and origin exist only as overrides
-OVERRIDE_KEYS = ("passes", "fill", "holeMin", "plate", "mirror", "rotate", "origin")
+OVERRIDE_KEYS = ("passes", "fill", "holeMin", "plate", "mirror", "rotate", "origin",
+                 "artStyle", "artMinShape", "artDark", "artLight", "artFills", "artMargin", "artPenMap")
 _OVERRIDE_LIMITS = dict(PLOT_LIMITS, rotate={"choices": [0, 90, 180, 270]},
                         origin={"min": -20, "max": 260, "pair": True})
 
@@ -367,7 +378,44 @@ def _num(key, v, lim):
     return int(v) if lim.get("integer") else v
 
 
+def _pens(v):
+    if not isinstance(v, list) or not 1 <= len(v) <= PENS_MAX:
+        raise ValueError("pens must be a list of 1 to %d pens." % PENS_MAX)
+    out, seen = [], set()
+    for p in v:
+        if not isinstance(p, dict) or set(p) != {"id", "name", "color", "tip", "on"}:
+            raise ValueError("Each pen needs id, name, color, tip and on.")
+        if not isinstance(p["id"], str) or not _PEN_ID.match(p["id"]) or p["id"] in seen:
+            raise ValueError("Pen ids are short, unique and use a-z, 0-9, - and _.")
+        name = p["name"].strip() if isinstance(p["name"], str) else ""
+        if not 1 <= len(name) <= 32:
+            raise ValueError("A pen's name is 1 to 32 characters.")
+        if not isinstance(p["color"], str) or not _HEX.match(p["color"]):
+            raise ValueError("A pen's colour is #rrggbb.")
+        if not isinstance(p["on"], bool):
+            raise ValueError("A pen's on is true or false.")
+        seen.add(p["id"])
+        out.append({"id": p["id"], "name": name, "color": p["color"].lower(), "tip": _num("tip", p["tip"], PLOT_LIMITS["tip"]),
+                    "on": p["on"]})
+    return out
+
+
+def _penmap(v):
+    if not isinstance(v, dict) or len(v) > 64:
+        raise ValueError("artPenMap maps up to 64 #rrggbb colours to pen ids.")
+    out = {}
+    for c, pid in v.items():
+        if not isinstance(c, str) or not _HEX.match(c) or not isinstance(pid, str) or not _PEN_ID.match(pid):
+            raise ValueError("artPenMap maps #rrggbb colours to pen ids.")
+        out[c.lower()] = pid
+    return out
+
+
 def _check(key, v, lim):
+    if lim.get("pens"):
+        return _pens(v)
+    if lim.get("penmap"):
+        return _penmap(v)
     if "choices" in lim:
         if isinstance(v, bool) or v not in lim["choices"]:
             raise ValueError("%s must be one of %s." % (key, ", ".join(str(c) for c in lim["choices"])))

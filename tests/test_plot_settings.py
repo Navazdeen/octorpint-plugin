@@ -9,6 +9,10 @@ SPEC_DEFAULTS = {  # spec §2.3
     "drawSpeed": 20, "travelSpeed": 120, "press": 0.5, "lift": 2.0, "dwellMs": 80, "zSpeed": 8,
     "passes": 2, "fill": "hatch", "holeMin": 0.6, "plate": None, "mirror": True,
     "penUsedM": 0, "penLifeM": 100,
+    # pen art (spec 2026-10-23-pen-art §2)
+    "pens": [{"id": "black", "name": "Black", "color": "#1c1c1f", "tip": 0.4, "on": True}],
+    "artStyle": "hatch", "artMinShape": 1.5, "artDark": 0.6, "artLight": 3.2, "artFills": "outline", "artMargin": 8,
+    "artPenMap": {},
 }
 
 # spec §2.3 ranges (overlap, holeMin, plate and pen life have none in the spec: ours, see PLOT_LIMITS)
@@ -73,3 +77,25 @@ def test_design_overrides_only_fill_and_placement():
 def test_plate_can_be_left_to_the_largest_safe_area():
     assert plot_settings_validate({"plate": None})["plate"] is None
     assert plot_settings_validate({})["plate"] is None
+
+
+# --- pen art --------------------------------------------------------------------------------------------------
+
+def test_pen_box_is_checked():
+    pens = [{"id": "red", "name": "Red 0.4", "color": "#D7263D", "tip": 0.4, "on": True},
+            {"id": "y", "name": "Yellow", "color": "#f2c230", "tip": 0.3, "on": False}]
+    out = plot_settings_validate({"pens": pens})["pens"]
+    assert out[0]["color"] == "#d7263d" and out[1]["on"] is False
+    for bad in ([], [dict(pens[0], color="red")], [dict(pens[0], tip=3)], [pens[0], pens[0]], [dict(pens[0], name="")],
+                [dict(pens[0], name="x" * 33)], [dict(pens[0], on="yes")], [dict(pens[0], id="a b")],
+                [dict(pens[0], id="p%d" % i) for i in range(17)], "black"):
+        with pytest.raises(ValueError):
+            plot_settings_validate({"pens": bad})
+
+
+def test_art_settings_and_overrides():
+    assert plot_overrides_validate({"artStyle": "cross", "artPenMap": {"#2a9d8f": "green"}}) == {"artStyle": "cross", "artPenMap": {"#2a9d8f": "green"}}
+    for bad in ({"artStyle": "solid"}, {"artMinShape": 9}, {"artPenMap": {"teal": "green"}}, {"artPenMap": {"#2a9d8f": ""}},
+                {"artFills": "fill"}, {"artMargin": -1}):
+        with pytest.raises(ValueError):
+            plot_overrides_validate(bad)

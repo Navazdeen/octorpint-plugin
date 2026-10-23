@@ -33,11 +33,14 @@ LAYERS = ("top", "bottom")
 KLIPPY_TIMEOUT = 60
 TOKEN_RE = re.compile(r"^[0-9a-f]{16}\Z")
 HID_RE = re.compile(r"^[0-9a-f]{8}\Z")
-GCODE_RE = re.compile(r"^(?P<id>[a-z0-9-]{1,40}-[a-z0-9]{4})-r(?P<n>[1-9][0-9]{0,3})-(?P<layer>top|bottom)\.gcode\Z")
+GCODE_RE = re.compile(r"^(?P<id>[a-z0-9-]{1,40}-[a-z0-9]{4})-r(?P<n>[1-9][0-9]{0,3})-(?P<layer>top|bottom|p(?:[1-9]|1[0-6]))\.gcode\Z")
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 _HEADER_DATE = re.compile(r"G04 EasyEDA[^,*]*,\s*(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})")
-_LAYER_EXT = {"gtl": "top", "gbl": "bottom", "drl": "drill", "gko": "outline", "gm1": "outline"}
-_LAYER_ORDER = ("top", "bottom", "drill", "outline")
+_LAYER_EXT = {"gtl": "top", "gbl": "bottom", "drl": "drill", "gko": "outline", "gm1": "outline",
+              "png": "art", "jpg": "art", "jpeg": "art", "webp": "art", "svg": "art"}
+_LAYER_ORDER = ("top", "bottom", "drill", "outline", "art")
+ART_KINDS = ("art-traced", "art-lines")       # set by the browser's sniff (pen art spec §1)
+_PEN_LAYER = re.compile(r"^p(?:[1-9]|1[0-6])\Z")
 
 
 class Refused(Exception):
@@ -355,7 +358,7 @@ class PlotApi:
     @staticmethod
     def _clean_files(files):
         if not files:
-            raise Refused(400, "Choose a Gerber zip or the .GTL/.GBL/.DRL/.GKO files.")
+            raise Refused(400, "Choose a Gerber zip, the .GTL/.GBL/.DRL/.GKO files, a picture or an SVG.")
         if len(files) > ps.FILES_MAX:
             raise Refused(400, "Upload at most %d files at once." % ps.FILES_MAX)
         clean, seen = [], set()
@@ -380,6 +383,11 @@ class PlotApi:
         if not isinstance(meta, dict):
             raise Refused(400, "meta must be JSON like {\"size_mm\": [30, 20]}.")
         out = {}
+        kind = meta.get("kind")
+        if kind is not None:
+            if kind not in ("pcb",) + ART_KINDS:
+                raise Refused(400, "kind must be pcb, art-traced or art-lines.")
+            out["kind"] = kind
         size = meta.get("size_mm")
         if size is not None:
             if (not isinstance(size, list) or len(size) != 2 or
@@ -404,6 +412,15 @@ class PlotApi:
                 else:
                     clean = self._clean_files(files)
                 meta = read_meta(clean)
+                art = "art" in meta["layers"]
+                if art and len(clean) != 1:
+                    raise Refused(400, "Add one picture or SVG at a time.")
+                if art and meta_in.get("kind", "art-traced") not in ART_KINDS:
+                    raise Refused(400, "A picture or SVG is pen art: kind must be art-traced or art-lines.")
+                if not art and meta_in.get("kind", "pcb") != "pcb":
+                    raise Refused(400, "Gerber files are a board: kind must be pcb.")
+                if art:
+                    meta_in.setdefault("kind", "art-traced")
                 original = clean[0][0]
                 for name, _ in clean:
                     if name.lower().endswith(".zip"):
@@ -491,8 +508,8 @@ class PlotApi:
             if not isinstance(body, dict):
                 raise Refused(400, "Send {layer, text}.")
             layer = body.get("layer")
-            if not isinstance(layer, str) or layer not in LAYERS:
-                raise Refused(400, "layer must be top or bottom.")
+            if not isinstance(layer, str) or (layer not in LAYERS and not _PEN_LAYER.match(layer)):
+                raise Refused(400, "layer must be top, bottom or p1 to p16 (a pen).")
             text = body.get("text")
             if not isinstance(text, str) or not text.startswith(GCODE_PREFIX):
                 raise Refused(400, "This isn't plot G-code: it must start with '; KOBRA_PLOT v1'. Generate it again.")

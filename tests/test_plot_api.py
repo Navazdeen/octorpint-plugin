@@ -650,3 +650,40 @@ def test_print_with_pen_cancel_error_still_reports():
         def cancel_print(self, *a, **k):
             raise RuntimeError("not printing")
     assert plot_api.refuse_print_with_pen(Broken(), {"name": "x.gcode"}, _pen(1))["title"].startswith("Print cancelled")
+
+
+# --- pen art ----------------------------------------------------------------------------------------------------
+
+SVG = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M0 0 L10 10" stroke="#f00" fill="none"/></svg>'
+ART_PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 64
+
+
+@pytest.mark.parametrize("name,data,kind", [("spiro.svg", SVG, "art-lines"), ("sunset.png", ART_PNG, "art-traced"), ("logo.SVG", SVG, "art-traced")])
+def test_art_upload_creates_an_art_design(rig, name, data, kind):
+    code, body = rig.api.upload([(name, data)], {"as": "new", "meta": json.dumps({"kind": kind})})
+    assert code == 200, body
+    code, d = rig.api.get(body["design"])
+    meta = d["revisions"][-1]
+    assert meta["kind"] == kind and meta["layers"] == ["art"]
+
+
+@pytest.mark.parametrize("files,form", [
+    ([("a.svg", SVG), ("b.png", ART_PNG)], {"as": "new"}),                                      # one picture per design
+    ([("a.svg", SVG)], {"as": "new", "meta": json.dumps({"kind": "art-photo"})}),
+    ([("a.svg", SVG)], {"as": "new", "meta": json.dumps({"kind": "pcb"})}),                 # a picture is never a board
+])
+def test_art_upload_refusals(rig, files, form):
+    code, body = rig.api.upload(files, form)
+    assert code == 400, body
+
+
+def test_art_gcode_is_saved_per_pen(rig):
+    code, body = rig.api.upload([("spiro.svg", SVG)], {"as": "new", "meta": json.dumps({"kind": "art-lines"})})
+    did = body["design"]
+    for k in (1, 2, 16):
+        code, out = rig.api.save_gcode(did, 1, {"layer": "p%d" % k, "text": "; KOBRA_PLOT v1\n_PLOT_START\n_PLOT_PEN_DONE\n"})
+        assert code == 200 and out["file"] == "%s-r1-p%d.gcode" % (did, k), out
+    for bad in ("p0", "p17", "p01", "pen1"):
+        code, out = rig.api.save_gcode(did, 1, {"layer": bad, "text": "; KOBRA_PLOT v1\n"})
+        assert code == 400, bad
+    assert plot_api.gcode_owner("%s-r1-p3.gcode" % did) == (did, 1)
