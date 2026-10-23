@@ -152,6 +152,8 @@ def test_wrappers_rename_what_they_wrap():
 
 def test_other_macros_unchanged():
     changed = {"PAUSE", "RESUME", "CANCEL_PRINT", "Z_ENDSTOP_HIT",
+               # 2026-10-23: START_PRINT clears the last print's layer info (a reprint showed every layer printed)
+               "START_PRINT",
                # 2026-10-23: idle purges moved from the X0 Y0 tower to a front-edge line (_GOTO_PURGE, _FRONT_PURGE)
                "LOAD_FILAMENT", "UNLOAD_FILAMENT", "PURGE_FILAMENT"}
     removed = {"_GOTO_TOWER"}
@@ -250,7 +252,8 @@ CALLERS = ["START_PRINT", "_RECOVER_XY", "_ENSURE_HOMED", "CLEAN_NOZZLE", "MESH_
 @pytest.mark.parametrize("homed", ["", "xyz"])
 def test_callers_render_as_before_without_the_pen(name, raw, homed):
     st = state(pen=0, homed=homed, ext_target=0.0)
-    assert unrename(run(NEW, name, raw, st)) == run(OLD, name, raw, st)
+    new = [l for l in run(NEW, name, raw, st) if l != LAYER_RESET]   # START_PRINT's layer reset is newer than the plot macros
+    assert unrename(new) == run(OLD, name, raw, st)
 
 
 # --- idle purge: a line along the front edge where START_PRINT primes, never the old X0 Y0 tower -------------------
@@ -428,3 +431,15 @@ def test_pause_unchanged_for_prints(filename, pstate, case):
         st = state(pen=pen, filename=filename, pstate=pstate, **kw)
         assert run(NEW, name, raw, st, mv, expand=False) == run(OLD, name, raw, st, mv, expand=False)
         assert unrename(run(NEW, name, raw, st, mv)) == run(OLD, name, raw, st, mv)
+
+
+# --- layer info: OctoPrint streams the print, so Klipper never resets print_stats between jobs ----------------
+
+LAYER_RESET = "SET_PRINT_STATS_INFO_BASE TOTAL_LAYER=0"
+
+
+def test_start_print_clears_the_last_prints_layers_before_anything_slow():
+    # a reprint sends the same TOTAL_LAYER, which Klipper ignores, so the old CURRENT_LAYER showed every layer printed
+    lines = run(NEW, "START_PRINT", "EXTRUDER_TEMP=220 BED_TEMP=60", state())
+    assert lines.count(LAYER_RESET) == 1
+    assert lines.index(LAYER_RESET) < 3
