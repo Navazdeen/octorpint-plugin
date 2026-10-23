@@ -9,7 +9,7 @@ window.KobraPlotBench = function (self, h) {
     "use strict";
     var PLUGIN = h.PLUGIN, store = h.store, k = h.k;
     var BASE = "plugin/" + PLUGIN + "/plot";
-    var MARGIN = 3, Z_FLOOR = 1, JOG_F = 3000;
+    var MARGIN = 3, Z_FLOOR = 1, JOG_F = 3000, MOUNT_Z = 15;     // MOUNT_Z: nozzle height after probing, room to put the pen in
     var BED = [0, 0, 220, 220], SAFE = 10;   // the bed in Klipper's coordinates; the plate keeps 10 mm inside the pen's reach
     // Klipper's travel (printer.cfg) and the mesh's reach, used when configfile doesn't say
     var LIMITS = { x: [-14, 235], y: [-3, 240], z: [-4, 250] }, MESH = [14, 11, 210, 215], PROBE_OFF = [24, 13.35];
@@ -394,7 +394,9 @@ window.KobraPlotBench = function (self, h) {
     });
     self.plotProbeCmd = ko.pureComputed(function () {
         var b = self.plotProbeBox(); if (!b) return "";
-        return "BED_MESH_CALIBRATE MESH_MIN=" + f1(b[0]) + "," + f1(b[1]) + " MESH_MAX=" + f1(b[2]) + "," + f1(b[3]) + " PROBE_COUNT=5,5 PROFILE=plot";   // its own profile: the printing mesh ("default") stays as it was
+        var o = self.plotOrigin(), back = o ? "\nG90\nG0 Z" + MOUNT_Z + " F" + feed(Number(eff().zSpeed) || 8) + "\nG0 X" + f1(o[0]) + " Y" + f1(o[1]) + " F" + JOG_F : "";
+        // its own profile: the printing mesh ("default") stays as it was; then up to mounting height, back over the marked corner
+        return "BED_MESH_CALIBRATE MESH_MIN=" + f1(b[0]) + "," + f1(b[1]) + " MESH_MAX=" + f1(b[2]) + "," + f1(b[3]) + " PROBE_COUNT=5,5 PROFILE=plot" + back;
     });
     self.plotProbeRun = function (d, e) {
         if (self.plotProbeWhy() || self.plotProbing()) return;

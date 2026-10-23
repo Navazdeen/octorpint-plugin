@@ -501,7 +501,7 @@ async function bench(b) {
     && /Mark the plate corner first/.test(steps.probeWhy)
     && steps.jog.length === 2 && /^G91\nG0 X10 F\d+\nG90$/.test(steps.jog[0]) && /^G91\nG0 Y-0\.1 F\d+\nG90$/.test(steps.jog[1])
     && /nozzle X 42\.0 Y 31\.5/.test(steps.s2a.readout) && JSON.stringify(steps.s2.job.origin) === "[42,31.5]" && /^2:done:X 42 Y 31\.5$/.test(steps.s2.steps[1]) && steps.s2.step === 3
-    && steps.probe.length === 1 && steps.probe[0] === "BED_MESH_CALIBRATE MESH_MIN=" + pbox[0] + "," + pbox[1] + " MESH_MAX=" + pbox[2] + "," + pbox[3] + " PROBE_COUNT=5,5 PROFILE=plot"
+    && steps.probe.length === 1 && steps.probe[0] === "BED_MESH_CALIBRATE MESH_MIN=" + pbox[0] + "," + pbox[1] + " MESH_MAX=" + pbox[2] + "," + pbox[3] + " PROBE_COUNT=5,5 PROFILE=plot\nG90\nG0 Z15 F480\nG0 X42.0 Y31.5 F3000"   // then up to mounting height, back over the corner
     && /^3:done:0\.26 mm$/.test(steps.s3.steps[2]) && steps.s3.step === 4
     && steps.mount.length === 1 && steps.mount[0] === 'POST /pen {"mounted":true}' && /^4:done/.test(steps.s4.steps[3]) && steps.s4.step === 5
     && steps.offset.length === 1 && steps.offset[0] === 'POST /settings {"settings":{"penOffset":[28,-4.5]}}'
