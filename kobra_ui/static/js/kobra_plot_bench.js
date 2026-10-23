@@ -589,7 +589,7 @@ window.KobraPlotBench = function (self, h) {
         if (!plan.art) o.push(grid(v.bx, v.by, ""));
         if (offPlate()) o.push('<rect class="kp-g-plateoff" x="0" y="' + (-pl[1]) + '" width="' + pl[0] + '" height="' + pl[1] + '"/>');
         if (plan.art) {                                  // pen art: the sheet, the file's shapes, one path per pen in its own colour
-            var og = self.plotOrigin() || [0, 0], bx0 = BED[0] - og[0], by0 = BED[1] - og[1], bw = BED[2] - BED[0], bh = BED[3] - BED[1], fs = pxs(7);
+            var og = self.plotOrigin() || [0, 0], bx0 = BED[0] - og[0], by0 = BED[1] - og[1], bw = BED[2] - BED[0], bh = BED[3] - BED[1], fs = pxs(11);
             o.push('<rect class="kp-g-sheet" x="' + bx0.toFixed(3) + '" y="' + (-(by0 + bh)).toFixed(3) + '" width="' + bw + '" height="' + bh + '"/>');
             o.push('<g transform="translate(' + bx0.toFixed(3) + ' ' + (-by0).toFixed(3) + ')">' + grid(bw, bh, "paper") + '</g>');   // the grid is on bed coordinates
             o.push('<rect class="kp-g-reach" x="0" y="' + (-pl[1]).toFixed(3) + '" width="' + pl[0].toFixed(3) + '" height="' + pl[1].toFixed(3) + '"/>');
