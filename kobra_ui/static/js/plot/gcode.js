@@ -8,6 +8,7 @@
  * Placement: plate position = origin + (3, 3) + board point; nozzle = plate position - pen offset.
  * Throws {code: "limits", edge: "x-min"|"x-max"|"y-min"|"y-max"|"z-min"|"z-max", value} before any text is produced,
  * and {code: "zfloor"} if the pen would go lower than touchZ - 1 mm. No E words are ever written.
+ * job.end: the closing macro, "_PLOT_END" (default) or "_PLOT_PEN_DONE" (pen art: another pen follows).
  */
 (function (root, factory) {
     "use strict";
@@ -16,7 +17,7 @@
     else root.KobraPlotGcode = api;
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
     "use strict";
-    var MARGIN = 3, EPS = 1e-9, Z_FLOOR = 1;
+    var MARGIN = 3, EPS = 1e-9, Z_FLOOR = 1, ENDS = ["_PLOT_END", "_PLOT_PEN_DONE"];
 
     function f3(v) { var s = (Math.round(v * 1000) / 1000).toFixed(3); return s === "-0.000" ? "0.000" : s; }
     function feed(mmPerSec) { return String(Math.round(mmPerSec * 60 * 1000) / 1000).replace(/\.0+$/, ""); }
@@ -32,6 +33,7 @@
         if (!Array.isArray(job.origin) || !fin(job.origin[0]) || !fin(job.origin[1])) throw bad("origin");
         if (!Array.isArray(job.penOffset) || !fin(job.penOffset[0]) || !fin(job.penOffset[1])) throw bad("penOffset");
         if (job.lift < 0.5) throw bad("lift");
+        if (job.end != null && ENDS.indexOf(job.end) < 0) throw bad("end");
         var L = job.limits;
         if (L) ["x", "y", "z"].forEach(function (a) {
             if (!Array.isArray(L[a]) || !fin(L[a][0]) || !fin(L[a][1])) throw bad("limits." + a);
@@ -138,7 +140,7 @@
             }
             o.zmove(z.up);
         });
-        o.c("_PLOT_END");
+        o.c(job.end || "_PLOT_END");
         var lines = headerLines(job, strokes.length, nb).concat(o.lines);
         return { text: lines.join("\n") + "\n", lines: lines.length, estSeconds: o.sec, nozzleBounds: nb };
     }

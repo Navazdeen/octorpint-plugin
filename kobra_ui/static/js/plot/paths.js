@@ -906,7 +906,82 @@
     }
 
     // a Gerber point (mm) in a plan's coordinates
+    /* ------------------------------ pen art (spec 2026-10-23-pen-art §1) ------------------------------ */
+    // shapes: [{pen, polys?: [[x, y]...] (closed, mm, y up), rule?: "evenodd"|"nonzero", lines?: [[x, y]...]}]
+    // opts: {pens: [{id, color, tip}], style: "hatch"|"cross"|"outline", darkSpacing, lightSpacing, outline, angle, minLen, join}
+    // -> {pens: [{pen, strokes: [{pts}], mm, spacing, angle}] light to dark, bounds: [0, 0, maxX, maxY]}
+    function penLightness(hex) {
+        var m = /^#?([0-9a-f]{6})$/i.exec(String(hex || "")), c = m ? [0, 2, 4].map(function (i) { return parseInt(m[1].substr(i, 2), 16) / 255; }) : [0, 0, 0];
+        var l = c.map(function (v) { return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
+        var y = l[0] * 0.2126 + l[1] * 0.7152 + l[2] * 0.0722;
+        return y > 0.008856 ? 116 * Math.cbrt(y) - 16 : 903.3 * y;
+    }
+    function artOrder(strokes, join, start) {
+        var left = strokes.slice(), out = [], cur = start.slice();
+        while (left.length) {
+            var bi = 0, bd = Infinity, rev = false;
+            for (var i = 0; i < left.length; i++) {
+                var p = left[i].pts, d0 = dist(cur, p[0]), d1 = left[i].closed ? Infinity : dist(cur, p[p.length - 1]);
+                if (d0 < bd) { bd = d0; bi = i; rev = false; }
+                if (d1 < bd) { bd = d1; bi = i; rev = true; }
+            }
+            var s = left.splice(bi, 1)[0], pts = rev ? s.pts.slice().reverse() : s.pts;
+            var last = out[out.length - 1];
+            if (last && !last.closed && !s.closed && bd < join) last.pts = last.pts.concat(pts.slice(dist(last.pts[last.pts.length - 1], pts[0]) < 1e-9 ? 1 : 0));
+            else out.push({ pts: pts.slice(), closed: !!s.closed });
+            cur = out[out.length - 1].pts[out[out.length - 1].pts.length - 1];
+        }
+        return out.map(function (s) { return { pts: s.pts }; });
+    }
+    function artPlan(shapes, opts) {
+        CL = CL || libs();
+        var o = Object.assign({ style: "hatch", darkSpacing: 0.6, lightSpacing: 3.2, outline: true, angle: 45, minLen: 0.2, join: 0.2 }, opts || {});
+        var penById = {}; (o.pens || []).forEach(function (p) { penById[p.id] = p; });
+        var by = {};
+        (shapes || []).forEach(function (sh) { (by[sh.pen] = by[sh.pen] || []).push(sh); });
+        var ids = Object.keys(by).filter(function (id) { return penById[id]; });
+        ids.sort(function (a, b) { return penLightness(penById[b].color) - penLightness(penById[a].color); });
+        var maxX = 0, maxY = 0, at = [0, 0];
+        var pens = ids.map(function (id, k) {
+            var pen = penById[id], tip = Number(pen.tip) || 0.4, r = tip / 2, L = penLightness(pen.color);
+            var t = Math.max(0, Math.min(1, (100 - L) / 85));
+            var sp = Math.max(tip, o.lightSpacing - (o.lightSpacing - o.darkSpacing) * t), ang = o.angle + 30 * k;
+            var fill = [], lines = [];
+            by[id].forEach(function (sh) {
+                if (sh.polys && sh.polys.length) {
+                    var c = new CL.Clipper(), sol = new CL.Paths();
+                    c.AddPaths(sh.polys.map(toC), CL.PolyType.ptSubject, true);
+                    var ft = sh.rule === "nonzero" ? CL.PolyFillType.pftNonZero : CL.PolyFillType.pftEvenOdd;
+                    c.Execute(CL.ClipType.ctUnion, sol, ft, ft);
+                    fill = fill.concat(sol);
+                }
+                (sh.lines || []).forEach(function (l) { if (l.length > 1) lines.push({ pts: l.map(function (q) { return [q[0], q[1]]; }) }); });
+            });
+            var strokes = [];
+            if (fill.length) {
+                fill = bool(CL.ClipType.ctUnion, fill, null);
+                var shrunk = offset(fill, -(r + NU));
+                if (o.outline || o.style === "outline") shrunk.forEach(function (p) { strokes.push({ pts: closeRing(fromC(p)), closed: true }); });
+                if (o.style !== "outline" && shrunk.length) {
+                    var P = { s: sp };
+                    hatchLines(shrunk, ang, 0, P).forEach(function (h) { strokes.push({ pts: h.pts }); });
+                    if (o.style === "cross" && t > 0.5) hatchLines(shrunk, ang + 90, 0, { s: sp * 1.35 }).forEach(function (h) { strokes.push({ pts: h.pts }); });
+                }
+            }
+            strokes = strokes.filter(function (s) { return s.closed || length(s.pts) >= o.minLen; }).concat(lines);
+            var ordered = artOrder(strokes, o.join, at);
+            var mm = 0;
+            ordered.forEach(function (s) {
+                mm += length(s.pts);
+                s.pts.forEach(function (q) { if (q[0] > maxX) maxX = q[0]; if (q[1] > maxY) maxY = q[1]; });
+            });
+            if (ordered.length) { var ls = ordered[ordered.length - 1].pts; at = ls[ls.length - 1]; }
+            return { pen: id, strokes: ordered, mm: mm, spacing: sp, angle: ang };
+        }).filter(function (p) { return p.strokes.length; });
+        return { pens: pens, bounds: [0, 0, maxX, maxY] };
+    }
+
     function toPlate(frame, p) { var q = transformer(!!frame.mirror, frame.rotate)(p); return [q[0] - frame.shift[0], q[1] - frame.shift[1]]; }
 
-    return { plan: plan, travel: travel, length: length, toPlate: toPlate, DEFAULTS: DEFAULTS };
+    return { plan: plan, artPlan: artPlan, penLightness: penLightness, travel: travel, length: length, toPlate: toPlate, DEFAULTS: DEFAULTS };
 });
