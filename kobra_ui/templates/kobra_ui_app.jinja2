@@ -7,8 +7,8 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
 <script type="text/html" id="kui-plot-field">
   <div class="kp-f" data-bind="with: { f: $root.plotF(id), id: id, label: label, hint: hint, times: $data.times }">
     <label data-bind="attr: { for: 'kui-plot-set-' + id }, text: label"></label>
-    <span class="kp-inp" data-bind="css: { chg: $root.plotFChg(id), bad: !!f.err() }"><input inputmode="decimal" autocomplete="off" spellcheck="false" data-bind="attr: { id: 'kui-plot-set-' + id }, textInput: f.text, event: { keydown: function (d, e) { return $root.plotFKey(id, d, e) }, blur: function () { return $root.plotFSave(id) } }"><!-- ko if: times --><span class="u kp-times" aria-hidden="true"></span><!-- /ko --><!-- ko ifnot: times --><span class="u" data-bind="text: f.unit"></span><!-- /ko --></span>
-    <span class="kp-ferr" data-bind="visible: f.err(), text: f.err()"></span>
+    <span class="kp-inp" data-bind="css: { chg: $root.plotFChg(id), bad: !!f.err() }"><input inputmode="decimal" autocomplete="off" spellcheck="false" data-bind="attr: { id: 'kui-plot-set-' + id, 'aria-invalid': f.err() ? 'true' : null, 'aria-describedby': f.err() ? 'kui-plot-err-' + id : null }, textInput: f.text, event: { keydown: function (d, e) { return $root.plotFKey(id, d, e) }, blur: function () { return $root.plotFSave(id) } }"><!-- ko if: times --><span class="u kp-times" aria-hidden="true"></span><!-- /ko --><!-- ko ifnot: times --><span class="u" data-bind="text: f.unit"></span><!-- /ko --></span>
+    <span class="kp-ferr" data-bind="attr: { id: 'kui-plot-err-' + id }, visible: f.err(), text: f.err()"></span>
     <span class="kp-h" data-bind="visible: !f.err() && ko.unwrap(hint), text: ko.unwrap(hint)"></span>
   </div>
 </script>
@@ -104,7 +104,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
   <div class="wpick">
     <!-- ko ifnot: wizRotUnknown() -->
     <label class="wtemp" for="kui-rot-rem"><span class="wl">Left</span>
-      <input id="kui-rot-rem" class="num" type="text" inputmode="decimal" autocomplete="off" data-bind="textInput: wizRotText, enable: !wizRotWait(), attr: { 'aria-invalid': wizRotErr() ? 'true' : 'false' }">
+      <input id="kui-rot-rem" class="num" type="text" inputmode="decimal" autocomplete="off" data-bind="textInput: wizRotText, enable: !wizRotWait(), attr: { 'aria-invalid': wizRotErr() ? 'true' : 'false', 'aria-describedby': wizRotErr() ? 'kui-rot-err' : null }">
       <span class="wu">mm</span></label>
     <p class="kblock" id="kui-rot-err" role="alert" data-bind="visible: wizRotErr(), text: wizRotErr()"></p>
     <table class="wtable wrot" id="kui-rot-table" data-bind="visible: wizRotRows().length">
@@ -123,7 +123,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
       <button type="button" id="kui-pid-bed" role="radio" data-bind="attr: { 'aria-checked': wizPidHeater() === 'heater_bed' ? 'true' : 'false' }, css: { 'is-on': wizPidHeater() === 'heater_bed' }, click: function () { wizPidPick('heater_bed') }"><i class="fa-solid fa-border-all" aria-hidden="true"></i><span>Bed<small>40–100 °C, usually 60</small></span></button>
     </div>
     <label class="wtemp" for="kui-pid-temp"><span class="wl">Target</span>
-      <input id="kui-pid-temp" class="num" type="number" inputmode="numeric" step="1" data-bind="textInput: wizPidTemp, attr: { min: wizPidRange().min, max: wizPidRange().max, 'aria-invalid': wizPidErr() ? 'true' : 'false' }">
+      <input id="kui-pid-temp" class="num" type="number" inputmode="numeric" step="1" data-bind="textInput: wizPidTemp, attr: { min: wizPidRange().min, max: wizPidRange().max, 'aria-invalid': wizPidErr() ? 'true' : 'false', 'aria-describedby': wizPidErr() ? 'kui-pid-err' : null }">
       <span class="wu">°C</span></label>
     <p class="kblock" id="kui-pid-err" role="alert" data-bind="visible: wizPidErr(), text: wizPidErr()"></p>
   </div>
@@ -160,21 +160,70 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
   </div>
 </script>
 
+<!-- the layer track: in the Live view card, or in the Print job card while a print runs -->
+<script type="text/html" id="kui-track">
+  <div class="track">
+    <div class="track-head">
+      <span data-bind="text: !layerTotal() ? 'Load a file to see its layers.' : (!layerTracking() ? 'This file has no layer tracking: re-slice it in Orca to pause at a layer.' + (layerEstimated() ? ' Current layer worked out from Z.' : '') : ((isPrinting() || isPaused()) ? 'Layers. Click one to pause there.' : 'Layers. Click one to pause there once the print starts.'))"></span>
+      <span data-bind="html: armedTrackText()"></span>
+    </div>
+    <div class="layerwrap">
+      <div class="laytip" aria-hidden="true" id="kui-laytip"></div>
+      <div class="layers" id="kui-layers" aria-label="Layer track" data-bind="foreach: layerCells, css: { off: !layerTracking() }, event: { mousemove: trackMove, mouseleave: trackLeave }">
+        <button data-bind="css: $data.cls, attr: { 'aria-label': $data.title, 'data-layer': $data.layer }, click: function() { $root.trackClick($data.layer) }"></button>
+      </div>
+    </div>
+    <div class="track-foot" data-bind="foreach: layerTicks"><span class="num" data-bind="text: $data"></span></div>
+    <div class="laylegend" data-bind="visible: layerTotal() > 0">
+      <span><i class="sw done"></i>Printed</span><span><i class="sw now"></i>Now</span>
+      <span><i class="sw pause"></i>Pause</span><span><i class="sw m600"></i>Filament change</span>
+      <span data-bind="visible: pauseHistory().length || hero()"><i class="sw was"></i>Paused earlier</span>
+    </div>
+  </div>
+</script>
+
+<!-- a temperature tile of the printing hero: $data = { label, value, unit, aside, sp } -->
+<script type="text/html" id="kui-htile">
+  <div class="htile" data-bind="css: cls">
+    <div class="ht-head"><span data-bind="text: label"></span><span class="ht-aside" data-bind="html: aside()"></span></div>
+    <div class="ht-big num"><span data-bind="text: value()"></span><small data-bind="visible: unit, text: '\u00a0' + unit"></small><span class="ht-note" data-bind="visible: foot, text: foot ? foot() : ''"></span></div>
+    <div class="ht-plot" data-bind="css: { skel: $root.skel('temps') }">
+      <svg viewBox="0 0 300 56" preserveAspectRatio="none" role="img" data-bind="attr: { 'aria-label': sp().aria }">
+        <line class="sp-tgt" x1="0" x2="300" data-bind="visible: sp().target !== null, attr: { y1: sp().target, y2: sp().target }"></line>
+        <path class="sp-line" data-bind="attr: { d: sp().d }"></path>
+      </svg>
+      <div class="ht-axis num" aria-hidden="true"><span data-bind="text: sp().top"></span><span data-bind="text: sp().bottom"></span></div>
+    </div>
+    <div class="ht-foot"><span data-bind="text: sp().from"></span><span>now</span></div>
+  </div>
+</script>
+
 <div id="kui">
   <div class="app">
     <nav class="rail" aria-label="Main">
       <div class="mark" aria-hidden="true">K2</div>
       <a class="im-nudge" href="?kui=printer" data-bind="click: nav, attr: { 'aria-current': route() === 'printer' ? 'page' : null }"><i class="fa-solid fa-print"></i>Printer</a>
       <a class="im-nudge" href="?kui=macros" data-bind="click: nav, attr: { 'aria-current': route() === 'macros' ? 'page' : null }"><i class="fa-solid fa-table-cells-large"></i>Macros</a>
-      <a class="im-nudge" href="?kui=tune" data-bind="click: nav, attr: { 'aria-current': route() === 'tune' ? 'page' : null }"><i class="fa-solid fa-sliders"></i>Tune</a>
-      <a class="im-nudge" href="?kui=plot" data-bind="click: nav, attr: { 'aria-current': route() === 'plot' ? 'page' : null }"><i class="fa-solid fa-pen-nib"></i>Plot</a>
+      <a class="im-nudge inmore" href="?kui=tune" data-bind="click: nav, attr: { 'aria-current': route() === 'tune' ? 'page' : null }"><i class="fa-solid fa-sliders"></i>Tune</a>
+      <a class="im-nudge inmore" href="?kui=plot" data-bind="click: nav, attr: { 'aria-current': route() === 'plot' ? 'page' : null }"><i class="fa-solid fa-pen-nib"></i>Plot</a>
       <a class="im-nudge" href="?kui=insight" data-bind="click: nav, attr: { 'aria-current': route() === 'insight' ? 'page' : null }"><i class="fa-solid fa-chart-line"></i>Insight</a>
-      <a class="im-nudge" href="?kui=files" data-bind="click: nav, attr: { 'aria-current': route() === 'files' ? 'page' : null }"><i class="fa-regular fa-folder-open"></i>Files</a>
-      <a class="im-nudge" href="?kui=mesh" data-bind="click: nav, attr: { 'aria-current': route() === 'mesh' ? 'page' : null }"><i class="fa-solid fa-chart-area"></i>Mesh</a>
-      <a class="im-nudge" href="?kui=klipper" data-bind="click: nav, attr: { 'aria-current': (route() === 'klipper' || route() === 'editor') ? 'page' : null }"><i class="fa-solid fa-microchip"></i>Klipper</a>
+      <a class="im-nudge r-files" href="?kui=files" data-bind="click: nav, attr: { 'aria-current': route() === 'files' ? 'page' : null }"><i class="fa-regular fa-folder-open"></i>Files</a>
+      <a class="im-nudge inmore" href="?kui=mesh" data-bind="click: nav, attr: { 'aria-current': route() === 'mesh' ? 'page' : null }"><i class="fa-solid fa-chart-area"></i>Mesh</a>
+      <a class="im-nudge inmore" href="?kui=klipper" data-bind="click: nav, attr: { 'aria-current': (route() === 'klipper' || route() === 'editor') ? 'page' : null }"><i class="fa-solid fa-microchip"></i>Klipper</a>
       <span class="sep"></span>
-      <a class="im-gear" href="javascript:void(0)" data-bind="click: openSettings"><i class="fa-solid fa-gear"></i>Settings</a>
+      <a class="im-gear inmore" href="javascript:void(0)" data-bind="click: openSettings"><i class="fa-solid fa-gear"></i>Settings</a>
+      <button type="button" class="rmore im-nudge" id="kui-more-btn" aria-haspopup="dialog" aria-controls="kui-more" data-bind="click: toggleMore, attr: { 'aria-expanded': moreOpen() ? 'true' : 'false', 'aria-current': moreRoute() ? 'page' : null }"><i class="fa-solid fa-ellipsis"></i>More</button>
     </nav>
+    <div class="morescrim" data-bind="visible: moreOpen, click: closeMore"></div>
+    <div class="kmore" id="kui-more" role="dialog" aria-modal="true" aria-labelledby="kui-more-h" data-bind="css: { open: moreOpen }, attr: { 'aria-hidden': moreOpen() ? null : 'true' }, event: { keydown: moreKey }">
+      <div class="moregrip" aria-hidden="true"><span></span></div>
+      <h2 class="sr" id="kui-more-h">More pages</h2>
+      <a class="im-nudge" href="?kui=tune" data-bind="click: navMore, attr: { 'aria-current': route() === 'tune' ? 'page' : null, tabindex: moreOpen() ? null : -1 }"><i class="fa-solid fa-sliders"></i><span>Tune<small>Live sliders and calibration</small></span></a>
+      <a class="im-nudge" href="?kui=plot" data-bind="click: navMore, attr: { 'aria-current': route() === 'plot' ? 'page' : null, tabindex: moreOpen() ? null : -1 }"><i class="fa-solid fa-pen-nib"></i><span>Plot<small>PCB pen plotter</small></span></a>
+      <a class="im-nudge" href="?kui=mesh" data-bind="click: navMore, attr: { 'aria-current': route() === 'mesh' ? 'page' : null, tabindex: moreOpen() ? null : -1 }"><i class="fa-solid fa-chart-area"></i><span>Mesh<small>Bed height map</small></span></a>
+      <a class="im-nudge" href="?kui=klipper" data-bind="click: navMore, attr: { 'aria-current': (route() === 'klipper' || route() === 'editor') ? 'page' : null, tabindex: moreOpen() ? null : -1 }"><i class="fa-solid fa-microchip"></i><span>Klipper<small>Firmware, log and config files</small></span></a>
+      <a class="im-gear" href="javascript:void(0)" data-bind="click: settingsMore, attr: { tabindex: moreOpen() ? null : -1 }"><i class="fa-solid fa-gear"></i><span>Settings<small>OctoPrint settings</small></span></a>
+    </div>
 
     <main class="main" id="kui-main" data-bind="css: { 'dock-open': dockOpen() }, event: { scroll: mainScroll }">
 
@@ -182,23 +231,29 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
       <section data-bind="visible: route() === 'printer'" aria-labelledby="kui-h1-printer">
         <header class="top">
           <h1 id="kui-h1-printer">Kobra 2 Neo</h1>
-          <span class="finding" data-bind="html: printerFinding()"></span>
+          <span class="finding" data-bind="html: loading('status') ? '' : printerFinding(), css: { skel: skel('status'), 'skel-finding': skel('status') }, attr: { 'aria-busy': loading('status') ? 'true' : null }"></span>
+          <span class="hpill" role="status" data-bind="visible: hero(), css: heroPill().kind"><span class="hdot" aria-hidden="true"></span><span data-bind="text: heroPill().text"></span></span>
           <div class="right" data-bind="template: { name: 'kui-topright' }"></div>
         </header>
 
-        <div class="canvas" id="kui-canvas">
-          <section class="card wide" id="kui-live" aria-labelledby="kui-h-view">
+        <div class="canvas" id="kui-canvas" data-bind="css: { hero: hero() }">
+          <section class="card wide kc-live" id="kui-live" aria-labelledby="kui-h-view">
             <h2 id="kui-h-view">Live view
-              <span class="seg" style="margin-left:auto" role="group" aria-label="View">
-                <button data-bind="attr: { 'aria-pressed': viewMode() === 'webcam' ? 'true' : 'false' }, click: function() { setViewMode('webcam') }"><i class="fa-solid fa-video"></i>Webcam</button>
-                <button data-bind="attr: { 'aria-pressed': viewMode() === '3d' ? 'true' : 'false' }, click: function() { setViewMode('3d') }"><i class="fa-solid fa-cube"></i><span>3D<span class="long"> toolpath</span></span></button>
-                <button data-bind="attr: { 'aria-pressed': viewMode() === '2d' ? 'true' : 'false' }, click: function() { setViewMode('2d') }"><i class="fa-regular fa-square"></i><span>2D<span class="long"> layer</span></span></button>
+              <span class="seg" style="margin-left:auto" role="tablist" aria-label="View">
+                <button role="tab" id="kui-tab-webcam" aria-controls="kui-v-webcam" data-bind="attr: { 'aria-selected': viewMode() === 'webcam' ? 'true' : 'false', tabindex: viewMode() === 'webcam' ? 0 : -1 }, click: function() { setViewMode('webcam') }"><i class="fa-solid fa-video"></i>Webcam</button>
+                <button role="tab" id="kui-tab-3d" aria-controls="kui-v-3d" data-bind="attr: { 'aria-selected': viewMode() === '3d' ? 'true' : 'false', tabindex: viewMode() === '3d' ? 0 : -1 }, click: function() { setViewMode('3d') }"><i class="fa-solid fa-cube"></i><span>3D<span class="long"> toolpath</span></span></button>
+                <button role="tab" id="kui-tab-2d" aria-controls="kui-v-2d" data-bind="attr: { 'aria-selected': viewMode() === '2d' ? 'true' : 'false', tabindex: viewMode() === '2d' ? 0 : -1 }, click: function() { setViewMode('2d') }"><i class="fa-regular fa-square"></i><span>2D<span class="long"> layer</span></span></button>
               </span></h2>
             <div class="pane">
-              <div class="v" id="kui-v-webcam" data-bind="visible: viewMode() === 'webcam'">
+              <div class="v" id="kui-v-webcam" role="tabpanel" aria-labelledby="kui-tab-webcam" data-bind="visible: viewMode() === 'webcam'">
+                <div class="skel camskel" aria-hidden="true" data-bind="visible: webcamUrl() && camState() === 'connecting'"></div>
                 <img id="kui-webcam" alt="Live webcam of the printer">
                 <div class="v-empty" data-bind="visible: !webcamUrl()"><i class="fa-solid fa-video-slash"></i>No webcam stream is set up in OctoPrint</div>
                 <div class="camchip" data-bind="visible: webcamUrl() && camState() === 'live'" aria-hidden="true"><i class="dot"></i>Live<span class="num" data-bind="visible: camFps() > 0, text: camFps() + ' fps'"></span></div>
+                <div class="camtools" data-bind="visible: webcamUrl() && camState() === 'live'">
+                  <button type="button" class="iconbtn" aria-label="Save a snapshot" title="Save a snapshot" data-bind="click: camSnapshot"><i class="fa-solid fa-camera" aria-hidden="true"></i></button>
+                  <button type="button" class="iconbtn" aria-label="Full screen" title="Full screen" data-bind="click: camFullscreen"><i class="fa-solid fa-expand" aria-hidden="true"></i></button>
+                </div>
                 <div class="camwait" role="status" aria-live="polite" data-bind="visible: webcamUrl() && (camState() === 'connecting' || camState() === 'retrying'), css: { retrying: camState() === 'retrying' }">
                   <span class="spin" aria-hidden="true"></span>
                   <span data-bind="visible: camState() === 'connecting'">Connecting to the camera…</span>
@@ -206,11 +261,11 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                   <button class="kb sm im-spin" data-bind="visible: camState() === 'retrying', click: camRetryNow"><i class="fa-solid fa-rotate-right"></i>Retry now</button>
                 </div>
               </div>
-              <div class="v" id="kui-v-3d" data-bind="visible: viewMode() === '3d'">
+              <div class="v" id="kui-v-3d" role="tabpanel" aria-labelledby="kui-tab-3d" data-bind="visible: viewMode() === '3d'">
                 <div class="v-empty" data-bind="visible: !has3d()"><i class="fa-solid fa-cube"></i>Install PrettyGCode to see the 3D toolpath</div>
               </div>
-              <div class="v" id="kui-v-2d" data-bind="visible: viewMode() === '2d'">
-                <div class="v-empty" data-bind="visible: !has2d()"><i class="fa-regular fa-square"></i>OctoPrint's GCode Viewer is turned off</div>
+              <div class="v" id="kui-v-2d" role="tabpanel" aria-labelledby="kui-tab-2d" data-bind="visible: viewMode() === '2d'">
+                <div class="v-empty" data-bind="visible: !has2d()"><i class="fa-regular fa-square"></i>OctoPrint’s GCode Viewer is turned off</div>
               </div>
               <div class="objs pop" data-bind="visible: objects().length">
                 <button class="kb sm" data-bind="click: function() { toggleMenu('objects') }, attr: { 'aria-expanded': openMenu() === 'objects' }"><i class="fa-solid fa-shapes"></i><span data-bind="text: 'Objects ' + objectsActive() + '/' + objects().length"></span></button>
@@ -235,30 +290,71 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                 </g>
                 <!-- /ko -->
               </svg>
-              <div class="hud" data-bind="visible: viewMode() !== 'webcam' && layerTotal() > 0 && (isPrinting() || isPaused())">Following layer <span class="num" data-bind="text: layerCurrent()"></span> · Z <span class="num" data-bind="text: zNow()"></span> mm</div>
+              <div class="hhud" data-bind="visible: hero()">
+                <div class="hh-pct"><span>Progress</span><b class="num" data-bind="text: heroPct()"></b></div>
+                <div class="hh-layer" data-bind="visible: layerTotal() > 0"><span>Layer</span><b class="num"><span data-bind="text: layerCurrent()"></span><small data-bind="text: '/' + layerTotal()"></small></b></div>
+                <div class="hh-left"><span>Left</span><b class="num" data-bind="text: heroLeft()"></b></div>
+                <div><span>Nozzle</span><b class="num"><span data-bind="text: toolActual().toFixed(1)"></span><small>&nbsp;°C</small></b></div>
+                <div><span>Bed</span><b class="num"><span data-bind="text: bedActual().toFixed(1)"></span><small>&nbsp;°C</small></b></div>
+                <div class="hh-bar" role="progressbar" aria-label="Print progress" aria-valuemin="0" aria-valuemax="100" data-bind="attr: { 'aria-valuenow': Math.floor(progress()) }"><i data-bind="style: { transform: barX(progress()) }"></i></div>
+              </div>
+              <div class="hud" data-bind="visible: !hero() && viewMode() !== 'webcam' && layerTotal() > 0 && (isPrinting() || isPaused())">Following layer <span class="num" data-bind="text: layerCurrent()"></span> · Z <span class="num" data-bind="text: zNow()"></span> mm</div>
             </div>
-            <div class="track">
-              <div class="track-head">
-                <span data-bind="text: !layerTotal() ? 'Load a file to see its layers.' : (!layerTracking() ? 'This file has no layer tracking: re-slice it in Orca to pause at a layer.' + (layerEstimated() ? ' Current layer worked out from Z.' : '') : ((isPrinting() || isPaused()) ? 'Layers. Click one to pause there.' : 'Layers. Click one to pause there once the print starts.'))"></span>
-                <span data-bind="html: armedTrackText()"></span>
-              </div>
-              <div class="layerwrap">
-                <div class="laytip" aria-hidden="true" id="kui-laytip"></div>
-                <div class="layers" id="kui-layers" aria-label="Layer track" data-bind="foreach: layerCells, css: { off: !layerTracking() }, event: { mousemove: trackMove, mouseleave: trackLeave }">
-                  <button data-bind="css: $data.cls, attr: { 'aria-label': $data.title, 'data-layer': $data.layer }, click: function() { $root.trackClick($data.layer) }"></button>
-                </div>
-              </div>
-              <div class="track-foot" data-bind="foreach: layerTicks"><span class="num" data-bind="text: $data"></span></div>
-              <div class="laylegend" data-bind="visible: layerTotal() > 0">
-                <span><i class="sw done"></i>Printed</span><span><i class="sw now"></i>Now</span>
-                <span><i class="sw pause"></i>Pause</span><span><i class="sw m600"></i>Filament change</span>
-                <span data-bind="visible: pauseHistory().length"><i class="sw was"></i>Paused earlier</span>
-              </div>
-            </div>
+            <!-- ko ifnot: hero() --><div data-bind="template: { name: 'kui-track' }"></div><!-- /ko -->
           </section>
 
-          <section class="card" aria-labelledby="kui-h-job">
+          <section class="card kc-job" aria-labelledby="kui-h-job">
             <h2 id="kui-h-job">Print job<!-- ko if: (isPrinting() || isPaused()) && !plotRunning() --> <i class="fa-solid fa-print im-running" aria-hidden="true"></i><!-- /ko --> <span class="aside" data-bind="html: jobAside()"></span></h2>
+            <!-- ko if: loading('status') -->
+            <div class="skel-set" aria-hidden="true" data-bind="visible: skel('status')"><div class="skel skel-row"></div><div class="skel skel-line mid"></div><div class="skel skel-pill"></div></div>
+            <!-- /ko -->
+            <!-- ko if: !loading('status') && hero() -->
+            <div class="hjob" data-bind="css: { paused: isPaused(), 'loaded-in': fresh('status') }">
+              <div class="hring">
+                <svg viewBox="0 0 196 196" role="img" data-bind="attr: { 'aria-label': heroPct() + ' printed' }">
+                  <circle class="hr-track" cx="98" cy="98" r="70"></circle>
+                  <circle class="hr-fill" cx="98" cy="98" r="70" transform="rotate(-90 98 98)" data-bind="attr: { 'stroke-dasharray': heroRingC }, style: { strokeDashoffset: heroRing() + 'px' }"></circle>
+                </svg>
+                <div class="hr-img">
+                  <!-- ko if: jobThumb() --><img data-bind="attr: { src: jobThumb() }" alt=""><!-- /ko -->
+                  <!-- ko ifnot: jobThumb() --><i class="fa-solid fa-cube" aria-hidden="true"></i><!-- /ko -->
+                </div>
+              </div>
+              <div class="hj-text">
+                <div class="hj-name" data-bind="text: shortName(fileName()), attr: { title: fileName() }"></div>
+                <div class="sub"><span class="num" data-bind="text: heroElapsed()"></span> elapsed, <span class="num" data-bind="text: heroLeft()"></span> left</div>
+              </div>
+              <div class="hj-tiles">
+                <div><span>Finishes</span><b class="num" data-bind="text: heroFinish()"></b></div>
+                <div><span>Filament</span><b class="num"><span data-bind="text: heroFilament()"></span><small>&nbsp;m</small></b></div>
+                <div><span>Speed</span><b class="num"><span data-bind="text: heroSpeed()"></span><small>&nbsp;%</small></b></div>
+              </div>
+              <div class="hj-actions">
+                <!-- ko if: isPaused() --><button class="kb primary im-print" data-bind="click: resumePrint"><i class="fa-solid fa-play"></i>Resume</button><!-- /ko -->
+                <!-- ko ifnot: isPaused() --><button class="kb primary" data-bind="click: pausePrint"><i class="fa-solid fa-pause"></i>Pause</button><!-- /ko -->
+                <button class="kb" data-bind="enable: isPrinting(), click: function() { gcode('M600') }"><i class="fa-solid fa-arrows-rotate"></i><span>Change filament<span class="long"> now</span></span></button>
+                <button class="kb danger" data-bind="click: cancelPrint"><i class="fa-solid fa-stop"></i>Cancel…</button>
+              </div>
+              <!-- always one row, armed or not: arming, clearing or a past pause never changes the card's height -->
+              <div class="armed" data-bind="css: { none: !armedText() }, attr: { title: armedText().replace(/<[^>]+>/g, '') || null }"><i class="fa-regular fa-bell"></i><span data-bind="html: armedText() || 'No pause armed'"></span><button class="iconbtn sm" aria-label="Clear the armed pause" data-bind="visible: armedText(), click: clearPauseLayer"><i class="fa-solid fa-xmark"></i></button></div>
+              <details class="hj-later">
+                <summary><i class="fa-solid fa-chevron-right" aria-hidden="true"></i>Pause later</summary>
+                <div class="pauseat">
+                  <span class="layerbox"><span class="pre">Layer</span><input class="num" inputmode="numeric" autocomplete="off" aria-label="Layer number" placeholder="50…" data-bind="textInput: pauseLayerInput, event: { keydown: pauseLayerKey }"></span>
+                  <button class="kb sm" data-bind="enable: isOperational(), click: setPauseAtLayer"><i class="fa-solid fa-pause"></i>Pause at layer</button>
+                </div>
+                <div class="grid2" style="margin-top:8px">
+                  <button class="kb sm" data-bind="enable: isOperational(), click: setPauseNextLayer"><i class="fa-solid fa-forward-step"></i>Next layer</button>
+                  <span class="seg" role="group" aria-label="What happens at that layer" style="justify-content:center">
+                    <button data-bind="attr: { 'aria-pressed': pauseMacro() === 'PAUSE' ? 'true' : 'false' }, click: function() { pauseMacro('PAUSE') }">Pause</button>
+                    <button data-bind="attr: { 'aria-pressed': pauseMacro() === 'M600' ? 'true' : 'false' }, click: function() { pauseMacro('M600') }">M600</button>
+                  </span>
+                </div>
+              </details>
+              <div data-bind="template: { name: 'kui-track' }"></div>
+            </div>
+            <!-- /ko -->
+            <!-- ko if: !loading('status') && !hero() -->
             <!-- ko if: fileName() && !plotRunning() -->
             <div class="job">
               <!-- ko if: jobThumb() --><img data-bind="attr: { src: jobThumb() }" alt=""><!-- /ko -->
@@ -272,7 +368,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
               <div class="kpj-head"><i class="fa-solid fa-pen-nib" aria-hidden="true" data-bind="css: { 'im-running im-draw': !plotPaused() }"></i><span class="name" data-bind="text: plotRunName()"></span>
                 <span class="kpj-live"><i class="fa-solid fa-circle im-live" aria-hidden="true"></i><span data-bind="text: plotPaused() ? 'Plot paused' : 'Plotting'"></span></span></div>
               <div class="klead"><span class="big num" data-bind="text: plotRunPct() + '%'"></span><span class="sub">by file position · the pen is on</span></div>
-              <div class="kbar"><i data-bind="style: { width: plotRunPct() + '%' }"></i></div>
+              <div class="kbar"><i data-bind="style: { transform: $root.barX(plotRunPct()) }"></i></div>
               <button type="button" class="kb sm" id="kui-plotjob-open" data-bind="click: plotRunOpen"><i class="fa-solid fa-pen-nib" aria-hidden="true"></i>Open in the Plot tab</button>
             </div>
             <!-- /ko -->
@@ -282,7 +378,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
             <!-- /ko -->
             <!-- ko if: (isPrinting() || isPaused()) && !plotRunning() -->
             <div class="klead"><span class="big num" data-bind="text: progress().toFixed(1) + '%'"></span><span class="sub" data-bind="html: layerTotal() > 0 ? 'layer <span class=&quot;num&quot;>' + layerCurrent() + '</span> of <span class=&quot;num&quot;>' + layerTotal() + '</span>' : 'by file position'"></span></div>
-            <div class="kbar"><i data-bind="style: { width: progress() + '%' }"></i></div>
+            <div class="kbar"><i data-bind="style: { transform: $root.barX(progress()) }"></i></div>
             <div class="meta meta4">
               <div>Elapsed<span class="num" data-bind="text: fmtDurS(printTime())"></span></div>
               <div>Left<span class="num" data-bind="text: fmtDurS(timeLeft())"></span></div>
@@ -327,24 +423,27 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
               <div class="armed" data-bind="visible: armedText()"><i class="fa-regular fa-bell"></i><span data-bind="html: armedText()"></span><button class="iconbtn sm" aria-label="Clear the armed pause" data-bind="click: clearPauseLayer"><i class="fa-solid fa-xmark"></i></button></div>
             </div>
             <!-- /ko -->
+            <!-- /ko -->
           </section>
 
-          <section class="card" id="kui-tunecard" aria-labelledby="kui-h-tunecard" data-bind="visible: tuneCardVisible()">
-            <h2 id="kui-h-tunecard">Tune <a class="aside" href="?kui=tune" data-bind="click: nav">More</a></h2>
+          <section class="card kc-tune" id="kui-tunecard" aria-labelledby="kui-h-tunecard" data-bind="visible: tuneCardVisible()">
+            <h2 id="kui-h-tunecard">Live tune <a class="aside" href="?kui=tune" data-bind="click: nav">More</a></h2>
             <p class="kblock" data-bind="visible: tuneBlock(), text: tuneBlock() + '. The sliders work again once it is ready.'"></p>
             <div class="knobs" data-bind="template: { name: 'kui-knob', foreach: tunePrintRows }"></div>
+            <div class="hfan"><span class="sub">Part fan</span><span class="hbar" aria-hidden="true"><i data-bind="style: { transform: barX(fanSpeed() * 100) }"></i></span><span class="num" data-bind="text: Math.round(fanSpeed() * 100) + '%'"></span></div>
           </section>
 
-          <section class="card" id="kui-quick" aria-labelledby="kui-h-quick" data-bind="visible: quickItems().length">
+          <section class="card kc-quick" id="kui-quick" aria-labelledby="kui-h-quick" data-bind="visible: quickItems().length">
             <h2 id="kui-h-quick">Quick macros <a class="aside" href="?kui=macros" data-bind="click: nav">All macros</a></h2>
             <div class="qgrid" data-bind="foreach: quickItems">
               <button class="kb qm im-print" data-bind="click: $root.quickRun, enable: !$root.quickBlocked($data), attr: { 'data-name': key, title: label + (chips.length ? ' · ' + chips.map(function (c) { return c.k + ' ' + c.v; }).join(', ') : '') }"><i class="fa-solid" data-bind="css: icon"></i><span data-bind="text: short"></span></button>
             </div>
           </section>
 
-          <section class="card wide" aria-labelledby="kui-h-recent">
+          <section class="card wide kc-recent" aria-labelledby="kui-h-recent">
             <h2 id="kui-h-recent">Recent files <a class="aside" href="?kui=files" data-bind="click: nav">All <span class="num" data-bind="text: fileCount()"></span> files</a></h2>
-            <ul class="gallery" data-bind="foreach: recentFiles">
+            <ul class="gallery" aria-hidden="true" data-bind="visible: skel('files'), foreach: skelRows(4)"><li><div class="skel skel-tile"></div><div class="skel skel-line mid"></div></li></ul>
+            <ul class="gallery" data-bind="foreach: recentFiles, css: { 'loaded-in': fresh('files') }">
               <li>
                 <div class="shot clickable" role="button" tabindex="0" data-bind="css: { loaded: $root.isLoaded($data) }, click: function() { $root.togglePreview($data) }, event: { keydown: function(d, e) { if (e.key === 'Enter') $root.togglePreview($data); return true } }, attr: { title: $root.isLoaded($data) ? $data.short + ' is loaded. Click to deselect it' : 'Load ' + $data.short + ' and preview it', 'aria-pressed': $root.isLoaded($data) ? 'true' : 'false' }">
                   <!-- ko if: $data.thumb --><img data-bind="attr: { src: $data.thumb, alt: $data.short }" loading="lazy"><!-- /ko -->
@@ -357,17 +456,35 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                 <div class="fm" data-bind="html: $data.metaLine"></div>
               </li>
             </ul>
-            <p class="empty" data-bind="visible: !recentFiles().length">No files yet. Upload from Orca or the Files screen.</p>
+            <p class="empty" data-bind="visible: !loading('files') && !recentFiles().length">No files yet. Upload from Orca or the Files screen.</p>
           </section>
 
-          <section class="card" aria-labelledby="kui-h-temp">
-            <h2 id="kui-h-temp">Temperatures</h2>
+          <section class="card kc-temp" aria-labelledby="kui-h-temp" data-bind="css: { wide: hero() }">
+            <h2 id="kui-h-temp">Temperatures
+              <!-- ko if: hero() -->
+              <span class="seg" style="margin-left:auto" role="tablist" aria-label="Time range" data-bind="foreach: tempsRanges">
+                <button role="tab" data-bind="text: l, attr: { id: 'kui-tr-' + k, 'aria-selected': $root.tempsRange() === k ? 'true' : 'false', tabindex: $root.tempsRange() === k ? 0 : -1 }, click: function() { $root.tempsRange(k) }"></button>
+              </span>
+              <!-- /ko -->
+            </h2>
+            <!-- ko if: hero() -->
+            <div class="htiles">
+              <div data-bind="template: { name: 'kui-htile', data: { cls: 'ht-noz', label: 'Nozzle', value: function() { return toolActual().toFixed(1) }, unit: '°C', aside: function() { return toolTarget() > 0 ? 'target <span class=&quot;num&quot;>' + Math.round(toolTarget()) + '</span>' : 'off' }, sp: sparkNozzle, foot: null } }"></div>
+              <div data-bind="template: { name: 'kui-htile', data: { cls: 'ht-bed', label: 'Bed', value: function() { return bedActual().toFixed(1) }, unit: '°C', aside: function() { return bedTarget() > 0 ? 'target <span class=&quot;num&quot;>' + Math.round(bedTarget()) + '</span>' : 'off' }, sp: sparkBed, foot: null } }"></div>
+              <div data-bind="template: { name: 'kui-htile', data: { cls: 'ht-host', label: 'Host load', value: hostLoadNow, unit: '', aside: function() { return 'CPU <span class=&quot;num&quot;>' + hostCpu() + '&nbsp;°C</span>' }, sp: sparkLoad, foot: hostResent } }"></div>
+            </div>
+            <p class="kblock" data-bind="visible: loadFailed('temps')">The temperature history didn’t load. <button type="button" class="kb sm" data-bind="click: function() { loadRetry('temps') }"><i class="fa-solid fa-rotate-right"></i>Retry</button></p>
+            <!-- /ko -->
+            <!-- ko ifnot: hero() -->
+            <div class="skel-set" aria-hidden="true" data-bind="visible: skel('status')"><div class="skel skel-row"></div><div class="skel skel-row"></div></div>
+            <!-- ko ifnot: loading('status') -->
             <div class="heater"><span class="hlabel">Nozzle</span><span class="tgt" data-bind="html: toolTarget() > 0 ? 'target <span class=&quot;num&quot;>' + Math.round(toolTarget()) + '</span>' : 'off'"></span>
               <span class="val num" data-bind="attr: { 'data-heat': toolBar().state }"><span data-bind="text: toolActual().toFixed(1)"></span><small>°C</small></span><span></span>
-              <span class="tk" data-bind="attr: { 'data-heat': toolBar().state }"><i data-bind="style: { clipPath: toolBar().clip }"></i><em data-bind="style: { left: toolBar().edge }"></em><b data-bind="visible: toolTarget() > 0, style: { left: pct(toolTarget(), 280) }"></b></span></div>
+              <span class="tk" data-bind="attr: { 'data-heat': toolBar().state }"><i data-bind="style: { clipPath: toolBar().clip }"></i><em data-bind="style: { transform: 'translateX(' + toolBar().edge + ')' }"></em><b data-bind="visible: toolTarget() > 0, style: { transform: 'translateX(' + pct(toolTarget(), 280) + ')' }"></b></span></div>
             <div class="heater"><span class="hlabel">Bed</span><span class="tgt" data-bind="html: bedTarget() > 0 ? 'target <span class=&quot;num&quot;>' + Math.round(bedTarget()) + '</span>' : 'off'"></span>
               <span class="val num" data-bind="attr: { 'data-heat': bedBar().state }"><span data-bind="text: bedActual().toFixed(1)"></span><small>°C</small></span><span></span>
-              <span class="tk" data-bind="attr: { 'data-heat': bedBar().state }"><i data-bind="style: { clipPath: bedBar().clip }"></i><em data-bind="style: { left: bedBar().edge }"></em><b data-bind="visible: bedTarget() > 0, style: { left: pct(bedTarget(), 120) }"></b></span></div>
+              <span class="tk" data-bind="attr: { 'data-heat': bedBar().state }"><i data-bind="style: { clipPath: bedBar().clip }"></i><em data-bind="style: { transform: 'translateX(' + bedBar().edge + ')' }"></em><b data-bind="visible: bedTarget() > 0, style: { transform: 'translateX(' + pct(bedTarget(), 120) + ')' }"></b></span></div>
+            <!-- /ko -->
             <div class="glabel" style="margin-top:12px">Preheat</div>
             <div class="grid3">
               <button class="kb sm" data-bind="enable: canHeat(), click: function() { gcode('PREHEAT MATERIAL=PLA') }"><i class="fa-solid fa-fire-flame-simple"></i>PLA</button>
@@ -376,9 +493,10 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
               <button class="kb sm" data-bind="enable: canHeat(), click: function() { gcode('PREHEAT MATERIAL=TPU') }"><i class="fa-solid fa-fire-flame-simple"></i>TPU</button>
               <button class="kb sm kspan2" data-bind="enable: canHeat(), click: function() { gcode('COOLDOWN') }"><i class="fa-regular fa-snowflake"></i>Cool down</button>
             </div>
+            <!-- /ko -->
           </section>
 
-          <section class="card" aria-labelledby="kui-h-move">
+          <section class="card kc-move" aria-labelledby="kui-h-move">
             <h2 id="kui-h-move">Motion</h2>
             <div class="jog" role="group" aria-label="Jog">
               <span></span><button class="kb im-jog-up" aria-label="Y plus" data-bind="enable: canJog(), click: function() { jog('y', 1) }"><i class="fa-solid fa-arrow-up"></i>Y</button><span></span><span></span><button class="kb im-jog-up" aria-label="Z up" data-bind="enable: canJog(), click: function() { jog('z', 1) }"><i class="fa-solid fa-arrow-up"></i>Z</button>
@@ -401,7 +519,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
             </div>
           </section>
 
-          <section class="card" aria-labelledby="kui-h-fil">
+          <section class="card kc-fil" aria-labelledby="kui-h-fil">
             <h2 id="kui-h-fil">Filament</h2>
             <div class="grid2">
               <button class="kb" data-bind="enable: canFilament(), click: function() { gcode('LOAD_FILAMENT') }"><i class="fa-solid fa-arrow-down-long"></i>Load</button>
@@ -413,7 +531,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
             <p class="note">While printing, load and purge happen at the park spot. When idle, the head goes to the purge tower at X0 and wipes afterwards.</p>
           </section>
 
-          <section class="card" aria-labelledby="kui-h-mach">
+          <section class="card kc-mach" aria-labelledby="kui-h-mach">
             <h2 id="kui-h-mach">Machine</h2>
             <div class="group"><div class="grid2">
               <button class="kb sm" data-bind="enable: canHomeHeat(), click: function() { gcode('G28') }"><i class="fa-solid fa-house"></i>Home</button>
@@ -446,13 +564,14 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
               <h2 id="kui-h-deck">Deck <span class="aside">
                 <span class="seg" role="group" aria-label="Order">
                   <button data-bind="attr: { 'aria-pressed': deckView() === 'groups' ? 'true' : 'false' }, click: function () { setDeckView('groups') }">Groups</button>
-                  <button data-bind="attr: { 'aria-pressed': deckView() === 'az' ? 'true' : 'false' }, enable: !deckEdit(), click: function () { setDeckView('az') }">A–Z</button>
+                  <button data-bind="attr: { 'aria-pressed': deckView() === 'az' ? 'true' : 'false' }, enable: !deckEdit(), click: function () { setDeckView('az') }">A to Z</button>
                   <button data-bind="attr: { 'aria-pressed': deckView() === 'used' ? 'true' : 'false' }, enable: !deckEdit(), click: function () { setDeckView('used') }">Most used</button>
                 </span>
                 <button class="kb sm" id="kui-deck-edit" data-bind="visible: canEditDeck(), css: { accent: deckEdit() }, click: toggleDeckEdit"><i class="fa-solid" data-bind="css: deckEdit() ? 'fa-check' : 'fa-pen'"></i><span data-bind="text: deckEdit() ? 'Done' : 'Edit deck'"></span></button>
               </span></h2>
-              <p class="empty" data-bind="visible: !deckLoaded()">Reading macros from Klipper…</p>
-              <div id="kui-deck" class="deck" data-bind="css: { editing: deckEdit() }, foreach: deckItems">
+              <div class="skel-set skel-deck" aria-hidden="true" data-bind="visible: skel('macros')"><div class="skel skel-line short"></div><!-- ko foreach: skelRows(9) --><div class="skel skel-pill"></div><!-- /ko --></div>
+              <p class="empty" data-bind="visible: loadFailed('macros') && !deckLoaded()">Klipper didn’t send its macros. <button type="button" class="kb sm" data-bind="click: function() { loadRetry('macros') }"><i class="fa-solid fa-rotate-right"></i>Retry</button></p>
+              <div id="kui-deck" class="deck" data-bind="css: { editing: deckEdit(), 'loaded-in': fresh('macros') }, foreach: deckItems">
                 <!-- ko if: $data.isLabel -->
                 <div class="lbl3" data-bind="attr: { 'data-group': id, 'data-flip': key }"><span data-bind="text: name, click: $root.renameGroup, css: { renamable: $root.deckEdit() && id !== 'all' }"></span><span class="line"></span></div>
                 <!-- /ko -->
@@ -508,10 +627,10 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                   </span>
                   <!-- /ko -->
                   <!-- ko ifnot: choices.length -->
-                  <input class="finp num" autocomplete="off" spellcheck="false" data-bind="textInput: value, attr: { id: 'kui-dp-' + name, placeholder: placeholder, inputmode: kind === 'number' ? 'decimal' : 'text' }, css: { bad: err() }, event: { keydown: function (d, e) { if (e.key === 'Enter') { $root.runSelected(); return false; } return true; } }">
+                  <input class="finp num" autocomplete="off" spellcheck="false" data-bind="textInput: value, attr: { id: 'kui-dp-' + name, placeholder: placeholder, inputmode: kind === 'number' ? 'decimal' : 'text', 'aria-invalid': err() ? 'true' : null, 'aria-describedby': err() ? 'kui-dp-err-' + name : null }, css: { bad: err() }, event: { keydown: function (d, e) { if (e.key === 'Enter') { $root.runSelected(); return false; } return true; } }">
                   <!-- /ko -->
                   <span class="fh" data-bind="visible: hint, text: hint"></span>
-                  <span class="ferr" data-bind="attr: { hidden: !err() }, text: err()"></span>
+                  <span class="ferr" data-bind="attr: { hidden: !err(), id: 'kui-dp-err-' + name }, text: err()"></span>
                 </div>
               </div>
               <p class="noparams" data-bind="visible: !$root.selParams().length">No parameters.</p>
@@ -563,8 +682,9 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
             <section class="card" aria-labelledby="kui-h-live">
               <h2 id="kui-h-live">Live tuning <span class="aside"><span class="state" data-bind="text: tuneAside(), css: { warn: isPrinting() || isPaused() }"></span></span></h2>
               <p id="kui-tune-block" class="kblock" data-bind="visible: tuneBlock(), text: tuneBlock() + '. The sliders work again once it is ready.'"></p>
-              <p class="empty" data-bind="visible: !tuneKnobs().length, text: tuneError() || 'Reading the tuning values…'"></p>
-              <div id="kui-tune-knobs" class="knobs" data-bind="template: { name: 'kui-knob', foreach: tuneKnobs }"></div>
+              <div class="skel-set" aria-hidden="true" data-bind="visible: !tuneKnobs().length && !tuneError() && skel('tune')"><!-- ko foreach: skelRows(5) --><div class="skel skel-row"></div><!-- /ko --></div>
+              <p class="empty" data-bind="visible: !tuneKnobs().length && (tuneError() || loadFailed('tune')), text: tuneError() || 'The tuning values didn’t load. Reload the page to try again.'"></p>
+              <div id="kui-tune-knobs" class="knobs" data-bind="css: { 'loaded-in': fresh('tune') }, template: { name: 'kui-knob', foreach: tuneKnobs }"></div>
               <div class="kactions" id="kui-tune-actions">
                 <button type="button" class="kb" id="kui-tune-revert" data-bind="enable: tuneChanged().length > 0 && !tuneBlock(), click: tuneRevert"><i class="fa-solid fa-rotate-left"></i>Revert all to config</button>
                 <button type="button" class="kb accent" id="kui-tune-save" data-bind="enable: tuneSaveable().length > 0 && !tuneBlock(), click: tuneSaveOpen"><i class="fa-regular fa-floppy-disk"></i>Save to config…</button>
@@ -621,7 +741,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                 <label class="kp-search"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><input id="kui-plot-q" type="search" autocomplete="off" spellcheck="false" placeholder="Search designs" aria-label="Search designs" data-bind="textInput: plotQuery"></label>
                 <span class="seg kp-seg" id="kui-plot-sort" role="group" aria-label="Sort">
                   <button type="button" data-sort="recent" data-bind="attr: { 'aria-pressed': plotSort() === 'recent' ? 'true' : 'false' }, click: function () { plotSortBy('recent') }">Recent</button>
-                  <button type="button" data-sort="az" data-bind="attr: { 'aria-pressed': plotSort() === 'az' ? 'true' : 'false' }, click: function () { plotSortBy('az') }">A–Z</button>
+                  <button type="button" data-sort="az" data-bind="attr: { 'aria-pressed': plotSort() === 'az' ? 'true' : 'false' }, click: function () { plotSortBy('az') }">A to Z</button>
                   <button type="button" data-sort="most" data-bind="attr: { 'aria-pressed': plotSort() === 'most' ? 'true' : 'false' }, click: function () { plotSortBy('most') }">Most drawn</button>
                 </span>
               </div>
@@ -633,6 +753,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                 <span>or the .GTL / .GBL / .DRL files. The layers are picked out for you.</span>
                 <span class="kb sm kp-choose im-lift"><i class="fa-solid fa-arrow-up-from-bracket" aria-hidden="true"></i>Choose files</span>
               </button>
+              <!-- ko foreach: skel('plot') ? skelRows(3) : [] --><div class="skel kp-skel" aria-hidden="true"></div><!-- /ko -->
               <!-- ko foreach: plotCards -->
               <button type="button" class="kp-card" data-bind="attr: { 'data-id': id, 'aria-pressed': sel ? 'true' : 'false' }, css: { sel: sel }, click: $root.plotPickCard">
                 <span class="kp-thumb"><!-- ko if: thumb --><img alt="" data-bind="attr: { src: thumb }"><!-- /ko --><!-- ko ifnot: thumb --><i class="fa-solid fa-microchip" aria-hidden="true"></i><!-- /ko --></span>
@@ -708,7 +829,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                 </div>
               </div>
               <!-- /ko -->
-              <div class="kp-where"><i class="fa-solid fa-circle-info" aria-hidden="true"></i>Designs and their plot files live in the plugin's own folder and run through Klipper's SD card, so they never appear among your print files.</div>
+              <div class="kp-where"><i class="fa-solid fa-circle-info" aria-hidden="true"></i>Designs and their plot files live in the plugin’s own folder and run through Klipper’s SD card, so they never appear among your print files.</div>
             </div>
             <div class="kp-pfoot">
               <div class="kp-row">
@@ -782,7 +903,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
             <div class="kp-pwrap">
             <div class="kp-pbody" id="kui-plot-drawing" data-bind="visible: plotDrawingView()">
               <div class="kp-dwrap">
-                <div class="kp-dbar" id="kui-plot-dbar" role="progressbar" aria-label="Plot progress" aria-valuemin="0" aria-valuemax="100" data-bind="attr: { 'aria-valuenow': parseInt(plotDPct(), 10) }"><i data-bind="style: { width: plotDPct() }"></i></div>
+                <div class="kp-dbar" id="kui-plot-dbar" role="progressbar" aria-label="Plot progress" aria-valuemin="0" aria-valuemax="100" data-bind="attr: { 'aria-valuenow': parseInt(plotDPct(), 10) }"><i data-bind="style: { transform: $root.barX(plotDPct()) }"></i></div>
                 <div class="kp-kv" id="kui-plot-dkv">
                   <div><b class="num" data-bind="text: plotDPct()"></b> <span>done</span></div>
                   <div><b class="num" data-bind="text: plotDLeft()"></b> <span>left</span></div>
@@ -833,9 +954,9 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
               <div data-step="4" data-bind="css: plotStepCss(4)">
                 <button type="button" class="kp-shead" data-bind="click: function () { plotToggleStep(4) }, attr: { 'aria-expanded': plotIsOpen(4) ? 'true' : 'false' }">
                   <span class="kp-dot"><!-- ko if: plotStepState(4) === 'done' --><i class="fa-solid fa-check im-pop" aria-hidden="true"></i><!-- /ko --><!-- ko ifnot: plotStepState(4) === 'done' -->4<!-- /ko --></span>
-                  <span class="kp-t">Place on the plate's lower-left corner</span><span class="kp-r" data-bind="text: plotStepResult(4)"></span></button>
+                  <span class="kp-t">Place on the plate’s lower-left corner</span><span class="kp-r" data-bind="text: plotStepResult(4)"></span></button>
                 <!-- ko if: plotIsOpen(4) --><div class="kp-sbody">
-                  <p>Jog the pen over the plate's corner, then set the origin. The board starts 3 mm in from it.</p>
+                  <p>Jog the pen over the plate’s corner, then set the origin. The board starts 3 mm in from it.</p>
                   <div class="kp-jog">
                     <div class="kp-pad">
                       <span></span><button type="button" class="im-jog-up" data-jog="y+" aria-label="Y plus" data-bind="enable: plotCanJog(), click: function () { plotJog('y', 1) }"><i class="fa-solid fa-arrow-up"></i></button><span></span>
@@ -890,7 +1011,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                 <button type="button" class="kp-shead" data-bind="click: function () { plotToggleStep(7) }, attr: { 'aria-expanded': plotIsOpen(7) ? 'true' : 'false' }">
                   <span class="kp-dot">7</span><span class="kp-t">Draw</span><span class="kp-r" data-bind="text: plotStepResult(7)"></span></button>
                 <!-- ko if: plotIsOpen(7) --><div class="kp-sbody">
-                  <p>Draw writes the plot file, keeps it with the design and runs it from Klipper's SD card. Pause lifts the pen and parks it off the plate.</p>
+                  <p>Draw writes the plot file, keeps it with the design and runs it from Klipper’s SD card. Pause lifts the pen and parks it off the plate.</p>
                 </div><!-- /ko -->
               </div>
             </div>
@@ -960,18 +1081,18 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                     <!-- ko template: { name: 'kui-plot-field', data: { id: 'holeMin', label: 'Holes left open', hint: 'Drill guide, at most this wide' } } --><!-- /ko -->
                     <div class="kp-f"><label for="kui-plot-set-plateW">Copper plate</label>
                       <span class="kp-inp kp-pair" data-bind="css: { chg: plotFChg('plateW') || plotFChg('plateH') }">
-                        <input id="kui-plot-set-plateW" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="Plate width" data-bind="textInput: plotF('plateW').text, event: { keydown: function (d, e) { return plotFKey('plateW', d, e) }, blur: function () { return plotFSave('plateW') } }">
+                        <input id="kui-plot-set-plateW" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="Plate width" data-bind="attr: { 'aria-invalid': plotF('plateW').err() ? 'true' : null, 'aria-describedby': plotF('plateW').err() || plotF('plateH').err() ? 'kui-plot-err-plate' : null }, textInput: plotF('plateW').text, event: { keydown: function (d, e) { return plotFKey('plateW', d, e) }, blur: function () { return plotFSave('plateW') } }">
                         <span class="u kp-times" aria-hidden="true"></span>
-                        <input id="kui-plot-set-plateH" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="Plate height" data-bind="textInput: plotF('plateH').text, event: { keydown: function (d, e) { return plotFKey('plateH', d, e) }, blur: function () { return plotFSave('plateH') } }">
+                        <input id="kui-plot-set-plateH" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="Plate height" data-bind="attr: { 'aria-invalid': plotF('plateH').err() ? 'true' : null, 'aria-describedby': plotF('plateW').err() || plotF('plateH').err() ? 'kui-plot-err-plate' : null }, textInput: plotF('plateH').text, event: { keydown: function (d, e) { return plotFKey('plateH', d, e) }, blur: function () { return plotFSave('plateH') } }">
                         <span class="u">mm</span></span>
-                      <span class="kp-ferr" data-bind="visible: plotF('plateW').err() || plotF('plateH').err(), text: plotF('plateW').err() || plotF('plateH').err()"></span></div>
+                      <span class="kp-ferr" id="kui-plot-err-plate" data-bind="visible: plotF('plateW').err() || plotF('plateH').err(), text: plotF('plateW').err() || plotF('plateH').err()"></span></div>
                     <div class="kp-f kp-wide"><label class="kp-tog"><input type="checkbox" id="kui-plot-set-mirror" data-bind="checked: plotMirror"><span class="kp-sw" aria-hidden="true"></span>Mirror bottom layers (GBL) automatically</label></div>
                   </div>
                   <p class="kp-small">Fill settings are kept with this design; pen and motion settings apply to every design.</p>
                 </div>
                 <div class="kp-grp">
                   <h3><i class="fa-solid fa-droplet" aria-hidden="true"></i>This pen</h3>
-                  <div class="kp-meter" id="kui-plot-meter"><i data-bind="style: { width: plotLife().pct }"></i></div>
+                  <div class="kp-meter" id="kui-plot-meter"><i data-bind="style: { transform: $root.barX(plotLife().pct) }"></i></div>
                   <div class="kp-life"><span id="kui-plot-life"><b class="num" data-bind="text: plotLife().text"></b><span data-bind="text: plotLife().of"></span></span>
                     <button type="button" class="kb sm" id="kui-plot-newpen" data-bind="click: plotNewPen"><i class="fa-solid fa-arrows-rotate"></i>New pen</button></div>
                 </div>
@@ -1021,14 +1142,15 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
               <p class="note" data-bind="visible: !folders().length">No folders yet. New folder, then drag files onto it.</p>
               <div class="storage">
                 <div class="lbl2" style="margin:0">Storage on the Cubie</div>
-                <div class="kbar" style="margin-top:8px"><i data-bind="style: { width: storagePct() }"></i></div>
+                <div class="kbar" style="margin-top:8px"><i data-bind="style: { transform: $root.barX(storagePct()) }"></i></div>
                 <div class="sub" style="margin-top:6px" data-bind="html: storageLine()"></div>
               </div>
-              <p class="note">Files from Orca's Upload arrive here automatically. You can also drop .gcode files anywhere on this screen.</p>
+              <p class="note">Files from Orca’s Upload arrive here automatically. You can also drop .gcode files anywhere on this screen.</p>
             </aside>
             <div class="split">
               <div>
-                <div class="tiles" data-bind="foreach: tiles">
+                <div class="tiles" aria-hidden="true" data-bind="visible: skel('files'), foreach: skelRows(8)"><div class="tile skel-host"><div class="skel skel-tile"></div><div class="skel skel-line mid"></div><div class="skel skel-line short"></div></div></div>
+                <div class="tiles" data-bind="foreach: tiles, css: { 'loaded-in': fresh('files') }, attr: { 'aria-busy': loading('files') ? 'true' : null }">
                   <div class="tile" data-bind="css: { sel: $root.selectedPath() === $data.path, picked: $root.isPicked($data), loaded: $root.isLoaded($data) }, click: function() { $root.tileClick($data) }, event: { dragstart: $root.dragStart, dragover: $root.dragOverTile, drop: $root.dropOnTile }, attr: { draggable: $data.type === 'folder' ? 'false' : 'true' }">
                     <!-- ko if: $data.type === 'folder' -->
                     <div class="folder"><i class="fa-regular fa-folder"></i></div>
@@ -1057,14 +1179,14 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                     <!-- /ko -->
                   </div>
                 </div>
-                <p class="empty" data-bind="visible: !tiles().length, text: fileQuery() ? 'No files match “' + fileQuery() + '”.' : (fileList() === 'all' ? 'This folder is empty. Upload a file or drop one here.' : 'Nothing here yet.')"></p>
+                <p class="empty" data-bind="visible: !loading('files') && !tiles().length, text: fileQuery() ? 'No files match “' + fileQuery() + '”.' : (fileList() === 'all' ? 'This folder is empty. Upload a file or drop one here.' : 'Nothing here yet.')"></p>
               </div>
               <aside class="detail" data-bind="with: selectedFile">
                 <div class="big">
                   <!-- ko if: $data.thumb --><img data-bind="attr: { src: $data.thumb, alt: $data.short }"><!-- /ko -->
-                  <!-- ko ifnot: $data.thumb --><span class="noimg" style="position:absolute;inset:0;display:grid;place-items:center;font-size:40px;color:#8a8c92;background:#212023"><i class="fa-regular fa-file-code"></i></span><!-- /ko -->
+                  <!-- ko ifnot: $data.thumb --><span class="noimg"><i class="fa-regular fa-file-code"></i></span><!-- /ko -->
                 </div>
-                <h3 data-bind="text: $data.short"></h3>
+                <h2 data-bind="text: $data.short"></h2>
                 <div class="sub" data-bind="html: 'Uploaded <span class=&quot;num&quot;>' + $root.fmtDateTime($data.date) + '</span> · ' + $root.fmtSize($data.size)"></div>
                 <dl class="dl">
                   <dt>Print time</dt><dd class="num" data-bind="text: $data.printTime ? $root.fmtDur($data.printTime) : '—'"></dd>
@@ -1093,10 +1215,10 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
           <span class="kr-finding"><b data-bind="text: rulesOn() + (rulesOn() === 1 ? ' rule on' : ' rules on')"></b><!-- ko if: rulesLastSent() --> · last sent <span data-bind="text: rulesLastSent()"></span><!-- /ko --></span>
           <div class="right" data-bind="template: { name: 'kui-topright' }"></div>
         </header>
-        <div class="kr-tabs">
-          <button type="button" class="on" aria-pressed="true"><i class="kr-ico fa-solid fa-bolt" aria-hidden="true"></i>Rules</button>
-          <button type="button" disabled><i class="kr-ico fa-solid fa-chart-area" aria-hidden="true"></i>Charts <span class="kr-later">later</span></button>
-          <button type="button" disabled><i class="kr-ico fa-solid fa-clock-rotate-left" aria-hidden="true"></i>History <span class="kr-later">later</span></button>
+        <div class="kr-tabs" role="tablist" aria-label="Insight">
+          <button type="button" role="tab" aria-selected="true" tabindex="0"><i class="kr-ico fa-solid fa-bolt" aria-hidden="true"></i>Rules</button>
+          <button type="button" role="tab" aria-selected="false" tabindex="-1" disabled><i class="kr-ico fa-solid fa-chart-area" aria-hidden="true"></i>Charts <span class="kr-later">later</span></button>
+          <button type="button" role="tab" aria-selected="false" tabindex="-1" disabled><i class="kr-ico fa-solid fa-clock-rotate-left" aria-hidden="true"></i>History <span class="kr-later">later</span></button>
         </div>
         <section class="kr-ntfy" id="kui-ntfy" aria-label="Phone notifications">
           <div class="kr-nhead">
@@ -1130,6 +1252,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
           <section class="kr-listcard" id="kui-rules-listcard" aria-labelledby="kui-rules-h">
             <div class="kr-lhead"><h2 id="kui-rules-h">Rules</h2><span class="kr-count" id="kui-rules-count"></span>
               <div class="kr-tools"><button type="button" class="kb sm" id="kui-rule-new2"><i class="kr-ico fa-solid fa-plus" aria-hidden="true"></i>New rule</button></div></div>
+            <div class="skel-set" aria-hidden="true" data-bind="visible: skel('rules')"><!-- ko foreach: skelRows(4) --><div class="skel kr-skel"></div><!-- /ko --></div>
             <div class="kr-list" id="kui-rules-list"></div>
           </section>
           <section class="kr-editor" id="kui-rules-editor" aria-label="Rule editor">
@@ -1171,9 +1294,10 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
           </div>
           <div class="twocol">
             <section class="card" style="padding:20px 24px 24px" aria-labelledby="kui-h-heat">
-              <h2 id="kui-h-heat">Height map <span class="seg" style="margin-left:auto" role="group" aria-label="Mesh view">
-                <button data-bind="attr: { 'aria-pressed': meshMode() === 'map' ? 'true' : 'false' }, click: function() { setMeshMode('map') }"><i class="fa-solid fa-table-cells"></i>Map</button>
-                <button data-bind="attr: { 'aria-pressed': meshMode() === '3d' ? 'true' : 'false' }, click: function() { setMeshMode('3d') }"><i class="fa-solid fa-cube"></i>3D surface</button></span></h2>
+              <h2 id="kui-h-heat">Height map <span class="seg" style="margin-left:auto" role="tablist" aria-label="Mesh view">
+                <button role="tab" data-bind="attr: { 'aria-selected': meshMode() === 'map' ? 'true' : 'false', tabindex: meshMode() === 'map' ? 0 : -1 }, click: function() { setMeshMode('map') }"><i class="fa-solid fa-table-cells"></i>Map</button>
+                <button role="tab" data-bind="attr: { 'aria-selected': meshMode() === '3d' ? 'true' : 'false', tabindex: meshMode() === '3d' ? 0 : -1 }, click: function() { setMeshMode('3d') }"><i class="fa-solid fa-cube"></i>3D surface</button></span></h2>
+              <div class="skel mesh-skel" aria-hidden="true" data-bind="visible: skel('status')"></div>
               <!-- ko if: meshRows().length -->
               <div class="mapwrap" data-bind="visible: meshMode() === 'map'">
                 <div style="writing-mode:vertical-rl;transform:rotate(180deg);color:var(--muted);font-size:12px;text-align:center;flex:none">Back → Y</div>
@@ -1181,12 +1305,13 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
               </div>
               <div id="kui-mesh3d" data-bind="visible: meshMode() === '3d'"></div>
               <div class="heat-scale"><span class="num" data-bind="text: fmtSigned(meshMin(), 2)"></span><span class="ramp"></span><span class="num" data-bind="text: fmtSigned(meshMax(), 2) + ' mm'"></span></div>
-              <p class="note">Values are offsets from the probe's zero, in mm. The front edge is at the bottom. Klipper corrects all of this automatically while printing.</p>
+              <p class="note">Values are offsets from the probe’s zero, in mm. The front edge is at the bottom. Klipper corrects all of this automatically while printing.</p>
               <!-- /ko -->
-              <p class="empty" data-bind="visible: !meshRows().length">No mesh yet. Probe new mesh heats the bed, probes 7×7 points and saves them.</p>
+              <p class="empty" data-bind="visible: !loading('status') && !meshRows().length">No mesh yet. Probe new mesh heats the bed, probes 7×7 points and saves them.</p>
             </section>
             <section class="card" aria-labelledby="kui-h-prof">
               <h2 id="kui-h-prof">Profiles</h2>
+              <div class="skel-set" aria-hidden="true" data-bind="visible: skel('status')"><div class="skel skel-row"></div><div class="skel skel-row"></div></div>
               <ul class="cfg" data-bind="foreach: meshProfiles">
                 <li><span class="n" data-bind="text: $data.name"></span><span class="m" data-bind="text: $data.line"></span><span class="side" data-bind="html: $data.side"></span></li>
               </ul>
@@ -1217,10 +1342,11 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
           <div class="twocol">
             <section class="card" style="padding:18px 24px 20px" aria-labelledby="kui-h-msg">
               <h2 id="kui-h-msg">Messages <span class="aside"><a href="javascript:void(0)" style="text-decoration:underline" data-bind="click: clearMessages">Clear</a> · <a href="javascript:void(0)" style="text-decoration:underline" data-bind="click: copyMessages">Copy</a></span></h2>
-              <div class="logbox"><ul class="log" data-bind="foreach: messages">
+              <div class="logbox"><ul class="log" data-bind="foreach: messages, css: { 'loaded-in': fresh('klipper') }">
                 <li data-bind="css: $data.cls"><span class="ts" data-bind="text: $data.ts"></span><i class="ico fa-solid" data-bind="css: $data.icon"></i><span class="msg" data-bind="text: $data.text"></span></li>
               </ul></div>
-              <p class="empty" data-bind="visible: !messages().length">No messages since the page opened.</p>
+              <div class="skel-set" aria-hidden="true" data-bind="visible: skel('klipper')"><!-- ko foreach: skelRows(8) --><div class="skel skel-line" data-bind="css: { mid: $index() % 3 === 1, short: $index() % 3 === 2 }"></div><!-- /ko --></div>
+              <p class="empty" data-bind="visible: !loading('klipper') && !messages().length">No messages since the page opened.</p>
             </section>
             <div style="display:grid;gap:24px">
               <section class="card" aria-labelledby="kui-h-maint">
@@ -1235,6 +1361,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
               </section>
               <section class="card" aria-labelledby="kui-h-cfg">
                 <h2 id="kui-h-cfg">Config files <span class="aside">printer_data/config</span></h2>
+                <div class="skel-set" aria-hidden="true" data-bind="visible: skel('klipper')"><!-- ko foreach: skelRows(5) --><div class="skel skel-row"></div><!-- /ko --></div>
                 <ul class="cfg" data-bind="foreach: configFiles">
                   <!-- ko ifnot: $data.folder -->
                   <li><span class="n" data-bind="text: $data.name"></span><span class="m" data-bind="text: $root.configLine($data)"></span>
@@ -1287,6 +1414,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                 <button class="iconbtn sm" aria-label="Close find" data-bind="click: toggleFind"><i class="fa-solid fa-xmark"></i></button>
               </div>
               <div class="area">
+                <div class="skel-set ed-skel" aria-hidden="true" data-bind="visible: skel('editor')"><!-- ko foreach: skelRows(14) --><div class="skel skel-line" data-bind="css: { mid: $index() % 3 === 1, short: $index() % 3 === 2 }"></div><!-- /ko --></div>
                 <div class="gutter" id="kui-gutter" data-bind="foreach: edGutter"><span data-bind="text: $data.n, css: { chg: $data.chg }"></span></div>
                 <pre class="hl" id="kui-hl" aria-hidden="true" data-bind="html: edHighlight()"></pre>
                 <textarea id="kui-ed" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Config file contents" data-bind="textInput: edText, attr: { readonly: edReadOnly() }, event: { scroll: edScroll, keyup: edCaret, click: edCaret, keydown: edKey }"></textarea>
@@ -1323,7 +1451,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
   <div class="kmodalwrap" data-bind="visible: popupVisible()" role="dialog" aria-modal="true" aria-labelledby="kui-pop-h">
     <div class="kmodal">
       <button class="iconbtn sm kclose" aria-label="Close" data-bind="click: dismissPopup"><i class="fa-solid fa-xmark"></i></button>
-      <h4 id="kui-pop-h"><i class="fa-solid" data-bind="css: popupIsM600() ? 'fa-arrows-rotate' : 'fa-pause'"></i><span data-bind="text: popupTitle()"></span></h4>
+      <h2 id="kui-pop-h"><i class="fa-solid" data-bind="css: popupIsM600() ? 'fa-arrows-rotate' : 'fa-pause'"></i><span data-bind="text: popupTitle()"></span></h2>
       <p><i class="fa-solid fa-square-parking"></i> Paused and parked · <i class="fa-solid fa-fire"></i> <span data-bind="text: 'holding ' + Math.round(pauseTemp()) + ' °C'"></span></p>
       <div class="steps" data-bind="visible: popupIsM600()">
         <span><i class="fa-solid fa-arrow-up-long"></i>Unload</span><i class="fa-solid fa-chevron-right"></i>
@@ -1342,7 +1470,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
 
   <div class="kmodalwrap" id="kui-plot-result" data-bind="visible: plotResVisible()" role="dialog" aria-modal="true" aria-labelledby="kui-plot-result-h">
     <div class="kmodal kp-resdlg" data-bind="with: plotRes">
-      <h4 id="kui-plot-result-h"><i class="fa-solid" aria-hidden="true" data-bind="css: kind === 'complete' ? 'fa-circle-check im-pop' : 'fa-circle-stop'"></i><span data-bind="text: title"></span></h4>
+      <h2 id="kui-plot-result-h"><i class="fa-solid" aria-hidden="true" data-bind="css: kind === 'complete' ? 'fa-circle-check im-pop' : 'fa-circle-stop'"></i><span data-bind="text: title"></span></h2>
       <p class="kp-ressum num" data-bind="text: summary"></p>
       <!-- ko if: kind === 'complete' -->
       <div class="kp-resopts" role="radiogroup" aria-label="How it came out" data-bind="foreach: $root.plotResults">
@@ -1361,7 +1489,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
   <div class="kmodalwrap" id="kui-plot-up" data-bind="visible: !!plotUp()" role="dialog" aria-modal="true" aria-labelledby="kui-plot-up-h">
     <div class="kmodal kp-up" data-bind="with: plotUp">
       <button type="button" class="iconbtn sm kclose kp-icon" aria-label="Close" data-bind="click: $root.plotUpCancel"><i class="fa-solid fa-xmark"></i></button>
-      <h4 id="kui-plot-up-h"><i class="fa-solid fa-file-zipper"></i><span data-bind="text: 'Add ' + title"></span></h4>
+      <h2 id="kui-plot-up-h"><i class="fa-solid fa-file-zipper"></i><span data-bind="text: 'Add ' + title"></span></h2>
       <p class="kp-upsum num" data-bind="text: summary"></p>
       <div class="kp-choices" role="radiogroup" aria-label="Where it goes">
         <!-- ko if: match -->
@@ -1387,7 +1515,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
 
   <div class="kmodalwrap" data-bind="visible: confirmVisible()" role="dialog" aria-modal="true" aria-labelledby="kui-conf-h">
     <div class="kmodal">
-      <h4 id="kui-conf-h"><i class="fa-solid" data-bind="css: confirmInfo() ? 'fa-circle-info' : 'fa-triangle-exclamation'"></i><span data-bind="text: confirmTitle()"></span></h4>
+      <h2 id="kui-conf-h"><i class="fa-solid" data-bind="css: confirmInfo() ? 'fa-circle-info' : 'fa-triangle-exclamation'"></i><span data-bind="text: confirmTitle()"></span></h2>
       <p data-bind="text: confirmText()"></p>
       <div class="foot">
         <!-- ko if: confirmInfo() -->
@@ -1403,7 +1531,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
 
   <div class="kmodalwrap" id="kui-tune-diff" data-bind="visible: tuneDiffOpen()" role="dialog" aria-modal="true" aria-labelledby="kui-diff-h">
     <div class="kmodal">
-      <h4 id="kui-diff-h"><i class="fa-regular fa-floppy-disk"></i><span>Save to printer.cfg?</span></h4>
+      <h2 id="kui-diff-h"><i class="fa-regular fa-floppy-disk"></i><span>Save to printer.cfg?</span></h2>
       <div class="kdiff" data-bind="visible: tuneDiffLines().length, foreach: tuneDiffLines"><div class="dline" data-bind="text: t, css: c"></div></div>
       <p data-bind="visible: tuneDiffZ()">Z offset: Klipper applies it to the probe (Z_OFFSET_APPLY_PROBE)</p>
       <p class="kdnote"><span data-bind="text: isPrinting() || isPaused() ? 'Klipper restarts after the print, or when you press Restart now.' : 'Klipper restarts in a few seconds to load them (heaters and motors switch off).'"></span> A backup of the old file goes to the config history.</p>
@@ -1416,7 +1544,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
 
   <div class="kmodalwrap" data-bind="visible: promptVisible()" role="dialog" aria-modal="true" aria-labelledby="kui-prompt-h">
     <form class="kmodal" data-bind="submit: promptYes">
-      <h4 id="kui-prompt-h"><i class="fa-solid" data-bind="css: promptIcon()"></i><span data-bind="text: promptTitle()"></span></h4>
+      <h2 id="kui-prompt-h"><i class="fa-solid" data-bind="css: promptIcon()"></i><span data-bind="text: promptTitle()"></span></h2>
       <div class="field">
         <label for="kui-prompt-in" data-bind="text: promptLabel()"></label>
         <!-- ko if: promptOptions().length -->
@@ -1436,7 +1564,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
   <div class="kmodalwrap" data-bind="visible: offsetVisible()" role="dialog" aria-modal="true" aria-labelledby="kui-off-h">
     <div class="kmodal">
       <button class="iconbtn sm kclose" aria-label="Close" data-bind="click: function() { offsetVisible(false) }"><i class="fa-solid fa-xmark"></i></button>
-      <h4 id="kui-off-h"><i class="fa-solid fa-arrows-up-down"></i>Z offset</h4>
+      <h2 id="kui-off-h"><i class="fa-solid fa-arrows-up-down"></i>Z offset</h2>
       <p>Current offset <b class="num" data-bind="text: fmtSigned(zOffset(), 3) + ' mm'"></b>. Lower brings the nozzle closer to the bed.</p>
       <div class="grid4" style="margin-top:14px">
         <button class="kb sm" data-bind="click: function() { adjustZ(-0.05) }"><i class="fa-solid fa-angles-down"></i><span class="num">.05</span></button>
@@ -1451,20 +1579,20 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
   <div class="kmodalwrap" data-bind="visible: keysVisible()" role="dialog" aria-modal="true" aria-labelledby="kui-keys-h">
     <div class="kmodal wide">
       <button class="iconbtn sm kclose" aria-label="Close" data-bind="click: function() { keysVisible(false) }"><i class="fa-solid fa-xmark"></i></button>
-      <h4 id="kui-keys-h"><i class="fa-regular fa-keyboard"></i>Keyboard shortcuts</h4>
+      <h2 id="kui-keys-h"><i class="fa-regular fa-keyboard"></i>Keyboard shortcuts</h2>
       <div class="keys" data-bind="foreach: shortcutGroups">
         <div class="kgroup"><div class="lbl2" data-bind="text: $data.title"></div>
           <!-- ko foreach: $data.keys --><div class="krow2"><span data-bind="foreach: $data.k"><span class="kbd" data-bind="text: $data"></span></span><span data-bind="text: $data.d"></span></div><!-- /ko -->
         </div>
       </div>
-      <p class="note">Shortcuts don't fire while you type in a text field, except Esc and the editor's Ctrl shortcuts.</p>
+      <p class="note">Shortcuts don’t fire while you type in a text field, except Esc and the editor’s Ctrl shortcuts.</p>
     </div>
   </div>
 
   <div class="kmodalwrap" data-bind="visible: diffVisible()" role="dialog" aria-modal="true" aria-labelledby="kui-diff-h">
     <div class="kmodal wide">
       <button class="iconbtn sm kclose" aria-label="Close" data-bind="click: function() { diffVisible(false) }"><i class="fa-solid fa-xmark"></i></button>
-      <h4 id="kui-diff-h"><i class="fa-solid fa-clock-rotate-left"></i><span data-bind="text: diffTitle()"></span></h4>
+      <h2 id="kui-diff-h"><i class="fa-solid fa-clock-rotate-left"></i><span data-bind="text: diffTitle()"></span></h2>
       <p class="sub">Red lines are only in the saved version, green lines only in the editor now.</p>
       <div class="diff" data-bind="foreach: diffLines"><div data-bind="text: $data.t, css: $data.c"></div></div>
       <div class="foot"><button class="kb" data-bind="click: function() { diffVisible(false) }"><i class="fa-solid fa-xmark"></i>Close</button><button class="kb primary" data-bind="click: restoreVersion"><i class="fa-solid fa-rotate-left"></i>Put this version in the editor</button></div>
@@ -1494,8 +1622,8 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
           <div class="pexpand"><div class="pfields" data-bind="foreach: $root.paletteFields">
             <div class="pfield" data-bind="attr: { 'data-pparam': name }">
               <label class="fk num" data-bind="text: name, attr: { for: 'kui-pp-' + name }"></label>
-              <input class="finp num" autocomplete="off" spellcheck="false" data-bind="textInput: value, attr: { id: 'kui-pp-' + name, placeholder: placeholder }, css: { bad: err() }, event: { keydown: $root.paletteFieldKey }, keydownBubble: false">
-              <span class="ferr" data-bind="attr: { hidden: !err() }, text: err()"></span>
+              <input class="finp num" autocomplete="off" spellcheck="false" data-bind="textInput: value, attr: { id: 'kui-pp-' + name, placeholder: placeholder, 'aria-invalid': err() ? 'true' : null, 'aria-describedby': err() ? 'kui-pp-err-' + name : null }, css: { bad: err() }, event: { keydown: $root.paletteFieldKey }, keydownBubble: false">
+              <span class="ferr" data-bind="attr: { hidden: !err(), id: 'kui-pp-err-' + name }, text: err()"></span>
             </div>
           </div></div>
           <!-- /ko -->

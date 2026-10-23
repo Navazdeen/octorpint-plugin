@@ -64,9 +64,10 @@ $(function () {
             var inner = part.slice(m[0].length, i - 1), rest = part.slice(i);
             if (rest.indexOf(":has(") >= 0) return part;
             // only selectors whose match can change by class or by nodes coming and going (what the observer watches),
-            // and .pg-dark only when it is the root element's class
+            // and .pg-dark only while no element but the root carries it (PrettyGCode toggles it on <html> only, often
+            // after this runs: checking "the root has it now" lost that race and left all its rules on the slow path)
             if (!/^[\w\s.#>+~*,-]+$/.test(inner.replace(/:not\(\.[\w-]+\)/g, ""))) return part;
-            if (m[1].indexOf(".pg-dark") >= 0 && !root.classList.contains("pg-dark")) return part;
+            if (m[1].indexOf(".pg-dark") >= 0 && Array.prototype.some.call(document.querySelectorAll(".pg-dark"), function (e) { return e !== root; })) return part;
             try { document.querySelector(inner); } catch (e) { return part; }
             var n = flags.indexOf(inner); if (n < 0) { flags.push(inner); n = flags.length - 1; }
             return m[1] + "[data-kui-has-" + n + "]" + rest;
@@ -236,6 +237,8 @@ $(function () {
         /* ====================== formatting ========================== */
         self.shortName = shortName;
         self.pct = function (v, max) { return Math.max(0, Math.min(100, (v / max) * 100)).toFixed(1) + "%"; };
+        // progress bars fill by scaleX (GPU only): takes 0-100 or "37%"
+        self.barX = function (p) { return "scaleX(" + Math.max(0, Math.min(1, (parseFloat(p) || 0) / 100)) + ")"; };
         // temperature bar: fill revealed by clip-path over a cold→hot gradient, state drives the animation
         function heatBar(actual, target, max) {
             return ko.pureComputed(function () {
@@ -618,6 +621,8 @@ $(function () {
             if (self.plotRunning() && self.plotRunText) return self.plotRunText();
             var name = "<b>" + esc(shortName(self.fileName())) + "</b>";
             var layer = self.layerTotal() > 0 ? ", layer " + bnum(self.layerCurrent()) + " of " + num(self.layerTotal()) : "";
+            // the hero's status pill carries the layer: the line keeps to the file and the finish time
+            if (self.hero && self.hero()) return (self.isPaused() ? "Paused " + name : "Printing " + name + ", finishes at " + bnum(self.heroFinish())) + ".";
             if (self.isPaused()) return "Paused " + name + layer + ".";
             if (self.isPrinting()) return "Printing " + name + layer + ", done at " + bnum(self.finishClock());
             if (self.penMounted()) return "Idle. " + self.PEN_WHY + ": homing, heating and printing are blocked until you take it off in the Plot tab.";
@@ -826,6 +831,32 @@ $(function () {
             self.go(q.get("kui") || "printer", q.get("cfg") || "printer.cfg");
             return false;
         };
+        // phones: the bottom bar holds Printer, Macros, Files, Insight and More; More opens a sheet with the other pages
+        var MORE = ["tune", "plot", "mesh", "klipper", "editor"];
+        self.moreOpen = ko.observable(false);
+        self.moreRoute = ko.pureComputed(function () { return MORE.indexOf(self.route()) >= 0; });
+        self.toggleMore = function () { if (self.moreOpen()) self.closeMore(); else { self.moreOpen(true); setTimeout(function () { $("#kui-more a").first().trigger("focus"); }, 0); } };
+        self.closeMore = function () { if (!self.moreOpen()) return; self.moreOpen(false); $("#kui-more-btn").trigger("focus"); };
+        self.navMore = function (d, e) { self.moreOpen(false); return self.nav(d, e); };
+        self.settingsMore = function () { self.moreOpen(false); self.openSettings(); };
+        self.moreKey = function (d, e) {
+            if (e.key === "Escape") { self.closeMore(); return false; }
+            if (e.key === "Tab") {   // focus stays in the sheet while it is open
+                var f = $("#kui-more a"), first = f[0], last = f[f.length - 1];
+                if (e.shiftKey && document.activeElement === first) { last.focus(); return false; }
+                if (!e.shiftKey && document.activeElement === last) { first.focus(); return false; }
+            }
+            return true;
+        };
+        self.route.subscribe(function () { self.moreOpen(false); });
+        // tabs (Live view, Mesh view, Insight): arrow keys, Home and End move between the enabled tabs and select them
+        $(document).on("keydown", "#kui [role='tablist'] [role='tab']", function (e) {
+            var tabs = $(this).closest("[role='tablist']").find("[role='tab']:not([disabled])"), i = tabs.index(this), n = tabs.length;
+            var to = { ArrowRight: i + 1, ArrowDown: i + 1, ArrowLeft: i - 1, ArrowUp: i - 1, Home: 0, End: n - 1 }[e.key];
+            if (to === undefined || !n) return;
+            e.preventDefault();
+            var t = tabs[(to + n) % n]; t.focus(); t.click();
+        });
         $(window).on("popstate", function () {
             var u = readUrl();
             if (self.route() === "editor" && self.edDirty() && !(u.route === "editor" && u.cfg === self.edName())) {
@@ -1813,7 +1844,7 @@ $(function () {
         self.pack = function () {
             var g = document.getElementById("kui-canvas");
             if (!g || self.route() !== "printer") return;
-            var cols = getComputedStyle(g).gridTemplateColumns.split(" ").filter(Boolean).length, row = 4, gap = 24;
+            var cols = getComputedStyle(g).gridTemplateColumns.split(" ").filter(Boolean).length, row = 1, gap = 24;   // 1 px rows: every gap is the 24 px column gap (4 px rows rounded it up to 27)
             // cards are align-self:start, so their height is their content height whatever their span:
             // measure in place and only touch spans that change (resetting them collapsed the page and
             // threw the scroll position back to the top while printing)
@@ -1824,12 +1855,20 @@ $(function () {
                 else if ($(c).hasClass("wide")) {
                     var span = cols >= 6 ? "span 3" : (cols >= 2 ? "span 2" : "auto");
                     if (c.style.gridColumn !== span) c.style.gridColumn = span;
-                }
+                } else if (c.style.gridColumn) c.style.gridColumn = "";   // Temperatures is wide only while printing
                 var want = "span " + Math.ceil((c.getBoundingClientRect().height + gap) / row);
                 if (c.style.gridRowEnd !== want) c.style.gridRowEnd = want;
             });
             if (main && main.scrollTop !== keep) main.scrollTop = keep;
+            denseTrack();
         };
+        // under 3 px a layer, the 1 px gaps would eat the track (240 layers in the Print job card left ~0.1 px bars that
+        // smeared into blocks): drop the gaps so every layer is an exact slice and the marks sit on their layer
+        function denseTrack() {
+            var el = document.getElementById("kui-layers");
+            if (el) el.classList.toggle("dense", el.clientWidth / Math.max(1, el.children.length) < 3);
+        }
+        self.layerCells.subscribe(function () { setTimeout(denseTrack, 0); });
         // Live view: as many card columns as the screen height can feed at the camera's 4:3, keeping two
         // columns for the other cards; the pane height follows the width and stops where the card would
         // leave the viewport (big screens get a big view, small ones keep the plain 2-column card)
@@ -1905,6 +1944,7 @@ $(function () {
             if (data.rules_test && self.rulesTestDone) self.rulesTestDone(data.rules_test);
             if (data.console) self.addConsole(data.console);
             if (data.run) finishRun(data.run);
+            if (data.temps && self.tempsPush) self.tempsPush(data.temps);
             if (data.notice) self.toast(String(data.notice.title || ""), data.notice.kind || "bad", String(data.notice.text || ""));
         };
         self.layerTotal.subscribe(schedulePack);
@@ -1953,6 +1993,8 @@ $(function () {
         // drawing: Draw, progress, Pause / Stop, the result and the history (kobra_plot_draw.js)
         if (window.KobraPlotDraw) window.KobraPlotDraw(self, { PLUGIN: PLUGIN, store: store, esc: esc, num: num, k: k, schedulePack: schedulePack });
         if (window.KobraRules) window.KobraRules(self, { PLUGIN: PLUGIN, store: store, esc: esc });
+        // the printing hero and the loading skeletons (kobra_hero.js): last, it wraps loaders defined above
+        if (window.KobraHero) window.KobraHero(self, { PLUGIN: PLUGIN, store: store, esc: esc, num: num, k: k, schedulePack: schedulePack });
     }
 
     OCTOPRINT_VIEWMODELS.push({

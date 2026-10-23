@@ -30,6 +30,7 @@ from . import notify
 from . import rules as krules
 from . import rules_api
 from .rule_engine import RuleEngine
+from . import temp_history
 from . import tuning
 from .deck_store import Conflict, DeckStore
 from .tune_state import TuneState
@@ -53,7 +54,7 @@ RUN_TIMEOUT = 30 * 60  # longest a button command may run (heat soak + mesh fits
 SUBSCRIBE_OBJECTS = {
     "webhooks": ["state", "state_message"],
     "idle_timeout": ["state"],
-    "print_stats": ["info", "state", "filename", "print_duration", "total_duration", "message"],
+    "print_stats": ["info", "state", "filename", "print_duration", "total_duration", "message", "filament_used"],
     "virtual_sdcard": ["progress", "file_path", "is_active"],
     "pause_resume": ["is_paused"],
     "gcode_macro PAUSE": ["reason", "m600", "extruder_temp"],
@@ -69,7 +70,10 @@ SUBSCRIBE_OBJECTS = {
     "manual_probe": ["is_active", "z_position", "z_position_lower", "z_position_upper"],
     "heater_bed": ["temperature", "target"],
     "exclude_object": ["objects", "excluded_objects", "current_object"],
+    "mcu": ["last_stats"],
 }
+# kept for the plugin (temperature history) but never pushed to the browser: they change every second
+QUIET_OBJECTS = ("mcu",)
 
 # serial chatter that is not worth showing in the console
 QUIET_RECEIVED = re.compile(r"^\s*(ok\s*)?(T:|B:|T0:|wait\b)|^\s*$|^\s*(Not SD printing\.?|SD printing byte \d+/\d+)\s*$")
@@ -107,6 +111,11 @@ class KlippyWatcher(threading.Thread):
         with self._lock:
             return {"connected": self.connected, "status": json.loads(json.dumps(self.status)),
                     "ready_since": self.ready_since, "started": self.started, "info": dict(self.info), "commands": list(self.commands)}
+
+    def peek(self, *objects):
+        """Copies of a few status objects, without serialising the whole status (config included) like snapshot()."""
+        with self._lock:
+            return {o: copy.deepcopy(self.status.get(o)) for o in objects if o in self.status}
 
     def run(self):
         while True:
@@ -151,7 +160,7 @@ class KlippyWatcher(threading.Thread):
             if "params" in msg and "status" in msg["params"]:
                 with self._lock:
                     _merge(self.status, msg["params"]["status"])
-                _merge(pending, msg["params"]["status"])
+                _merge(pending, {o: v for o, v in msg["params"]["status"].items() if o not in QUIET_OBJECTS})
             now = time.monotonic()
             if pending and now - last >= 0.5:
                 last = now
@@ -330,6 +339,7 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
         self._rules = None
         self._rule_engine = None
         self._rules_lock = threading.Lock()  # the engine is fed from the watcher, events and the tick
+        self._temps = temp_history.TempHistory()
 
     # --- startup ----------------------------------------------------------
     def on_after_startup(self):
@@ -345,6 +355,29 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
         threading.Thread(target=self._restart_queue, daemon=True, name="kobra_ui-restart").start()
         threading.Thread(target=self._console_flusher, daemon=True, name="kobra_ui-console").start()
         threading.Thread(target=self._usage_flusher, daemon=True, name="kobra_ui-usage").start()
+        threading.Thread(target=self._temps_sampler, daemon=True, name="kobra_ui-temps").start()
+
+    # --- temperature history (spec: 2026-10-23-printing-hero-design) -------------------------------------------
+    def _temps_sampler(self):
+        resent = None
+        while True:
+            time.sleep(temp_history.INTERVAL)
+            try:
+                if not (self._watcher and self._watcher.connected):
+                    resent = None
+                    continue
+                st = self._watcher.peek("extruder", "heater_bed", "mcu", "print_stats")
+                ps = st.get("print_stats") or {}
+                printing = ps.get("state") in ("printing", "paused") and not (ps.get("filename") or "").startswith("plot/")
+                try:
+                    load = os.getloadavg()[0]
+                except OSError:
+                    load = None
+                sample, resent = temp_history.sample_from(st, time.time(), resent, temp_history.cpu_temp(), load)
+                self._temps.add(sample, printing)
+                self._plugin_manager.send_plugin_message(self._identifier, {"temps": sample})
+            except Exception:
+                self._logger.exception("Temperature sample failed")
 
     # --- rules (spec: 2026-10-22-rules-design) -----------------------------------------------------------------
     def _start_rules(self, data):
@@ -1180,6 +1213,18 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
                     return flask.jsonify({"id": vid, "content": f.read()})
         flask.abort(404)
 
+    @octoprint.plugin.BlueprintPlugin.route("/temps", methods=["GET"])
+    def temps_get(self):
+        """Temperature history: ?range=10m|1h|print (spec: 2026-10-23-printing-hero-design)."""
+        if not Permissions.STATUS.can():
+            flask.abort(403)
+        rng = flask.request.args.get("range", "10m")
+        try:
+            cols = self._temps.series(rng)
+        except KeyError:
+            return flask.make_response(flask.jsonify({"error": "range must be 10m, 1h or print"}), 400)
+        return flask.jsonify({"range": rng, "interval": temp_history.INTERVAL, "printing": self._temps.printing, "series": cols})
+
     @octoprint.plugin.BlueprintPlugin.route("/layers", methods=["GET"])
     def file_layers(self):
         """Layer count and heights of an uploaded G-code file, and whether it carries layer tracking."""
@@ -1233,7 +1278,7 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
     def get_assets(self):
         return {"js": ["js/kobra_deck.js", "js/kobra_tune.js", "js/kobra_wizards.js", "js/plot/gerber.js",
                        "js/plot/paths.js", "js/plot/gcode.js", "js/kobra_plot.js",
-                       "js/kobra_plot_bench.js", "js/kobra_plot_draw.js", "vendor/qrcode.js", "js/kobra_rules.js", "js/kobra_ui.js"], "css": ["css/kobra_ui.css"]}
+                       "js/kobra_plot_bench.js", "js/kobra_plot_draw.js", "vendor/qrcode.js", "js/kobra_rules.js", "js/kobra_hero.js", "js/kobra_ui.js"], "css": ["css/kobra_ui.css"]}
 
     def get_template_vars(self):
         # plugin_kobra_ui_version in the template: cache-buster for files the page loads itself (vendor/plotlibs.js)
@@ -1335,7 +1380,7 @@ def _history(name):
 
 
 __plugin_name__ = "Kobra UI"
-__plugin_version__ = "3.1.10"
+__plugin_version__ = "3.3.0"
 __plugin_description__ = "Full-screen console for the Kobra 2 Neo on OctoPrint + Klipper"
 __plugin_pythoncompat__ = ">=3.9,<4"
 __plugin_implementation__ = KobraUiPlugin()

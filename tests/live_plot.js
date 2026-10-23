@@ -542,7 +542,7 @@ async function bench(b) {
     return { open: d.classList.contains("open"), over: Math.abs(r.left - pn.left) < 2 && Math.abs(r.width - pn.width) < 2, vis: getComputedStyle(d).visibility,
       vals: ["tip", "overlap", "offx", "offy", "drawSpeed", "travelSpeed", "press", "lift", "dwellMs", "zSpeed", "passes", "holeMin", "plateW", "plateH"].map(k => k + "=" + val("kui-plot-set-" + k)),
       fill: [...document.querySelectorAll("#kui-plot-set-fill button")].map(b => b.dataset.fill + ":" + b.getAttribute("aria-pressed")), mirror: (document.getElementById("kui-plot-set-mirror") || {}).checked,
-      life: (document.getElementById("kui-plot-life") || {}).textContent, meter: (document.querySelector("#kui-plot-meter i") || { style: {} }).style.width,
+      life: (document.getElementById("kui-plot-life") || {}).textContent, meter: (document.querySelector("#kui-plot-meter i") || { style: {} }).style.transform,
       groups: [...d.querySelectorAll(".kp-grp h3")].map(h => h.textContent.trim()) }; });
   await setField(p, "#kui-plot-set-tip", "5"); const bad = await p.evaluate(() => ({ err: ((document.querySelector("#kui-plot-set-tip").closest(".kp-f") || document).querySelector(".kp-ferr") || {}).textContent || "" })); bad.calls = calls();
   await setField(p, "#kui-plot-set-tip", "0.5"); const good = calls(), chg = await p.evaluate(() => document.querySelector("#kui-plot-set-tip").closest(".kp-inp").classList.contains("chg"));
@@ -557,7 +557,7 @@ async function bench(b) {
   const escClosed = await p.evaluate(() => !document.getElementById("kui-plot-drawer").classList.contains("open"));
   ok("W settings drawer (opens over the panel, all fields, out-of-range refused inline, Defaults, closes)", dr.open && dr.over && dr.vis === "visible"
     && dr.vals.join() === "tip=0.40,overlap=25,offx=+28.0,offy=\u22124.5,drawSpeed=20,travelSpeed=120,press=0.5,lift=2.0,dwellMs=80,zSpeed=8,passes=2,holeMin=0.6,plateW=70,plateH=100"
-    && dr.fill.join() === "hatch:true,rings:false" && dr.mirror === true && /41 m drawn of about 100 m/.test(dr.life || "") && dr.meter === "41%" && dr.groups.join() === "Pen,Motion,Fill,This pen"
+    && dr.fill.join() === "hatch:true,rings:false" && dr.mirror === true && /41 m drawn of about 100 m/.test(dr.life || "") && dr.meter === "scaleX(0.41)" && dr.groups.join() === "Pen,Motion,Fill,This pen"
     && /0\.1.*2/.test(bad.err) && bad.calls.length === 0 && good.length === 1 && good[0] === 'POST /settings {"settings":{"tip":0.5}}' && chg
     && pass.length === 1 && /^POST \/designs\/motor-driver-a1b2 \{"settings":\{.*"passes":1/.test(pass[0])
     && defs.some(c => /^POST \/settings \{"settings":\{.*"tip":0.4/.test(c) && !/penOffset/.test(c)) && defs.some(c => /^POST \/designs\/motor-driver-a1b2 \{"settings":\{/.test(c) && !/passes/.test(c)) && tipAfter === "0.40"
@@ -689,7 +689,7 @@ const running = (file, st, prog, dur) => ({ print_stats: { state: st, filename: 
 const dstate = p => p.evaluate(() => { const q = s => document.querySelector(s), t = s => ((q(s) || {}).textContent || "").replace(/\s+/g, " ").trim();
   const dr = q("#kui-plot-drawn"), d = dr ? dr.getAttribute("d") || "" : "";
   return { shown: !!q("#kui-plot-drawing") && q("#kui-plot-drawing").offsetParent !== null, steps: !!q("#kui-plot-steps") && q("#kui-plot-steps").offsetParent !== null,
-    title: t("#kui-plot-ptitle"), count: t("#kui-plot-pcount"), bar: (q("#kui-plot-dbar i") || { style: {} }).style.width, kv: [...document.querySelectorAll("#kui-plot-dkv > div")].map(e => e.textContent.replace(/\s+/g, " ").trim()),
+    title: t("#kui-plot-ptitle"), count: t("#kui-plot-pcount"), bar: (q("#kui-plot-dbar i") || { style: {} }).style.transform, kv: [...document.querySelectorAll("#kui-plot-dkv > div")].map(e => e.textContent.replace(/\s+/g, " ").trim()),
     read: t("#kui-plot-dread"), drawnM: (d.match(/M/g) || []).length, drawing: !!(q("#kui-plot-work .kp-board") || { classList: { contains: () => false } }).classList.contains("kp-drawing"),
     dimmed: q("#kui-plot-g .kp-g-pen") ? getComputedStyle(q("#kui-plot-g .kp-g-pen")).opacity : null, bright: dr ? getComputedStyle(dr).opacity : null,
     pause: t("#kui-plot-pause"), pauseIcon: ((q("#kui-plot-pause i") || {}).className || ""), stop: t("#kui-plot-stop"), runIcon: ((q("#kui-plot-ptitle i") || {}).className || ""),
@@ -735,7 +735,7 @@ async function draw(b) {
   const d1 = await dstate(p);
   const metres = (Math.round(0.62 * plan.pen / 100) / 10).toFixed(1), total = (Math.round(plan.pen / 100) / 10).toFixed(1), pass = plan.passes[nDrawn - 1], maxPass = Math.max(...plan.passes);
   ok("D progress (62 %: bar, done, time left, metres, pen X/Y/Z, pass, drawn strokes bright, the rest dimmed)", d1.shown && !d1.steps && d1.title === "Drawing" && /im-running/.test(d1.runIcon) && /im-draw/.test(d1.runIcon)
-    && d1.bar === "62%" && d1.kv[0] === "62% done" && d1.kv[1] === "3:04 left" && d1.kv[2] === metres + " m of " + total + " m"
+    && d1.bar === "scaleX(0.62)" && d1.kv[0] === "62% done" && d1.kv[1] === "3:04 left" && d1.kv[2] === metres + " m of " + total + " m"
     && /pen X 78\.0/.test(d1.read) && /Y 55\.5/.test(d1.read) && /Z −0\.50/.test(d1.read) && d1.read.indexOf("pass " + pass + " / " + maxPass) >= 0 && d1.count === "pass " + pass + " of " + maxPass
     && d1.drawnM === nDrawn && nDrawn > 0 && nDrawn < plan.n && so.offsets.length === plan.n && d1.drawing && Math.abs(parseFloat(d1.dimmed) - 0.28) < 0.01 && d1.bright === "1"
     && /Pause, pen up/.test(d1.pause) && /Stop/.test(d1.stop) && !d1.drawBtn, { d1, nDrawn, n: plan.n, metres, total, pass });
@@ -824,7 +824,7 @@ async function draw(b) {
   const h7 = HIST_POSTS.slice();
   // a reloaded page starts a new session: origin and touch-off are set again, as after any reload
   await p.evaluate(`(function (v) { v.plotOrigin([42, 31.5]); v.plotTouchZ(1.2); v.plotProbeSkip(); v.plotFramed(true); })(${VM})`); await p.waitForTimeout(300);
-  ok("D reload mid-plot (the reloaded tab owns the record, shows the plot, completes it: exactly one history POST)", ownerAfter && ownerAfter !== ownerBefore && d7.shown && d7.bar === "80%" && dlg7
+  ok("D reload mid-plot (the reloaded tab owns the record, shows the plot, completes it: exactly one history POST)", ownerAfter && ownerAfter !== ownerBefore && d7.shown && d7.bar === "scaleX(0.8)" && dlg7
     && h7.length === 1 && h7[0].seconds === 260 && GCODE_POSTS.length === 0, { ownerBefore, ownerAfter, d7, dlg7, h7: h7.map(x => Object.assign({}, x)) });
 
   // ---------------- D refused at _PLOT_START: Klipper's message, at once ----------------
