@@ -89,6 +89,8 @@ function summary(d) { return { id: d.id, name: d.name, original: d.original, siz
   /* ---- pen art: no corner step, the whole bed is paper ---- */
   const P2 = await p.evaluate(VM_ => { const v = eval(VM_); return { shown: document.querySelector('[data-step="2"]').offsetParent !== null, origin: v.plotOrigin(), st: v.plotStepState(2) }; }, VM);
   ok("P2 pen art: no corner to mark (step hidden, the corner comes from the pen's reach)", !P2.shown && Array.isArray(P2.origin) && P2.st === "done", P2);
+  const nums = await p.evaluate(VM_ => { const v = eval(VM_); return { n: [1, 3, 4, 5, 6, 7].map(v.plotStepNum), count: v.plotStepCount() }; }, VM);
+  ok("P2 pen art steps are numbered 1-6 (no gap where the corner step was), counter 'of 6'", nums.n.join() === "1,2,3,4,5,6" && / of 6$/.test(nums.count), nums);
 
   /* ---- placing: live reach check from the nozzle, size, crop, drag ---- */
   const fitFar = await p.evaluate(VM_ => { const v = eval(VM_); return v.plotMarkFit(); }, VM);

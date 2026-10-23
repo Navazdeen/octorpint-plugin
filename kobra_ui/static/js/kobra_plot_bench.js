@@ -339,7 +339,9 @@ window.KobraPlotBench = function (self, h) {
         }
         return "";
     };
-    self.plotStepCount = ko.pureComputed(function () { return self.plotStep() + " of 7"; });
+    // numbers as shown: pen art has no corner step (2), so its steps count 1-6
+    self.plotStepNum = function (n) { return self.plotArt && self.plotArt() && n > 2 ? n - 1 : n; };
+    self.plotStepCount = ko.pureComputed(function () { var art = self.plotArt && self.plotArt(); return self.plotStepNum(self.plotStep()) + " of " + (art ? 6 : 7); });
 
     /* ====================== step actions ====================== */
     function btn(e) { return e && e.currentTarget ? e.currentTarget : null; }

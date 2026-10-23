@@ -993,7 +993,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
               <!-- 1 -->
               <div data-step="1" data-bind="css: plotStepCss(1)">
                 <button type="button" class="kp-shead" data-bind="click: function () { plotToggleStep(1) }, attr: { 'aria-expanded': plotIsOpen(1) ? 'true' : 'false' }">
-                  <span class="kp-dot"><!-- ko if: plotStepState(1) === 'done' --><i class="fa-solid fa-check im-pop" aria-hidden="true"></i><!-- /ko --><!-- ko ifnot: plotStepState(1) === 'done' -->1<!-- /ko --></span>
+                  <span class="kp-dot"><!-- ko if: plotStepState(1) === 'done' --><i class="fa-solid fa-check im-pop" aria-hidden="true"></i><!-- /ko --><!-- ko ifnot: plotStepState(1) === 'done' --><span data-bind="text: plotStepNum(1)">1</span><!-- /ko --></span>
                   <span class="kp-t">Home with the pen off</span><span class="kp-r" data-bind="text: plotStepResult(1)"></span></button>
                 <!-- ko if: plotIsOpen(1) --><div class="kp-sbody">
                   <p>Homing lowers Z until the probe triggers about 1 mm above the bed, so a pen below the nozzle would hit first. Home before mounting the pen.</p>
@@ -1005,7 +1005,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
               <!-- 2 -->
               <div data-step="2" data-bind="css: plotStepCss(2), visible: !plotArt()">
                 <button type="button" class="kp-shead" data-bind="click: function () { plotToggleStep(2) }, attr: { 'aria-expanded': plotIsOpen(2) ? 'true' : 'false' }">
-                  <span class="kp-dot"><!-- ko if: plotStepState(2) === 'done' --><i class="fa-solid fa-check im-pop" aria-hidden="true"></i><!-- /ko --><!-- ko ifnot: plotStepState(2) === 'done' -->2<!-- /ko --></span>
+                  <span class="kp-dot"><!-- ko if: plotStepState(2) === 'done' --><i class="fa-solid fa-check im-pop" aria-hidden="true"></i><!-- /ko --><!-- ko ifnot: plotStepState(2) === 'done' --><span data-bind="text: plotStepNum(2)">2</span><!-- /ko --></span>
                   <span class="kp-t">Mark the plate’s lower-left corner with the nozzle</span><span class="kp-r" data-bind="text: plotStepResult(2)"></span></button>
                 <!-- ko if: plotIsOpen(2) --><div class="kp-sbody">
                   <p>With the pen still off, jog the nozzle tip over the plate’s lower-left corner, then set the corner. The board starts 3 mm in from it, and the probe measures from here.</p>
@@ -1032,7 +1032,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
               <!-- 3 -->
               <div data-step="3" data-bind="css: plotStepCss(3)">
                 <button type="button" class="kp-shead" data-bind="click: function () { plotToggleStep(3) }, attr: { 'aria-expanded': plotIsOpen(3) ? 'true' : 'false' }">
-                  <span class="kp-dot"><!-- ko if: plotStepState(3) === 'done' --><i class="fa-solid fa-check im-pop" aria-hidden="true"></i><!-- /ko --><!-- ko ifnot: plotStepState(3) === 'done' -->3<!-- /ko --></span>
+                  <span class="kp-dot"><!-- ko if: plotStepState(3) === 'done' --><i class="fa-solid fa-check im-pop" aria-hidden="true"></i><!-- /ko --><!-- ko ifnot: plotStepState(3) === 'done' --><span data-bind="text: plotStepNum(3)">3</span><!-- /ko --></span>
                   <span class="kp-t">Probe the plate <span class="kp-opt">optional</span></span><span class="kp-r" data-bind="text: plotStepResult(3)"></span></button>
                 <!-- ko if: plotIsOpen(3) --><div class="kp-sbody">
                   <p data-bind="text: plotProbeText()"></p>
@@ -1044,7 +1044,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
               <!-- 4 -->
               <div data-step="4" data-bind="css: plotStepCss(4)">
                 <button type="button" class="kp-shead" data-bind="click: function () { plotToggleStep(4) }, attr: { 'aria-expanded': plotIsOpen(4) ? 'true' : 'false' }">
-                  <span class="kp-dot"><!-- ko if: plotStepState(4) === 'done' --><i class="fa-solid fa-check im-pop" aria-hidden="true"></i><!-- /ko --><!-- ko ifnot: plotStepState(4) === 'done' -->4<!-- /ko --></span>
+                  <span class="kp-dot"><!-- ko if: plotStepState(4) === 'done' --><i class="fa-solid fa-check im-pop" aria-hidden="true"></i><!-- /ko --><!-- ko ifnot: plotStepState(4) === 'done' --><span data-bind="text: plotStepNum(4)">4</span><!-- /ko --></span>
                   <span class="kp-t">Mount the pen</span><span class="kp-r" data-bind="text: plotStepResult(4)"></span></button>
                 <!-- ko if: plotIsOpen(4) --><div class="kp-sbody">
                   <!-- ko ifnot: plotPen() --><p>Clip the pen holder on to the right of the hotend, then confirm. Homing, probing and heating stay blocked until you take it off again.</p>
@@ -1056,7 +1056,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
               <!-- 5 -->
               <div data-step="5" data-bind="css: plotStepCss(5)">
                 <button type="button" class="kp-shead" data-bind="click: function () { plotToggleStep(5) }, attr: { 'aria-expanded': plotIsOpen(5) ? 'true' : 'false' }">
-                  <span class="kp-dot"><!-- ko if: plotStepState(5) === 'done' --><i class="fa-solid fa-check im-pop" aria-hidden="true"></i><!-- /ko --><!-- ko ifnot: plotStepState(5) === 'done' -->5<!-- /ko --></span>
+                  <span class="kp-dot"><!-- ko if: plotStepState(5) === 'done' --><i class="fa-solid fa-check im-pop" aria-hidden="true"></i><!-- /ko --><!-- ko ifnot: plotStepState(5) === 'done' --><span data-bind="text: plotStepNum(5)">5</span><!-- /ko --></span>
                   <span class="kp-t">Touch off: lower until it just touches</span><span class="kp-r" data-bind="text: plotStepResult(5)"></span></button>
                 <!-- ko if: plotIsOpen(5) --><div class="kp-sbody">
                   <p>Move the pen over the board, then lower it in small steps until its tip just touches the copper and set the pen Z. Drawing presses into the spring below it.</p>
@@ -1080,7 +1080,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
               <!-- 6 -->
               <div data-step="6" data-bind="css: plotStepCss(6)">
                 <button type="button" class="kp-shead" data-bind="click: function () { plotToggleStep(6) }, attr: { 'aria-expanded': plotIsOpen(6) ? 'true' : 'false' }">
-                  <span class="kp-dot"><!-- ko if: plotStepState(6) === 'done' --><i class="fa-solid fa-check im-pop" aria-hidden="true"></i><!-- /ko --><!-- ko ifnot: plotStepState(6) === 'done' -->6<!-- /ko --></span>
+                  <span class="kp-dot"><!-- ko if: plotStepState(6) === 'done' --><i class="fa-solid fa-check im-pop" aria-hidden="true"></i><!-- /ko --><!-- ko ifnot: plotStepState(6) === 'done' --><span data-bind="text: plotStepNum(6)">6</span><!-- /ko --></span>
                   <span class="kp-t">Frame the board in the air</span><span class="kp-r" data-bind="text: plotStepResult(6)"></span></button>
                 <!-- ko if: plotIsOpen(6) --><div class="kp-sbody">
                   <p data-bind="text: 'The pen traces the board\'s outline ' + plotStepResult(6) + ' from the touch-off, so you can check it lies on the plate. Frame is below.'"></p>
@@ -1090,7 +1090,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
               <!-- 7 -->
               <div data-step="7" data-bind="css: plotStepCss(7)">
                 <button type="button" class="kp-shead" data-bind="click: function () { plotToggleStep(7) }, attr: { 'aria-expanded': plotIsOpen(7) ? 'true' : 'false' }">
-                  <span class="kp-dot">7</span><span class="kp-t">Draw</span><span class="kp-r" data-bind="text: plotStepResult(7)"></span></button>
+                  <span class="kp-dot" data-bind="text: plotStepNum(7)">7</span><span class="kp-t">Draw</span><span class="kp-r" data-bind="text: plotStepResult(7)"></span></button>
                 <!-- ko if: plotIsOpen(7) --><div class="kp-sbody">
                   <p>Draw writes the plot file, keeps it with the design and runs it from Klipper’s SD card. Pause lifts the pen and parks it off the plate.</p>
                 </div><!-- /ko -->
