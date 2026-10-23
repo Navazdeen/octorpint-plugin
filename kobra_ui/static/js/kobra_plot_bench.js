@@ -470,15 +470,15 @@ window.KobraPlotBench = function (self, h) {
                      " mm. Scale it down" + (plan.art ? " (Size and crop)." : ".") };
         }
         var moves = [];
-        if (over.right > 1e-6) moves.push("left " + mmText(over.right));
-        if (over.left > 1e-6) moves.push("right " + mmText(over.left));
-        if (over.back > 1e-6) moves.push("to the front " + mmText(over.back));
-        if (over.front > 1e-6) moves.push("to the back " + mmText(over.front));
+        if (over.right > 1e-6) moves.push("left " + mmText(over.right) + " mm");
+        if (over.left > 1e-6) moves.push("right " + mmText(over.left) + " mm");
+        if (over.back > 1e-6) moves.push("to the front " + mmText(over.back) + " mm");
+        if (over.front > 1e-6) moves.push("to the back " + mmText(over.front) + " mm");
         if (!moves.length) {
             var spare = Math.min(-over.left, -over.right, -over.front, -over.back);
             return { ok: true, text: "Fits from here, with " + mmText(Math.max(0, spare)) + " mm to spare at the tightest edge." };
         }
-        return { ok: false, text: "From here the drawing would run out of reach. Move the corner " + moves.join(" and ") + " mm, or scale it down." };
+        return { ok: false, text: "From here the drawing would run out of reach. Move the corner " + moves.join(" and ") + ", or scale it down." };
     });
     self.plotSetOrigin = function () {
         if (!homed()) return;
