@@ -1766,13 +1766,13 @@ html.kui-on #offline_overlay .btn:hover, html.kui-on #reloadui_overlay .btn:hove
 #kui .kp-fit i { margin-top: 2px; flex: none; }
 #kui .kp-crops { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; }
 #kui .kp-asize { margin-left: auto; color: var(--soft); font-size: 11.5px; }
-#kui .kp-g-artbox { fill: transparent; stroke: var(--accent); stroke-width: 1; stroke-dasharray: 3 4; vector-effect: non-scaling-stroke; opacity: .55; cursor: move; }
+#kui .kp-g-artbox { fill: transparent; stroke: var(--accent); stroke-width: 1; vector-effect: non-scaling-stroke; opacity: .6; cursor: move; }
 #kui .kp-drawing .kp-g-artbox { display: none; }
 #kui .kp-g-grid { fill: none; stroke: var(--muted); stroke-width: 1; vector-effect: non-scaling-stroke; opacity: .12; pointer-events: none; }
 #kui .kp-g-grid.major { opacity: .24; }
 #kui .kp-g-grid.paper { stroke: var(--dash); opacity: .18; }
 #kui .kp-g-grid.paper.major { opacity: .34; }
-#kui .kp-g-arthandle { fill: var(--accent); stroke: var(--white); stroke-width: 1; vector-effect: non-scaling-stroke; cursor: nesw-resize; }
+#kui .kp-g-arthandle { fill: var(--accent); stroke: var(--white); stroke-width: 2; vector-effect: non-scaling-stroke; cursor: nesw-resize; }
 #kui .kp-drawing .kp-g-arthandle { display: none; }
 #kui .kp-dragging .kp-g-art, #kui .kp-dragging .kp-g-trv { display: none; }
 #kui .kp-dragging .kp-g-artbox { fill: var(--accent-a25); opacity: 1; stroke-dasharray: none; }
@@ -1780,3 +1780,23 @@ html.kui-on #offline_overlay .btn:hover, html.kui-on #reloadui_overlay .btn:hove
 #kui .kp-g-reach { fill: none; stroke: var(--accent); stroke-width: 1.2; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; pointer-events: none; }
 #kui .kp-g-reachlbl, #kui .kp-g-startlbl { fill: var(--accent-ink); }
 #kui .kp-g-ruler { fill: var(--muted); }
+/* the bed as a cutting mat (pen art) */
+#kui .kp-g-bedshadow { fill: var(--black); opacity: .45; }
+#kui .kp-g-sheet { fill: var(--paper); }
+#kui .kp-g-offreach { fill: url(#kp-hatch); }
+#kui .kp-g-hatchline { stroke: var(--dash); stroke-width: 1; vector-effect: non-scaling-stroke; opacity: .35; }
+#kui .kp-g-mat { fill: none; stroke: var(--ink-dark); vector-effect: non-scaling-stroke; pointer-events: none; }
+#kui .kp-g-mat.m5 { stroke-width: .5; opacity: .07; }
+#kui .kp-g-mat.m10 { stroke-width: 1; opacity: .1; }
+#kui .kp-g-mat.m50 { stroke-width: 1; opacity: .22; }
+#kui .kp-g-reach { fill: none; stroke: var(--accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; opacity: .75; pointer-events: none; }
+#kui .kp-g-tick { fill: none; stroke: var(--faint); stroke-width: 1; vector-effect: non-scaling-stroke; }
+#kui .kp-g-num { fill: var(--muted); font-family: var(--mono); font-variant-numeric: tabular-nums; }
+#kui .kp-g-edge { fill: var(--muted); }
+#kui .kp-g-chip rect { fill: var(--raised); stroke: var(--control); stroke-width: 1; vector-effect: non-scaling-stroke; }
+#kui .kp-g-chip text { fill: var(--soft); font-family: var(--mono); font-variant-numeric: tabular-nums; }
+#kui .kp-g-chip.reach text { fill: var(--accent-ink); }
+#kui .kp-g-chip.start rect { fill: var(--ink-dark); stroke: none; }
+#kui .kp-g-chip.start text { fill: var(--white); }
+#kui .kp-g-startx { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
+#kui .kp-dragging .kp-g-chip.start, #kui .kp-dragging .kp-g-startx { display: none; }

@@ -113,9 +113,8 @@ function summary(d) { return { id: d.id, name: d.name, original: d.original, siz
   const pos = (/"artPos":\[([\d.]+),([\d.]+)\]/.exec(posPost) || []).slice(1).map(Number);
   const org = await p.evaluate(VM_ => eval(VM_).plotOrigin(), VM), bedPos = pos.map((v, i) => Math.round((v + org[i]) * 1000) / 1000);
   ok("P dragging the drawing saves its new place; it starts on the bed's 5 mm grid", pos.length === 2 && bedPos.every(v => Math.abs(v / 5 - Math.round(v / 5)) < 1e-9), { posPost: posPost.slice(0, 160), org, bedPos });
-  const bed = await p.evaluate(() => ({ reach: !!document.querySelector("#kui-plot-svg .kp-g-reach"), rulers: document.querySelectorAll("#kui-plot-svg .kp-g-ruler").length,
-    start: (document.querySelector("#kui-plot-svg .kp-g-startlbl") || {}).textContent || "" }));
-  ok("P the board shows the whole bed: pen reach, rulers every 50 mm, the drawing's start in bed coordinates", bed.reach && bed.rulers === 10 && /^starts X [\d.]+ Y [\d.]+$/.test(bed.start), bed);
+  const bed = await p.evaluate(() => ({ reach: !!document.querySelector("#kui-plot-svg .kp-g-reach"),     start: (document.querySelector("#kui-plot-svg .kp-g-chip.start text") || {}).textContent || "", nums: document.querySelectorAll("#kui-plot-svg .kp-g-num").length }));
+  ok("P the board shows the whole bed: pen reach, ruler numbers every 50 mm, the drawing's start in bed coordinates", bed.reach && bed.nums === 10 && /^Starts at X [\d.]+ +Y [\d.]+$/.test(bed.start), bed);
   // two quick drags in a row: the second starts where the first was dropped (no jump back while the plan is redone)
   const center = () => p.evaluate(() => { const r = document.querySelector("#kui-plot-svg .kp-g-artbox").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
   let c1 = await center();

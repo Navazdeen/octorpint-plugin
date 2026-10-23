@@ -589,16 +589,40 @@ window.KobraPlotBench = function (self, h) {
         if (!plan.art) o.push(grid(v.bx, v.by, ""));
         if (offPlate()) o.push('<rect class="kp-g-plateoff" x="0" y="' + (-pl[1]) + '" width="' + pl[0] + '" height="' + pl[1] + '"/>');
         if (plan.art) {                                  // pen art: the sheet, the file's shapes, one path per pen in its own colour
-            var og = self.plotOrigin() || [0, 0], bx0 = BED[0] - og[0], by0 = BED[1] - og[1], bw = BED[2] - BED[0], bh = BED[3] - BED[1], fs = pxs(11);
-            o.push('<rect class="kp-g-sheet" x="' + bx0.toFixed(3) + '" y="' + (-(by0 + bh)).toFixed(3) + '" width="' + bw + '" height="' + bh + '"/>');
-            o.push('<g transform="translate(' + bx0.toFixed(3) + ' ' + (-by0).toFixed(3) + ')">' + grid(bw, bh, "paper") + '</g>');   // the grid is on bed coordinates
-            o.push('<rect class="kp-g-reach" x="0" y="' + (-pl[1]).toFixed(3) + '" width="' + pl[0].toFixed(3) + '" height="' + pl[1].toFixed(3) + '"/>');
-            for (var t = 0; t <= bw + 1e-6; t += 50) {      // rulers every 50 mm along the front and the left edge
-                o.push('<text class="kp-g-lbl kp-g-ruler" text-anchor="middle" x="' + (bx0 + t).toFixed(3) + '" y="' + (-by0 + 11 * ru).toFixed(3) + '" font-size="' + fs + '">' + (BED[0] + t) + '</text>');
-                o.push('<text class="kp-g-lbl kp-g-ruler" text-anchor="end" x="' + (bx0 - 3 * ru).toFixed(3) + '" y="' + (-(by0 + t) + 2.5 * ru).toFixed(3) + '" font-size="' + fs + '">' + (BED[1] + t) + '</text>');
+            // the bed as a cutting mat: paper, a three-level grid on bed coordinates, the out-of-reach band hatched,
+            // ruler ticks on the front and left edges, a chip naming the pen's reach
+            var og = self.plotOrigin() || [0, 0], bx0 = BED[0] - og[0], by0 = BED[1] - og[1], bw = BED[2] - BED[0], bh = BED[3] - BED[1];
+            var P1 = Number(pxs(1)), fs = P1 * 11, fsn = P1 * 10.5, top = -(by0 + bh), rr = 3;
+            var X = function (bx) { return (bx - og[0]).toFixed(3); }, Y = function (by) { return (-(by - og[1])).toFixed(3); };
+            o.push('<defs><pattern id="kp-hatch" patternUnits="userSpaceOnUse" width="' + (P1 * 7).toFixed(3) + '" height="' + (P1 * 7).toFixed(3) + '" patternTransform="rotate(45)">' +
+                   '<line x1="0" y1="0" x2="0" y2="' + (P1 * 7).toFixed(3) + '" class="kp-g-hatchline"/></pattern></defs>');
+            o.push('<rect class="kp-g-bedshadow" x="' + bx0.toFixed(3) + '" y="' + (top + P1 * 3).toFixed(3) + '" width="' + bw + '" height="' + bh + '" rx="' + rr + '"/>');
+            o.push('<rect class="kp-g-sheet" x="' + bx0.toFixed(3) + '" y="' + top.toFixed(3) + '" width="' + bw + '" height="' + bh + '" rx="' + rr + '"/>');
+            var reach = "M0 " + (-pl[1]).toFixed(3) + "h" + pl[0].toFixed(3) + "v" + pl[1].toFixed(3) + "h" + (-pl[0]).toFixed(3) + "Z";
+            o.push('<path class="kp-g-offreach" fill-rule="evenodd" d="M' + bx0.toFixed(3) + ' ' + top.toFixed(3) + 'h' + bw + 'v' + bh + 'h' + (-bw) + 'Z' + reach + '"/>');
+            var g5 = [], g10 = [], g50 = [];
+            for (var gx = BED[0] + 5; gx < BED[2] - 1e-6; gx += 5) (gx % 50 === 0 ? g50 : gx % 10 === 0 ? g10 : g5).push("M" + X(gx) + " " + Y(BED[1]) + "V" + Y(BED[3]));
+            for (var gy = BED[1] + 5; gy < BED[3] - 1e-6; gy += 5) (gy % 50 === 0 ? g50 : gy % 10 === 0 ? g10 : g5).push("M" + X(BED[0]) + " " + Y(gy) + "H" + X(BED[2]));
+            o.push('<path class="kp-g-mat m5" d="' + g5.join("") + '"/><path class="kp-g-mat m10" d="' + g10.join("") + '"/><path class="kp-g-mat m50" d="' + g50.join("") + '"/>');
+            o.push('<path class="kp-g-reach" d="' + reach + '"/>');
+            var ticks = [];
+            for (var t = 0; t <= bw + 1e-6; t += 10) {
+                var long = t % 50 === 0, L = P1 * (long ? 9 : 4);
+                ticks.push("M" + (bx0 + t).toFixed(3) + " " + (-by0).toFixed(3) + "v" + L.toFixed(3));
+                ticks.push("M" + bx0.toFixed(3) + " " + (-(by0 + t)).toFixed(3) + "h" + (-L).toFixed(3));
+                if (long) {
+                    o.push('<text class="kp-g-num" text-anchor="middle" x="' + (bx0 + t).toFixed(3) + '" y="' + (-by0 + P1 * 21).toFixed(3) + '" font-size="' + fsn.toFixed(3) + '">' + (BED[0] + t) + '</text>');
+                    o.push('<text class="kp-g-num" text-anchor="end" x="' + (bx0 - P1 * 13).toFixed(3) + '" y="' + (-(by0 + t) + P1 * 3.5).toFixed(3) + '" font-size="' + fsn.toFixed(3) + '">' + (BED[1] + t) + '</text>');
+                }
             }
-            o.push('<text class="kp-g-lbl" text-anchor="middle" x="' + (bx0 + bw / 2).toFixed(3) + '" y="' + (-by0 + 22 * ru).toFixed(3) + '" font-size="' + fs + '">front of the bed (X →, Y ↑)</text>');
-            o.push('<text class="kp-g-lbl kp-g-reachlbl" x="' + (2 * ru).toFixed(3) + '" y="' + (-pl[1] + 9 * ru).toFixed(3) + '" font-size="' + fs + '">pen reach X ' + f1(og[0]) + '–' + f1(og[0] + pl[0]) + ', Y ' + f1(og[1]) + '–' + f1(og[1] + pl[1]) + '</text>');
+            o.push('<path class="kp-g-tick" d="' + ticks.join("") + '"/>');
+            o.push('<text class="kp-g-lbl kp-g-edge" text-anchor="middle" x="' + (bx0 + bw / 2).toFixed(3) + '" y="' + (-by0 + P1 * 38).toFixed(3) + '" font-size="' + fs.toFixed(3) + '">Front of the bed</text>');
+            var chip = function (x, y, text, cls, anchor) {          // a pill label: x, y = its left (or right) middle
+                var w = text.length * fs * 0.6 + P1 * 16, h = fs + P1 * 9, x0 = anchor === "end" ? x - w : x;
+                return '<g class="kp-g-chip ' + cls + '"><rect x="' + x0.toFixed(3) + '" y="' + (y - h / 2).toFixed(3) + '" width="' + w.toFixed(3) + '" height="' + h.toFixed(3) + '" rx="' + (h / 2).toFixed(3) + '"/>' +
+                       '<text x="' + (x0 + P1 * 8).toFixed(3) + '" y="' + (y + fs * 0.36).toFixed(3) + '" font-size="' + fs.toFixed(3) + '">' + text + '</text></g>';
+            };
+            o.push(chip(bx0, top - P1 * 16, "Pen reach  X " + f1(og[0]) + " to " + f1(og[0] + pl[0]) + "  Y " + f1(og[1]) + " to " + f1(og[1] + pl[1]), "reach"));
             o.push('<path class="kp-g-src" d="' + pathOf(plan.copper, true) + '"/>');
             o.push('<g id="kui-plot-artg">');
             plan.pens.forEach(function (pp) {
@@ -606,9 +630,11 @@ window.KobraPlotBench = function (self, h) {
                 o.push('<path class="kp-g-pen kp-g-art" style="stroke:' + pp.color + '" d="' + pathOf(plan.strokes.filter(function (st) { return st.pen === pp.pen; }).map(function (st) { return st.pts; }), false) + '"/>');
             });
             o.push('<rect class="kp-g-artbox" x="' + (MARGIN + plan.bounds[0]).toFixed(3) + '" y="' + (-(MARGIN + plan.bounds[3])).toFixed(3) + '" width="' + (plan.bounds[2] - plan.bounds[0]).toFixed(3) + '" height="' + (plan.bounds[3] - plan.bounds[1]).toFixed(3) + '"/>');
-            var hs = ru * 9, sx0 = og[0] + MARGIN + plan.bounds[0], sy0 = og[1] + MARGIN + plan.bounds[1];
-            o.push('<text class="kp-g-lbl kp-g-startlbl" x="' + (MARGIN + plan.bounds[0]).toFixed(3) + '" y="' + (-(MARGIN + plan.bounds[1]) + 9 * ru).toFixed(3) + '" font-size="' + fs + '">starts X ' + f1(sx0) + ' Y ' + f1(sy0) + '</text>');
-            o.push('<rect class="kp-g-arthandle" x="' + (MARGIN + plan.bounds[2] - hs / 2).toFixed(3) + '" y="' + (-(MARGIN + plan.bounds[3]) - hs / 2).toFixed(3) + '" width="' + hs.toFixed(3) + '" height="' + hs.toFixed(3) + '"/></g>');
+            var hs = P1 * 11, sx0 = og[0] + MARGIN + plan.bounds[0], sy0 = og[1] + MARGIN + plan.bounds[1];
+            var cxs = MARGIN + plan.bounds[0], cys = -(MARGIN + plan.bounds[1]), ck = P1 * 7;
+            o.push('<path class="kp-g-startx" d="M' + (cxs - ck).toFixed(3) + ' ' + cys.toFixed(3) + 'h' + (2 * ck).toFixed(3) + 'M' + cxs.toFixed(3) + ' ' + (cys - ck).toFixed(3) + 'v' + (2 * ck).toFixed(3) + '"/>');
+            o.push(chip(cxs + P1 * 6, cys + P1 * 16, "Starts at X " + f1(sx0) + "  Y " + f1(sy0), "start"));
+            o.push('<circle class="kp-g-arthandle" cx="' + (MARGIN + plan.bounds[2]).toFixed(3) + '" cy="' + (-(MARGIN + plan.bounds[3])).toFixed(3) + '" r="' + (hs / 2).toFixed(3) + '"/></g>');
         } else {
         o.push('<rect class="kp-g-board" x="' + MARGIN + '" y="' + (-(MARGIN + H)).toFixed(3) + '" width="' + W.toFixed(3) + '" height="' + H.toFixed(3) + '"/>');
         o.push('<path class="kp-g-cu" d="' + pathOf(plan.copper, true) + '"/>');
