@@ -1051,8 +1051,14 @@ const runs = list => list.filter(x => /"command":"run"/.test(x)).map(x => { try 
     const extB = takeBlocked(), busy9 = await rotCard(p);
     await p.screenshot({ path: SHOTS + "tune-t9-4-extruding.png" });
     ok("T9 extrude", hot.nextOn && !hot.hold && /100 mm at 1 mm\/s/.test(askX9 || "") && /2 minutes/.test(askX9 || "") && lateB.length === 0 && !lateC.nextOn
-      && runs(extB).join() === "M83\nG1 E100 F60\nM400" && runs(extB)[0].split("\n").pop() === "M400" && busy9.phase === "busy" && !extB.some(x => /M109|TURN_OFF/.test(x)), { hot, askX9, lateB, lateC, extB, busy9: busy9.phase });
-    await ack(p, extB); await p.waitForTimeout(600);
+      && runs(extB).join() === "M83\nG1 E100 F60" && !/M400|G4/.test(runs(extB).join()) && busy9.phase === "busy" && !extB.some(x => /M109|TURN_OFF/.test(x)), { hot, askX9, lateB, lateC, extB, busy9: busy9.phase });
+    // Klipper answers once the move is queued; the step stays busy until idle_timeout leaves "Printing" (no M400 holding the queue)
+    const idle9 = (pg, s) => pg.evaluate(`${VM}.applyKlipper({ delta: { idle_timeout: { state: "${s}" } } })`);
+    await idle9(p, "Printing"); await ack(p, extB); await p.waitForTimeout(1200);
+    const queued9 = await rotCard(p);
+    await idle9(p, "Ready"); await p.waitForTimeout(1200);
+    const drained9 = await rotCard(p);
+    ok("T9 extrusion waits for Klipper's queue, not M400", queued9.step === 2 && queued9.phase === "busy" && drained9.step === 3, { queued9: [queued9.step, queued9.phase], drained9: [drained9.step, drained9.phase] });
 
     // T9 maths: r = 18.7 → actual 101.3, new = old × 101.3 / 100; Save = diff confirm, then /tune/save, heaters off, done
     const m0 = await rotCard(p);
@@ -1075,20 +1081,20 @@ const runs = list => list.filter(x => /"command":"run"/.test(x)).map(x => { try 
     await p.click("#kui-wiz-next"); await p.waitForTimeout(500);
     ok("T9 done closes", !(await wizOf(p)) && takeBlocked().filter(x => !WIZOFF.test(x)).length === 0);
 
-    // T9 the run's answer comes as soon as the move is queued: the measure step stays locked while Klipper's queue is busy
+    // T9 the run's answer comes as soon as the move is queued: the extrude step stays busy (no measuring) while Klipper's queue is busy
     await fakeIdle(p); await kx(p, 28, 0); await p.waitForTimeout(300); takeBlocked();
     await toExtrude(p, T9); await p.click("#kui-wiz-next"); await p.waitForTimeout(250); await yes(p); await p.waitForTimeout(500);
     const bsent = takeBlocked();
     await p.evaluate(`${VM}.applyKlipper({ delta: { idle_timeout: { state: "Printing" } } })`);
-    await ack(p, bsent); await p.waitForTimeout(600);
-    const bl = await rotCard(p), blIn = await p.evaluate(() => document.getElementById("kui-rot-rem").disabled);
+    await ack(p, bsent); await p.waitForTimeout(1200);
+    const bl = await rotCard(p);
     await p.screenshot({ path: SHOTS + "tune-t9-9-wait.png" });
     await p.evaluate(`${VM}.wizNext()`); await p.waitForTimeout(300);
     const blB = takeBlocked();
-    await p.evaluate(`${VM}.applyKlipper({ delta: { idle_timeout: { state: "Ready" } } })`); await p.waitForTimeout(400);
+    await p.evaluate(`${VM}.applyKlipper({ delta: { idle_timeout: { state: "Ready" } } })`); await p.waitForTimeout(1200);
     const bl2 = await p.evaluate(() => document.getElementById("kui-rot-rem").disabled);
     await setRem(p, "18.7"); const bl3 = await rotCard(p);
-    ok("T9 measure waits while Klipper is extruding", /\nM400$/.test(runs(bsent).pop() || "") && bl.step === 3 && blIn && !bl.nextOn && /Extruding — wait for it to finish/.test(bl.err) && blB.length === 0 && !bl2 && bl3.nextOn && !bl3.err, { bsent, bl, blIn, blB, bl2, bl3: bl3.nextOn });
+    ok("T9 measure waits while Klipper is extruding", !/M400/.test(runs(bsent).pop() || "") && bl.step === 2 && bl.phase === "busy" && bl.input === null && blB.length === 0 && !bl2 && bl3.step === 3 && bl3.nextOn && !bl3.err, { bsent, bl, blB, bl2, bl3: bl3.nextOn });
     // a print starting while the save dialog is open closes the wizard and the dialog; Save can't post
     await p.click("#kui-wiz-next"); await p.waitForTimeout(1500); takeBlocked();
     const dlgOpen = await p.evaluate(() => getComputedStyle(document.getElementById("kui-tune-diff")).display !== "none");

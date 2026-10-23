@@ -223,7 +223,7 @@ $(function () {
         self.canStart = ko.pureComputed(function () { return self.canStartAny() && !!self.filePath(); });
 
         self.stateLabel = ko.pureComputed(function () {
-            if (!self.isConnected()) return "Printer offline";
+            if (!self.isConnected()) return self.kconnected() && self.klipperReady() ? "OctoPrint disconnected" : "Printer offline";
             var s = self.klipperState();
             return s === "ready" ? "Klipper ready" : "Klipper " + s;
         });
@@ -382,10 +382,21 @@ $(function () {
             self.toast("Emergency stop sent", "bad", "Use Firmware restart to recover.");
         };
         self.firmwareRestart = function () {
-            self.confirm("Firmware restart?", "Restarts Klipper and the printer board. A running print is lost.", "Restart", true, function () { restartToast = self.toast("Restarting the firmware…", "busy"); OctoPrint.control.sendGcode("FIRMWARE_RESTART"); });
+            self.confirm("Firmware restart?", "Restarts Klipper and the printer board. A running print is lost.", "Restart", true, function () { restartToast = self.toast("Restarting the firmware…", "busy"); self.gcode("FIRMWARE_RESTART", null, null); });
         };
         self.hostRestart = function () {
-            self.confirm("Restart Klipper?", "Reloads printer.cfg and macros.cfg. A running print is lost.", "Restart", true, function () { restartToast = self.toast("Restarting Klipper…", "busy"); OctoPrint.control.sendGcode("RESTART"); });
+            self.confirm("Restart Klipper?", "Reloads printer.cfg and macros.cfg. A running print is lost.", "Restart", true, function () { restartToast = self.toast("Restarting Klipper…", "busy"); self.gcode("RESTART", null, null); });
+        };
+        // restarts go straight to Klipper's socket, so they also work while OctoPrint has lost its serial connection
+        self.canRestart = ko.pureComputed(function () { return self.kconnected(); });
+        // OctoPrint dropped its serial link but Klipper answers: reconnect with OctoPrint's saved port (AUTO finds Klipper's)
+        self.octoOffline = ko.pureComputed(function () { return !self.isConnected() && self.kconnected(); });
+        self.octoConnecting = ko.observable(false);
+        self.octoConnect = function () {
+            if (self.octoConnecting()) return;
+            self.octoConnecting(true);
+            OctoPrint.connection.connect().fail(function () { self.toast("Couldn't reconnect OctoPrint", "bad", "Try again, or use Connection in classic OctoPrint."); })
+                .always(function () { setTimeout(function () { self.octoConnecting(false); }, 3000); });
         };
         self.confirmGcode = function (title, text, button, cmd) { self.confirm(title, text, button, false, function () { self.gcode(cmd); }); };
         self.meshCalibrate = function () {

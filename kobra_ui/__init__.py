@@ -580,7 +580,7 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
                 return True, None
             return False, "No answer from Klipper after %s" % (("%d minutes" % (timeout // 60)) if timeout >= 60 else "%d seconds" % timeout)
         except (OSError, ConnectionError, ValueError) as exc:
-            if script.strip() in ("RESTART", "SAVE_CONFIG") and isinstance(exc, ConnectionError):
+            if script.strip() in ("FIRMWARE_RESTART", "RESTART", "SAVE_CONFIG") and isinstance(exc, ConnectionError):
                 return True, None  # Klipper drops the socket while it restarts
             return False, "Klipper's API socket closed (%s)" % exc
         finally:
@@ -1335,7 +1335,7 @@ def _history(name):
 
 
 __plugin_name__ = "Kobra UI"
-__plugin_version__ = "3.1.9"
+__plugin_version__ = "3.1.10"
 __plugin_description__ = "Full-screen console for the Kobra 2 Neo on OctoPrint + Klipper"
 __plugin_pythoncompat__ = ">=3.9,<4"
 __plugin_implementation__ = KobraUiPlugin()

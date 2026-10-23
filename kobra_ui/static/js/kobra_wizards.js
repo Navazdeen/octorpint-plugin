@@ -371,6 +371,17 @@ window.KobraWizards = function (self, h) {
     self.wizHeatNoz = [heatRow("Nozzle", function () { return exr().temperature; }, "nozzle", 1)];
     // Klipper's G-code queue is held by a long command (PID_CALIBRATE, an extrusion with M400): "Printing" in idle_timeout
     function queueBusy() { return ((self.kstat().idle_timeout || {}).state) === "Printing"; }
+    // cb(true) once queued moves have run: idle_timeout leaves "Printing" after it was seen, or never showed it within 3 s;
+    // cb(false) if it is still busy after limitMs
+    function whenQueueIdle(limitMs, cb) {
+        var t0 = Date.now(), seen = false, iv = setInterval(check, 500);
+        function check() {
+            var busy = queueBusy(), dt = Date.now() - t0;
+            if (busy) seen = true;
+            if (!busy && (seen || dt > 3000)) { clearInterval(iv); cb(true); }
+            else if (dt > limitMs) { clearInterval(iv); cb(false); }
+        }
+    }
     // the heater targets a step set were cleared or changed elsewhere (FIRMWARE_RESTART, a console command). targets: [[read(), want, tolerance]];
     // 10 s grace after the heating command for the first report
     function targetsLost(d, targets, msg) {
@@ -720,7 +731,9 @@ window.KobraWizards = function (self, h) {
        printer.cfg diff, posts /tune/save for wizard "rotation", then turns the heater off. Nothing is extruded unless the
        nozzle is within 5 degrees of its target, checked again right before the command; a command whose outcome is unknown
        (OctoPrint's fallback) is never saved from. */
-    var ROT_MARK = 120, ROT_REQ = 100, ROT_CMD = "M83\nG1 E100 F60\nM400";   // Klipper answers once a move is queued; M400 makes the answer wait for the move to end
+    // No M400: it would hold Klipper's queue silently for the whole 100 s, OctoPrint's temperature polls go unanswered and
+    // it drops the connection. Klipper answers once the move is queued; the step then waits for the queue to drain.
+    var ROT_MARK = 120, ROT_REQ = 100, ROT_CMD = "M83\nG1 E100 F60", ROT_LIMIT = 5 * 60000;
     function exr() { return self.kstat().extruder || {}; }
     function rotOld(d) { var o = Number(d && d.old); if (o > 0) return o; o = Number(((cfgfile().settings || {}).extruder || {}).rotation_distance); return o > 0 ? o : NaN; }
     function rotHot(d) {   // the heater is set to the wizard's temperature and the nozzle is within 5 °C of it
@@ -806,9 +819,11 @@ window.KobraWizards = function (self, h) {
                     if (!rotHot(d)) { done(false, "The nozzle is no longer within 5 °C of " + deg(d.nozzle) + ". Wait until it has heated up again, then press Extrude."); return; }
                     d.sent = true;
                     self.gcode(ROT_CMD, function (ok, info) {
-                        if (!ok) d.sent = false;
-                        else if (info && info.fallback) { d.unconfirmed = true; self.toast("No reply from Klipper for the extrusion", "bad", "It went out through OctoPrint. Check the console to see whether it ran; nothing will be saved from it."); }
-                        done(ok, info);
+                        if (!ok) { d.sent = false; done(ok, info); return; }
+                        if (info && info.fallback) { d.unconfirmed = true; self.toast("No reply from Klipper for the extrusion", "bad", "It went out through OctoPrint. Check the console to see whether it ran; nothing will be saved from it."); done(ok, info); return; }
+                        whenQueueIdle(ROT_LIMIT, function (idle) {
+                            done(idle, idle ? null : "Klipper is still busy 5 minutes after the extrusion started. Wait until it finishes, or use Emergency stop.");
+                        });
                     }, null);
                 },
                 status: function (d) { return "Extruding 100 mm at 1 mm/s. Leave the filament alone until it stops."; },

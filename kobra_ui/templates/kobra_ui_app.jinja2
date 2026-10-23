@@ -14,6 +14,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
 </script>
 <script type="text/html" id="kui-topright">
   <span class="state" data-bind="text: stateLabel(), css: stateClass()"></span>
+  <button class="kb sm im-spin" data-bind="visible: octoOffline(), enable: !octoConnecting(), click: octoConnect, attr: { title: 'Klipper is running; OctoPrint lost its serial link to it' }"><i class="fa-solid fa-plug"></i><span data-bind="text: octoConnecting() ? 'Connecting…' : 'Connect'"></span></button>
   <div class="pop">
     <button class="iconbtn" aria-label="Account" data-bind="click: function() { toggleMenu('account') }, attr: { 'aria-expanded': openMenu() === 'account' }"><i class="fa-regular fa-user"></i></button>
     <div class="menu" role="menu" data-bind="visible: openMenu() === 'account'">
@@ -427,7 +428,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
               <button class="kb sm kspan2" data-bind="enable: canHomeHeat(), click: function() { gcode('DRY_FILAMENT') }"><i class="fa-regular fa-sun"></i>Dry filament</button>
             </div></div>
             <div class="group"><div class="grid2">
-              <button class="kb sm danger im-spin" data-bind="enable: isConnected(), click: firmwareRestart"><i class="fa-solid fa-rotate-right"></i>Restart…</button>
+              <button class="kb sm danger im-spin" data-bind="enable: canRestart(), click: firmwareRestart"><i class="fa-solid fa-rotate-right"></i>Restart…</button>
               <button class="kb sm danger im-shake" data-bind="click: emergencyStop"><i class="fa-solid fa-hand"></i>E-stop</button>
             </div></div>
           </section>
@@ -1202,8 +1203,8 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
       <section data-bind="visible: route() === 'klipper'" aria-labelledby="kui-h1-klipper">
         <header class="top"><h1 id="kui-h1-klipper">Klipper</h1><span class="finding" data-bind="html: klipperFinding()"></span>
           <div class="right">
-            <button class="kb im-spin" data-bind="enable: isConnected(), click: hostRestart"><i class="fa-solid fa-rotate"></i>Restart…</button>
-            <button class="kb danger im-spin" data-bind="enable: isConnected(), click: firmwareRestart"><i class="fa-solid fa-rotate-right"></i>Firmware restart…</button>
+            <button class="kb im-spin" data-bind="enable: canRestart(), click: hostRestart"><i class="fa-solid fa-rotate"></i>Restart…</button>
+            <button class="kb danger im-spin" data-bind="enable: canRestart(), click: firmwareRestart"><i class="fa-solid fa-rotate-right"></i>Firmware restart…</button>
             <!-- ko template: { name: 'kui-topright' } --><!-- /ko -->
           </div></header>
         <div class="view">
