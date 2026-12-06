@@ -2,6 +2,7 @@
 
 The updater runs against stub git, curl, sudo and pip on PATH. The ha-lab test runs the board's own script from the private
 rock5c backup repo ($ROCK5C_REPO, default ~/rock5c) and skips without it."""
+import glob
 import json
 import os
 import stat
@@ -15,7 +16,7 @@ UPDATER = os.path.join(SVC, "ha-lab", "update-pen-hand.sh")
 INSTALL = os.path.join(SVC, "install.sh")
 UNIT = os.path.join(SVC, "systemd", "pen-hand.service")
 ROCK5C = os.environ.get("ROCK5C_REPO", os.path.expanduser("~/rock5c"))
-HA_LAB = os.path.join(ROCK5C, "board", "home", "navazdeen", ".local", "bin", "ha-lab")
+HA_LAB = next(iter(glob.glob(os.path.join(ROCK5C, "board", "home", "*", ".local", "bin", "ha-lab"))), "")
 
 
 def test_scripts_parse():
@@ -28,7 +29,7 @@ def test_unit_limits():
     text = open(UNIT).read()
     for line in ("Nice=10", "CPUQuota=400%", "Environment=OMP_NUM_THREADS=4", "--port 8765", "Restart=on-failure", "User=@USER@"):
         assert line in text, line
-    assert "navazdeen" not in text and "192.168" not in text
+    assert "/home/" not in text.replace("@HOME@", "") and "192.168" not in text
 
 
 def stub(bindir, name, body):

@@ -36,6 +36,25 @@ def test_crops_in_reading_order_with_ink():
     assert got[0][1].mode == "RGB"
 
 
+def test_crops_are_tight_around_the_writing():
+    """InkSight scales a crop to 224 px: a word in the corner of a whole 62 x 14 mm box comes out a few pixels tall and is
+    misread. Each crop is the word's ink plus a margin, and holds all of the word's ink."""
+    warped, t = sheet.find_sheet(sheet.load_photo(synth.photo()))
+    for (word, crop, _), b in zip(sheet.crops(warped, t), t["boxes"]):
+        box_w, box_h = (b["w"] - 2 * sheet.INSET_MM) * PX, (b["h"] - 2 * sheet.INSET_MM) * PX
+        assert crop.width < 0.6 * box_w and crop.height < 0.9 * box_h, (word, crop.size)
+        g = np.asarray(crop.convert("L"))
+        edge = np.concatenate([g[0], g[-1], g[:, 0], g[:, -1]])
+        assert edge.min() > 0.6 * np.percentile(g, 90), word         # no ink cut at the crop's edge
+
+
+def test_empty_box_crop_is_the_whole_box():
+    warped, t = sheet.find_sheet(sheet.load_photo(synth.photo(empty=("lazy",))))
+    crop = dict((w, c) for w, c, _ in sheet.crops(warped, t))["lazy"]
+    b = next(b for b in t["boxes"] if b["word"] == "lazy")
+    assert crop.width == int((b["x"] + b["w"] - sheet.INSET_MM) * PX) - int((b["x"] + sheet.INSET_MM) * PX)
+
+
 def test_missing_corner():
     with pytest.raises(FitError, match="Couldn't find the sheet's four corner marks. Photograph the whole sheet, flat."):
         sheet.find_sheet(sheet.load_photo(synth.photo(cut="right")))

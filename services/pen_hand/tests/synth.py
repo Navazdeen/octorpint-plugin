@@ -38,15 +38,15 @@ def render(k=8, words=True, empty=(), erase_template=False, wrong=None):
             if b["word"] in empty:
                 continue
             text = (wrong or {}).get(b["word"], b["word"])
-            scale = 0.6 * k / 8 * 2.2
-            (tw, th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SCRIPT_SIMPLEX, scale, 2)
-            x = int((b["x"] + 3) * k)
-            y = int((b["y"] + b["h"] * 0.72) * k)
-            cv2.putText(img, text, (x, y), cv2.FONT_HERSHEY_SCRIPT_SIMPLEX, scale, 30, max(1, round(0.45 * k)), cv2.LINE_AA)
+            # like a person's writing: capitals about 5 mm tall, a 0.5 mm pen, the baseline 10 mm down the 14 mm box
+            pen = max(1, round(0.5 * k))
+            scale = cv2.getFontScaleFromHeight(cv2.FONT_HERSHEY_SCRIPT_SIMPLEX, int(5 * k), pen)
+            cv2.putText(img, text, (int((b["x"] + 3) * k), int((b["y"] + 10) * k)), cv2.FONT_HERSHEY_SCRIPT_SIMPLEX, scale, 30, pen,
+                        cv2.LINE_AA)
     return img
 
 
-def photo(angle=7, perspective=0.08, blur=1.2, cut=None, exif_rotate=False, k=8, quality=88, **kw):
+def photo(angle=7, perspective=0.08, blur=1.0, cut=None, exif_rotate=False, k=12, quality=88, **kw):
     sheet = render(k=k, **kw)
     h, w = sheet.shape
     W, H = int(w * 1.5), int(h * 1.4)

@@ -90,6 +90,18 @@ def crops(warped, t):
         x1, y1 = int((b["x"] + b["w"] - INSET_MM) * PX_PER_MM), int((b["y"] + b["h"] - INSET_MM) * PX_PER_MM)
         c = warped[y0:y1, x0:x1]
         paper = float(np.percentile(c, 90)) if c.size else 255.0
-        ink = float((c < 0.6 * paper).mean()) if c.size else 0.0
-        out.append((b["word"], Image.fromarray(c).convert("RGB"), ink))
+        dark = c < 0.6 * paper
+        ink = float(dark.mean()) if c.size else 0.0
+        out.append((b["word"], Image.fromarray(tight(c, dark)).convert("RGB"), ink))
     return out
+
+
+def tight(c, dark, pad=0.3, min_pad_mm=1.0):
+    """The writing in a box plus a margin (pad x its height, at least min_pad_mm): InkSight scales each crop to 224 px, and a
+    word in the corner of a whole box would come out a few pixels tall. Specks (rows or columns with a single dark pixel)
+    don't count. A box without ink is returned whole."""
+    rows, cols = np.flatnonzero(dark.sum(1) > 1), np.flatnonzero(dark.sum(0) > 1)
+    if not len(rows) or not len(cols):
+        return c
+    p = int(max(pad * (rows[-1] - rows[0] + 1), min_pad_mm * PX_PER_MM))
+    return c[max(0, rows[0] - p):rows[-1] + p + 1, max(0, cols[0] - p):cols[-1] + p + 1]
