@@ -121,8 +121,10 @@ window.KobraPlot = function (self, h) {
     self.plotHotCold = ko.pureComputed(function () { return self.toolActual() < 50 && !(self.toolTarget() > 0); });
 
     self.plotApplyUrl = function (q) {
-        var d = q.get("design"), r = parseInt(q.get("rev"), 10);
-        self.plotSub(d ? { design: d, rev: r > 0 ? r : null } : { design: null, rev: null });
+        var d = q.get("design"), r = parseInt(q.get("rev"), 10), st = q.get("studio");
+        st = st === "write" || st === "draw" ? st : null;                 // ?kui=plot&studio=write|draw[&design=<id>]: kobra_pen_studio.js
+        self.plotSub(d && !st ? { design: d, rev: r > 0 ? r : null } : { design: null, rev: null });
+        if (self.penApplyUrl) self.penApplyUrl(st, st ? d : null);
     };
     self.plotOpen = function (id, rev, o) {
         if (!id) return;
@@ -130,6 +132,7 @@ window.KobraPlot = function (self, h) {
         self.plotWantSettings(!!(o && o.settings));
         history.pushState({ kui: "plot" }, "", "?kui=plot&design=" + encodeURIComponent(id) + (rev ? "&rev=" + rev : ""));
         self.plotSub({ design: id, rev: rev });
+        if (self.penApplyUrl) self.penApplyUrl(null);
         if (self.route() !== "plot") self.route("plot");
     };
     self.plotToLibrary = function () { self.go("plot"); return false; };
@@ -219,10 +222,18 @@ window.KobraPlot = function (self, h) {
         imports[key] = Promise.all([self.plotLibs(), getDesign(id)]).then(function (got) {
             var d = got[1], r = (d.revisions || []).filter(function (x) { return x.n === n; })[0];
             if (!r) throw new Error("r" + n + " of " + d.name + " is gone. Reload the library.");
-            if (/^art-/.test(r.kind || "")) {                      // pen art: the one file, decoded for the art planner
-                return getBin(rpath(id, n) + "/files/" + encodeURIComponent(r.files[0])).then(function (buf) {
-                    return artInput(r.files[0], new Uint8Array(buf), r.kind === "art-lines" ? "lines" : "traced");
-                }).then(function (inp) { return { art: inp }; });
+            if (/^(art|pen)-/.test(r.kind || "")) {                 // pen art: the one file, decoded for the art planner
+                var pen = /^pen-/.test(r.kind);                       // a pen studio sheet: drawn as is, 1:1 (pen studio spec §6)
+                var names = pen ? r.files : r.files.slice(0, 1);         // a note: every sheet, drawn one after another
+                return Promise.all(names.map(function (name) {
+                    return getBin(rpath(id, n) + "/files/" + encodeURIComponent(name)).then(function (buf) {
+                        return artInput(name, new Uint8Array(buf), r.kind === "art-traced" ? "traced" : "lines");
+                    });
+                })).then(function (inps) {
+                    var inp = inps[0];
+                    if (pen) { inp.exact = true; inp.design = r.kind; inp.sheets = inps.map(function (x) { return Object.assign(x, { exact: true, design: r.kind }); }); }
+                    return { art: inp };
+                });
             }
             return Promise.all(r.files.map(function (name) {
                 return getBin(rpath(id, n) + "/files/" + encodeURIComponent(name)).then(function (buf) { return { name: name, data: new Uint8Array(buf) }; });
@@ -270,7 +281,7 @@ window.KobraPlot = function (self, h) {
         var sheet = self.plotPlateFor ? self.plotPlateFor(s) : [186, 200];
         return { pens: s.pens || [], style: s.artStyle, minShape: s.artMinShape, dark: s.artDark, light: s.artLight, fills: s.artFills,
                  margin: s.artMargin, sheet: sheet, rotate: Number(s.rotate) || 0, penMap: s.artPenMap || {},
-                 crop: s.artCrop || [0, 0, 1, 1], scale: s.artScale || 100, pos: s.artPos || null };
+                 crop: s.artCrop || [0, 0, 1, 1], scale: s.artScale || 100, pos: s.artPos || null, exact: !!(input && input.exact) };
     };
     function artPreview(input, design) {
         var s = Object.assign({}, (self.plotSettings() || {}).settings || {}, (design && design.settings) || {});

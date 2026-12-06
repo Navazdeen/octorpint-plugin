@@ -10,6 +10,7 @@ import binascii
 import copy
 import io
 import json
+import math
 import os
 import re
 import secrets
@@ -33,7 +34,7 @@ LAYERS = ("top", "bottom")
 KLIPPY_TIMEOUT = 60
 TOKEN_RE = re.compile(r"^[0-9a-f]{16}\Z")
 HID_RE = re.compile(r"^[0-9a-f]{8}\Z")
-GCODE_RE = re.compile(r"^(?P<id>[a-z0-9-]{1,40}-[a-z0-9]{4})-r(?P<n>[1-9][0-9]{0,3})-(?P<layer>top|bottom|p(?:[1-9]|1[0-6]))\.gcode\Z")
+GCODE_RE = re.compile(r"^(?P<id>[a-z0-9-]{1,40}-[a-z0-9]{4})-r(?P<n>[1-9][0-9]{0,3})-(?P<layer>top|bottom|p(?:[1-9]|1[0-6])|s(?:[1-9]|1[0-9]|20))\.gcode\Z")
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 _HEADER_DATE = re.compile(r"G04 EasyEDA[^,*]*,\s*(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})")
 _LAYER_EXT = {"gtl": "top", "gbl": "bottom", "drl": "drill", "gko": "outline", "gm1": "outline",
@@ -41,6 +42,12 @@ _LAYER_EXT = {"gtl": "top", "gbl": "bottom", "drl": "drill", "gko": "outline", "
 _LAYER_ORDER = ("top", "bottom", "drill", "outline", "art")
 ART_KINDS = ("art-traced", "art-lines")       # set by the browser's sniff (pen art spec §1)
 _PEN_LAYER = re.compile(r"^p(?:[1-9]|1[0-6])\Z")
+_SHEET_LAYER = re.compile(r"^s(?:[1-9]|1[0-9]|20)\Z")    # pen-note sheets (pen studio spec §6)
+PEN_KINDS = ("pen-note", "pen-drawing")      # made in the pen studio (spec 2026-12-06 §5)
+_SHEET_NAME = re.compile(r"^sheet-(?:0[1-9]|1[0-9]|20)\.svg\Z")
+PENGPT_TEXT_MAX = 65536
+_PENGPT_STR = ("hand", "pen", "prompt", "caption", "source")
+_PENGPT_NUM = ("neat", "xHeightMm", "lineMm", "marginMm", "seed", "literal", "dense", "sizeMm")
 
 
 class Refused(Exception):
@@ -152,6 +159,44 @@ def read_meta(files):
         else:
             look(name, data[:4096])
     return {"layers": [l for l in _LAYER_ORDER if l in layers], "generated": generated}
+
+
+def pengpt_validate(d):
+    """meta.pengpt: the studio settings a pen design was made with, so "Edit in the studio" can read them back."""
+    if not isinstance(d, dict):
+        raise Refused(400, "pengpt must be an object of studio settings.")
+    out = {}
+    for k, v in d.items():
+        if k == "mode":
+            if v not in ("write", "draw"):
+                raise Refused(400, "pengpt mode must be write or draw.")
+        elif k == "text":
+            if not isinstance(v, str) or len(v.encode("utf-8")) > PENGPT_TEXT_MAX:
+                raise Refused(400, "The text can be up to 64 KB.")
+        elif k in _PENGPT_STR:
+            if not isinstance(v, str) or len(v) > 200:
+                raise Refused(400, "pengpt %s must be text of up to 200 characters." % k)
+        elif k in _PENGPT_NUM:
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+                raise Refused(400, "pengpt %s must be a number." % k)
+        elif k == "sheetMm":
+            if (not isinstance(v, list) or len(v) != 2 or
+                    not all(not isinstance(x, bool) and isinstance(x, (int, float)) and 0 < x <= 1000 for x in v)):
+                raise Refused(400, "pengpt sheetMm must be [width, height] in mm.")
+        else:
+            raise Refused(400, "pengpt has an unknown setting: %s." % _safe(k))
+        out[k] = v
+    if "mode" not in out:
+        raise Refused(400, "pengpt mode must be write or draw.")
+    return out
+
+
+def _check_pen_files(kind, names):
+    if kind == "pen-note":
+        if not 1 <= len(names) <= 20 or not all(_SHEET_NAME.match(n) for n in names):
+            raise Refused(400, "A handwritten note is 1 to 20 files named sheet-NN.svg.")
+    elif len(names) != 1 or names[0] != "drawing.svg":
+        raise Refused(400, "A drawing is one file named drawing.svg.")
 
 
 def _safe(name):
@@ -385,8 +430,8 @@ class PlotApi:
         out = {}
         kind = meta.get("kind")
         if kind is not None:
-            if kind not in ("pcb",) + ART_KINDS:
-                raise Refused(400, "kind must be pcb, art-traced or art-lines.")
+            if kind not in ("pcb",) + ART_KINDS + PEN_KINDS:
+                raise Refused(400, "kind must be pcb, art-traced, art-lines, pen-note or pen-drawing.")
             out["kind"] = kind
         size = meta.get("size_mm")
         if size is not None:
@@ -394,6 +439,8 @@ class PlotApi:
                     not all(not isinstance(v, bool) and isinstance(v, (int, float)) and 0 < v <= 1000 for v in size)):
                 raise Refused(400, "size_mm must be [width, height] in mm, each above 0 and up to 1000.")
             out["size_mm"] = size
+        if "pengpt" in meta:
+            out["pengpt"] = pengpt_validate(meta["pengpt"])
         return out
 
     def upload(self, files, form):
@@ -413,9 +460,16 @@ class PlotApi:
                     clean = self._clean_files(files)
                 meta = read_meta(clean)
                 art = "art" in meta["layers"]
-                if art and len(clean) != 1:
+                pen = meta_in.get("kind") in PEN_KINDS
+                if pen:
+                    _check_pen_files(meta_in["kind"], [n for n, _ in clean])
+                    if "pengpt" not in meta_in:
+                        raise Refused(400, "A pen studio design needs its pengpt settings.")
+                elif "pengpt" in meta_in:
+                    raise Refused(400, "pengpt is for pen studio designs only.")
+                if art and not pen and len(clean) != 1:
                     raise Refused(400, "Add one picture or SVG at a time.")
-                if art and meta_in.get("kind", "art-traced") not in ART_KINDS:
+                if art and not pen and meta_in.get("kind", "art-traced") not in ART_KINDS:
                     raise Refused(400, "A picture or SVG is pen art: kind must be art-traced or art-lines.")
                 if not art and meta_in.get("kind", "pcb") != "pcb":
                     raise Refused(400, "Gerber files are a board: kind must be pcb.")
@@ -508,8 +562,8 @@ class PlotApi:
             if not isinstance(body, dict):
                 raise Refused(400, "Send {layer, text}.")
             layer = body.get("layer")
-            if not isinstance(layer, str) or (layer not in LAYERS and not _PEN_LAYER.match(layer)):
-                raise Refused(400, "layer must be top, bottom or p1 to p16 (a pen).")
+            if not isinstance(layer, str) or (layer not in LAYERS and not _PEN_LAYER.match(layer) and not _SHEET_LAYER.match(layer)):
+                raise Refused(400, "layer must be top, bottom, p1 to p16 (a pen) or s1 to s20 (a sheet).")
             text = body.get("text")
             if not isinstance(text, str) or not text.startswith(GCODE_PREFIX):
                 raise Refused(400, "This isn't plot G-code: it must start with '; KOBRA_PLOT v1'. Generate it again.")
@@ -623,8 +677,8 @@ class PlotApi:
                 raise Refused(400, "layer must be top, bottom or art.")
             pens = body.get("pens")
             if pens is not None:
-                if not art or not isinstance(pens, list) or len(pens) > ps.PENS_MAX:
-                    raise Refused(400, "pens is a list of up to %d pens, for pen art only." % ps.PENS_MAX)
+                if not art or not isinstance(pens, list) or len(pens) > ps.HISTORY_PENS_MAX:
+                    raise Refused(400, "pens is a list of up to %d pens, for pen art only." % ps.HISTORY_PENS_MAX)
                 for p in pens:
                     if (not isinstance(p, dict) or set(p) != {"id", "name", "mm", "skipped"} or not isinstance(p["id"], str)
                             or not isinstance(p["name"], str) or len(p["id"]) > 24 or len(p["name"]) > 32

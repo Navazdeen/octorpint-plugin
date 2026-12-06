@@ -701,3 +701,88 @@ def test_art_history_keeps_its_pens_and_leaves_the_pcb_pen_counter_alone(rig):
     for bad in ([{"id": "red"}], [{"id": "red", "name": "Red", "mm": -1, "skipped": False}], "red"):
         code, out = rig.api.add_history(did, {"revision": 1, "layer": "art", "seconds": 1, "passes": 1, "pen_mm": 0, "pens": bad})
         assert code == 400, bad
+
+
+# --- pen studio (spec 2026-12-06 §5, §6) -------------------------------------------------------------------------
+
+SHEET = b'<svg xmlns="http://www.w3.org/2000/svg" width="180mm" height="190mm" viewBox="0 0 180 190"><path d="M12 12 L40 12" fill="none" stroke="#1a237e"/></svg>'
+
+
+def pen_meta(kind="pen-note", **pengpt):
+    p = {"mode": "write" if kind == "pen-note" else "draw", "text": "hi", "hand": "sam"}
+    p.update(pengpt)
+    return json.dumps({"kind": kind, "size_mm": [180, 190], "pengpt": p})
+
+
+def sheets(n):
+    return [("sheet-%02d.svg" % (i + 1), SHEET) for i in range(n)]
+
+
+def test_pen_note_upload_creates_sheets(rig):
+    code, body = rig.api.upload(sheets(3), {"as": "new", "name": "Letter", "meta": pen_meta()})
+    assert code == 200, body
+    rev = rig.api.get(body["design"])[1]["revisions"][-1]
+    assert rev["kind"] == "pen-note" and rev["layers"] == ["art"]
+    assert rev["files"] == ["sheet-01.svg", "sheet-02.svg", "sheet-03.svg"]
+    assert rev["pengpt"]["hand"] == "sam" and rev["pengpt"]["text"] == "hi"
+
+
+@pytest.mark.parametrize("files,meta,needle", [
+    (sheets(21), pen_meta(), "20"),
+    (sheets(2) + [("sheet-03.png", ART_PNG)], pen_meta(), "sheet-NN.svg"),
+    ([("notes.svg", SHEET)], pen_meta(), "sheet-NN.svg"),
+    (sheets(1), pen_meta(text="x" * 65537), "64 KB"),
+    (sheets(1), pen_meta(colour="red"), "colour"),
+    (sheets(1), pen_meta(mode="sing"), "mode"),
+    (sheets(1), pen_meta(neat=float("nan")), "neat"),
+])
+def test_pen_note_refusals(rig, files, meta, needle):
+    code, body = rig.api.upload(files, {"as": "new", "meta": meta})
+    assert code == 400, body
+    assert needle in body["error"], body
+
+
+def test_pen_drawing_upload_one_svg(rig):
+    meta = pen_meta("pen-drawing", prompt="a cat", seed=3, sizeMm=120)
+    code, body = rig.api.upload([("drawing.svg", SHEET)], {"as": "new", "meta": meta})
+    assert code == 200, body
+    rev = rig.api.get(body["design"])[1]["revisions"][-1]
+    assert rev["kind"] == "pen-drawing" and rev["files"] == ["drawing.svg"] and rev["pengpt"]["prompt"] == "a cat"
+    code, body = rig.api.upload([("drawing.svg", SHEET), ("sheet-01.svg", SHEET)], {"as": "new", "meta": meta})
+    assert code == 400, body
+    code, body = rig.api.upload([("cat.svg", SHEET)], {"as": "new", "meta": meta})
+    assert code == 400, body
+
+
+def test_pen_revision_without_pengpt_is_refused(rig):
+    code, body = rig.api.upload(sheets(1), {"as": "new", "meta": json.dumps({"kind": "pen-note"})})
+    assert code == 400 and "pengpt" in body["error"], body
+
+
+def test_sheet_gcode_names(rig):
+    code, body = rig.api.upload(sheets(3), {"as": "new", "meta": pen_meta()})
+    did = body["design"]
+    for k in (1, 3, 20):
+        code, out = rig.api.save_gcode(did, 1, {"layer": "s%d" % k, "text": GCODE})
+        assert code == 200 and out["file"] == "%s-r1-s%d.gcode" % (did, k), out
+    for bad in ("s0", "s21", "s01", "sheet1"):
+        code, out = rig.api.save_gcode(did, 1, {"layer": bad, "text": GCODE})
+        assert code == 400, bad
+    assert plot_api.gcode_owner("%s-r1-s3.gcode" % did) == (did, 1)
+    code, out = rig.api.start({"file": "%s-r1-s3.gcode" % did})
+    assert code == 200, out
+    assert rig.scripts[-1] == 'SDCARD_PRINT_FILE FILENAME="plot/%s-r1-s3.gcode"' % did
+
+
+def test_a_twenty_sheet_note_is_recorded_in_the_history(rig):
+    # review finding: one history entry lists every sheet; a note has up to 20 sheets, pen art up to 16 pens
+    code, body = rig.api.upload(sheets(20), {"as": "new", "name": "Long", "meta": pen_meta()})
+    assert code == 200, body
+    did = body["design"]
+    pens = [{"id": "s%d" % (i + 1), "name": "Sheet %d" % (i + 1), "mm": 100.0, "skipped": False} for i in range(20)]
+    code, out = rig.api.add_history(did, {"revision": 1, "layer": "art", "seconds": 60, "passes": 1, "pen_mm": 2000.0, "pens": pens})
+    assert code == 200, out
+    assert len(rig.api.get(did)[1]["history"][-1]["pens"]) == 20
+    code, out = rig.api.add_history(did, {"revision": 1, "layer": "art", "seconds": 60, "passes": 1, "pen_mm": 0,
+                                          "pens": pens + [{"id": "s21", "name": "Sheet 21", "mm": 0, "skipped": True}]})
+    assert code == 400, out

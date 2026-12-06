@@ -199,3 +199,24 @@ test("build: a cropped picture traces only the kept part", () => {
     const plan = B.build({ kind: "picture", image: card(100, 50) }, { pens: PENS, sheet: [186, 200], margin: 8, minShape: 1.5, crop: [0, 0, 0.5, 1] });
     assert.deepEqual(plan.pens.map((p) => p.pen), ["red"], "the blue block is right of the cut");
 });
+
+/* pen studio (spec 2026-12-06 §6): a studio sheet is placed 1:1, never refitted */
+const PEN_SHEET = '<svg xmlns="http://www.w3.org/2000/svg" width="180mm" height="190mm" viewBox="0 0 180 190">' +
+    '<path d="M12 12 L168 178" fill="none" stroke="#111111"/></svg>';
+
+test("exact keeps the SVG size", () => {
+    const plan = B.build({ kind: "lines", svgText: PEN_SHEET }, { pens: PENS, sheet: [186, 200], margin: 8, scale: 50, crop: [0, 0, 0.5, 0.5], exact: true });
+    assert.deepEqual(plan.size, [180, 190]);
+    const pts = plan.strokes.flatMap((s) => s.pts), xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+    const [bx, by] = plan.bounds;
+    const near = (a, b) => Math.abs(a - b) < 1e-6;
+    // y up on the plate: file y 12 -> 178, file y 178 -> 12
+    assert.ok(near(Math.min(...xs), bx + 12) && near(Math.max(...xs), bx + 168), "x " + Math.min(...xs) + ".." + Math.max(...xs));
+    assert.ok(near(Math.min(...ys), by + 12) && near(Math.max(...ys), by + 178), "y " + Math.min(...ys) + ".." + Math.max(...ys));
+});
+
+test("exact refuses a sheet larger than the plate", () => {
+    const big = PEN_SHEET.replace('width="180mm" height="190mm" viewBox="0 0 180 190"', 'width="200mm" height="210mm" viewBox="0 0 200 210"');
+    assert.throws(() => B.build({ kind: "lines", svgText: big }, { pens: PENS, sheet: [186, 200], margin: 8, exact: true }),
+        { message: "This sheet is bigger than the plate (186 × 200 mm). Make it smaller in the studio." });
+});

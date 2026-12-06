@@ -645,7 +645,8 @@ window.KobraPlotBench = function (self, h) {
             var cxs = MARGIN + plan.bounds[0], cys = -(MARGIN + plan.bounds[1]), ck = P1 * 7;
             o.push('<path class="kp-g-startx" d="M' + (cxs - ck).toFixed(3) + ' ' + cys.toFixed(3) + 'h' + (2 * ck).toFixed(3) + 'M' + cxs.toFixed(3) + ' ' + (cys - ck).toFixed(3) + 'v' + (2 * ck).toFixed(3) + '"/>');
             o.push(chip(cxs + P1 * 6, cys + P1 * 16, "Starts at X " + f1(sx0) + "  Y " + f1(sy0), "start"));
-            o.push('<circle class="kp-g-arthandle" cx="' + (MARGIN + plan.bounds[2]).toFixed(3) + '" cy="' + (-(MARGIN + plan.bounds[3])).toFixed(3) + '" r="' + (hs / 2).toFixed(3) + '"/></g>');
+            if (!self.plotPenKind()) o.push('<circle class="kp-g-arthandle" cx="' + (MARGIN + plan.bounds[2]).toFixed(3) + '" cy="' + (-(MARGIN + plan.bounds[3])).toFixed(3) + '" r="' + (hs / 2).toFixed(3) + '"/>');
+            o.push('</g>');
         } else {
         o.push('<rect class="kp-g-board" x="' + MARGIN + '" y="' + (-(MARGIN + H)).toFixed(3) + '" width="' + W.toFixed(3) + '" height="' + H.toFixed(3) + '"/>');
         o.push('<path class="kp-g-cu" d="' + pathOf(plan.copper, true) + '"/>');
@@ -790,6 +791,9 @@ window.KobraPlotBench = function (self, h) {
     /* ====================== pen art: Lines, Pens and the pen box (spec 2026-10-23-pen-art §2) ====================== */
     self.plotArt = ko.pureComputed(function () { var got = imp(); return !!(got && got.imp.art); });
     self.plotArtKind = ko.pureComputed(function () { var got = imp(); return got && got.imp.art ? got.imp.art.kind : ""; });
+    // a pen studio design (pen-note / pen-drawing): placed 1:1, so no resizing, scaling or cropping (pen studio spec §6)
+    self.plotPenKind = ko.pureComputed(function () { var got = imp(); return !!(got && got.imp.art && got.imp.art.exact); });
+    self.plotSheetCount = ko.pureComputed(function () { var got = imp(); return got && got.imp.art && got.imp.art.sheets ? got.imp.art.sheets.length : 0; });
     self.plotArtLines = ko.pureComputed(function () { return self.plotArtKind() === "lines"; });
     self.plotArtTag = ko.pureComputed(function () { return self.plotArtLines() ? "Drawn as is" : "Traced into lines"; });
     self.plotArtIso = ko.observable(null);                 // a pen shown alone on the board
@@ -974,6 +978,22 @@ window.KobraPlotBench = function (self, h) {
         var out;
         try { out = window.KobraPlotGcode.write(sub, job); } catch (x) { throw new Error(gcodeErr(x)); }
         return Object.assign(out, { plan: sub, job: job, pen: pp, layer: "p" + (k + 1) });
+    };
+    // one studio sheet -> its own file: built here at the design's placement, every stroke in the sheet's one pen
+    // (pen studio spec §6). The page's art libraries must be loaded (the draw chain waits for plotLibs first).
+    self.plotSheetGcode = function (k, touchZ) {
+        var got = imp(), sheets = got && got.imp.art && got.imp.art.sheets;
+        if (!sheets || !sheets[k]) throw new Error("No sheet " + (k + 1));
+        var plan = window.KobraPlotArtBuild.build(sheets[k], self.plotArtOpts(eff(), sheets[k]));
+        if (plan.pens.length > 1) throw new Error("Sheet " + (k + 1) + " uses more than one pen. Make it again in the studio");
+        var pp = plan.pens[0] || { pen: "", name: "", mm: 0 };
+        var sub = { strokes: plan.strokes, bounds: plan.bounds };
+        var job = jobFor(self.plotOrigin(), touchZ);
+        job.end = k < sheets.length - 1 ? "_PLOT_PEN_DONE" : "_PLOT_END";
+        job.header.layer = "s" + (k + 1) + " Sheet " + (k + 1) + (pp.name ? " (" + pp.name + ")" : "");
+        var out;
+        try { out = window.KobraPlotGcode.write(sub, job); } catch (x) { throw new Error(gcodeErr(x)); }
+        return Object.assign(out, { plan: sub, job: job, pen: { pen: pp.pen, name: "Sheet " + (k + 1), ink: pp.name, color: pp.color, mm: pp.mm }, layer: "s" + (k + 1) });
     };
     function saveGlobal(ch) {
         return new Promise(function (res, rej) {
