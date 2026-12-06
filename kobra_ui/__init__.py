@@ -28,6 +28,7 @@ from . import plot_api
 from . import plot_store
 from . import notify
 from . import objects as kobjects
+from . import pengpt_store
 from . import rules as krules
 from . import rules_api
 from .rule_engine import RuleEngine
@@ -347,6 +348,7 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
         self._deck = DeckStore(self.get_plugin_data_folder(), self._logger)
         self._tune = TuneState(self.get_plugin_data_folder())
         data = self.get_plugin_data_folder()
+        self._pengpt = pengpt_store.PengptStore(os.path.join(data, "pengpt"), _http_fetch)
         self._plot = plot_api.PlotApi(plot_store.PlotStore(os.path.join(data, "plot")), PLOT_GCODE_DIR,
                                       os.path.join(data, "plot_staging"), self._plot_settings_load,
                                       self._plot_settings_save, self._klippy_script, self._plot_state)
@@ -1201,6 +1203,48 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
         self._need(Permissions.SETTINGS)
         return self._reply(self._plot.new_pen())
 
+    # --- pen studio: PenGPT weights (spec 2026-12-06-pen-studio §1) ---------------------------------------------------
+    @octoprint.plugin.BlueprintPlugin.route("/pengpt/status", methods=["GET"])
+    def pengpt_status(self):
+        self._need(Permissions.CONTROL)
+        return flask.jsonify(self._pengpt.status())
+
+    @octoprint.plugin.BlueprintPlugin.route("/pengpt/download", methods=["POST"])
+    def pengpt_download(self):
+        self._need(Permissions.CONTROL)
+        return flask.jsonify(self._pengpt.start_download())
+
+    @octoprint.plugin.BlueprintPlugin.route("/pengpt/pengpt.npz", methods=["GET"])
+    def pengpt_file(self):
+        self._need(Permissions.CONTROL)
+        path = self._pengpt.path()
+        if not path:
+            return self._reply((404, {"error": "The pen models aren't on the printer yet. Get them in the studio first."}))
+        size = os.path.getsize(path)
+        code, start, end = pengpt_store.parse_range(flask.request.headers.get("Range"), size)
+        if code == 416:
+            resp = flask.make_response("", 416)
+            resp.headers["Content-Range"] = "bytes */%d" % size
+            return resp
+
+        def body():
+            with open(path, "rb") as f:
+                f.seek(start)
+                left = end - start + 1
+                while left > 0:
+                    chunk = f.read(min(262144, left))
+                    if not chunk:
+                        break
+                    left -= len(chunk)
+                    yield chunk
+        resp = flask.Response(body(), status=code, mimetype="application/octet-stream", direct_passthrough=True)
+        resp.headers["Content-Length"] = str(end - start + 1)
+        resp.headers["Accept-Ranges"] = "bytes"
+        resp.headers["Cache-Control"] = "max-age=31536000, immutable"
+        if code == 206:
+            resp.headers["Content-Range"] = "bytes %d-%d/%d" % (start, end, size)
+        return resp
+
     def plot_body_sizes(self, current_max_body_sizes, *args, **kwargs):
         """OctoPrint caps request bodies at 100 KB; uploads, G-code and pictures need more."""
         mb = 1024 * 1024
@@ -1387,6 +1431,19 @@ def _history(name):
                     versions.append({"id": "kl-" + m.group(1), "time": ts, "source": "Before SAVE_CONFIG", "path": os.path.join(d, f)})
     versions.sort(key=lambda v: -v["time"])
     return versions
+
+
+def _http_fetch(url, on_chunk):
+    """pengpt_store's fetch: follows GitHub's redirect to its CDN, 1 MB reads, 60 s per read."""
+    import urllib.request
+    req = urllib.request.Request(url, headers={"User-Agent": "kobra_ui"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        total = int(r.headers.get("Content-Length") or 0)
+        while True:
+            chunk = r.read(1048576)
+            if not chunk:
+                break
+            on_chunk(chunk, total)
 
 
 __plugin_name__ = "Kobra UI"
