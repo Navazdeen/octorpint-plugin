@@ -135,13 +135,16 @@ checksum mismatch; the model-status poll never gives up if OctoPrint stops answe
 is cached as immutable under a fixed URL; characters dropped from a caption aren't counted. Ruling: a note is one
 history entry listing its sheets (spec §6 said one per sheet).
 
-## Pen studio phase 2, "My hand" (2026-12-07, branch pen-hand, Kobra UI 3.8.0, pen-hand 0.1.1)
+## Pen studio phase 2, "My hand" (2026-12-07, branch pen-hand, Kobra UI 3.8.4, pen-hand 0.1.1)
 
 | # | What | State |
 |---|------|-------|
 | H1 | `services/pen_hand`: a photo of the template sheet → InkSight traces each word (tight crops) → PenGPT style fit; one job at a time, bearer token, models unload when idle; install script, systemd unit, ha-lab updater with rollback | deployed on the board (0.1.1), real fit 16/16 words in 294 s |
 | H2 | Home Assistant: start/status/version/latest sensors, `update.lab_pen_hand`, models/last-fit/up; home3d Services card | deployed + verified (Install 0.1.0 → 0.1.1) |
 | H3 | Plugin: `/pen/hands*` relay and store (12 hands, token restricted and never in a response or log) | pytest 845 |
+| H5 | Found in the real run: OctoPrint dropped the sheet photo (600 KB) with an empty 400, because only the plot uploads were allowed past its 100 KB body cap; the studio then said the service wasn't answering. `/pen/hands/fit` now has 15 MB + 2 MB in the bodysize hook, and a refused upload says so (3.8.1). Then the route read `request.files`, which OctoPrint never fills: its upload handler gives `photo.path` / `photo.name`; `pen_hands.read_upload` reads only a file it wrote (3.8.2) | deployed + verified (pytest 846, real run) |
+| H6 | Seen in the real-run screenshot: the Add a hand panel was see-through (`--card` is a width in this theme, not a colour) and steps 1-2 were too narrow ("Download to print" cut off). Opaque panel, steps 1-2 stacked beside the fit; a live check pins both (3.8.3; step 2 sits right under step 1 in 3.8.4) | deployed + verified (live_pen) |
+| H7 | Seen in the real run: the Rock 5C rebooted once mid-fit (its journal is volatile, so no log). A monitored rerun passed (16/16 words, 267 s) but the big cores climbed to 85 °C, the passive trip point, at full clock. Reported to the user; the service limits are unchanged | open: the user decides |
 | H4 | Studio: Add a hand (template Plot it / Download, photo upload, word chips while tracing, test line, Save), user hands first (`fa-user-pen`), More hands with rename/delete, writing with the user's style (top-k 5, neat from the fitted temperature), deleted-hand fallback, Plot settings → Hand service (admins) | deployed + verified (node 155, live_pen 46/0, live_art 23/0, live_plot 76/2: see below) |
 
 Rulings: the hand-service fields live in the Plot settings drawer of the app template (studio JS owns them), not

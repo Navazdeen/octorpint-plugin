@@ -1057,10 +1057,11 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
     @octoprint.plugin.BlueprintPlugin.route("/pen/hands/fit", methods=["POST"])
     def pen_hands_fit(self):
         self._need(Permissions.CONTROL)
-        f = flask.request.files.get("photo")
-        if f is None:
-            return self._reply((400, {"error": "Choose a photo of the filled-in sheet."}))
-        return self._reply(self._hands.fit(f.read(pen_hands.MAX_PHOTO + 1), f.filename or "photo.jpg"))
+        try:   # flask.request.form, not .values: query args must never supply a file path
+            photo, name = pen_hands.read_upload(flask.request.form, tempfile.gettempdir())
+        except pen_hands.Refused as e:
+            return self._reply((e.code, {"error": str(e)}))
+        return self._reply(self._hands.fit(photo, name))
 
     @octoprint.plugin.BlueprintPlugin.route("/pen/hands/fit/<job>", methods=["GET"])
     def pen_hands_job(self, job):
@@ -1314,7 +1315,8 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
         return [("POST", r"/plot/upload", plot_api.UPLOAD_MAX + 2 * mb),
                 ("POST", r"/plot/designs/[^/]+/revisions/[^/]+/gcode", plot_api.GCODE_MAX * 2 + 4 * mb),
                 ("POST", r"/plot/designs/[^/]+/revisions/[^/]+/preview", 4 * mb),
-                ("POST", r"/plot/designs/[^/]+/history", 4 * mb)]
+                ("POST", r"/plot/designs/[^/]+/history", 4 * mb),
+                ("POST", r"/pen/hands/fit", pen_hands.MAX_PHOTO + 2 * mb)]     # a photo of the hand template sheet
 
     @octoprint.plugin.BlueprintPlugin.route("/config/<name>/history", methods=["GET"])
     def config_history(self, name):
@@ -1511,7 +1513,7 @@ def _http_fetch(url, on_chunk):
 
 
 __plugin_name__ = "Kobra UI"
-__plugin_version__ = "3.8.0"
+__plugin_version__ = "3.8.4"
 __plugin_description__ = "Full-screen console for the Kobra 2 Neo on OctoPrint + Klipper"
 __plugin_pythoncompat__ = ">=3.9,<4"
 __plugin_implementation__ = KobraUiPlugin()

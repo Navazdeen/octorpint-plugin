@@ -350,6 +350,14 @@ const summary = (d) => ({ id: d.id, name: d.name, original: d.original, size_mm:
   const A1 = await p.evaluate(() => { const panel = document.getElementById("kui-pen-handpanel"), vis = (id) => { const e = document.getElementById(id); return !!(e && e.offsetParent); };
     return { open: vis("kui-pen-handpanel"), plot: vis("kui-pen-tplplot"), dl: vis("kui-pen-tpldl"), photo: vis("kui-pen-handphoto-btn"), cam: !!document.querySelector("#kui-pen-handphoto-btn .fa-camera"),
       name: (document.getElementById("kui-pen-handname") || {}).value, steps: panel ? [...panel.querySelectorAll(".kp-hstep h4")].map(h => h.innerText.replace(/\s+/g, " ").trim()) : [] }; });
+  const LAY = await p.evaluate(() => { const r = (id) => document.getElementById(id).getBoundingClientRect(), panel = document.getElementById("kui-pen-handpanel");
+    const card = document.getElementById("kui-pen-tpldl").closest(".kp-hstep").getBoundingClientRect(), dl = r("kui-pen-tpldl"), plot = r("kui-pen-tplplot");
+    const steps = [...panel.querySelectorAll(".kp-hstep")].map(e => e.getBoundingClientRect());
+    const overlap = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
+    return { bg: getComputedStyle(panel).backgroundColor, inCard: plot.left >= card.left && dl.right <= card.right + 0.5 && dl.width >= 120,
+      overlaps: steps.some((a, i) => steps.some((b, j) => j > i && overlap(a, b))) }; });
+  ok("H the Add a hand panel is opaque over the sheet, and its steps don't overlap or cut off their buttons",
+    /^rgb\(/.test(LAY.bg) && LAY.inCard && !LAY.overlaps, LAY);
   ok("H Add a hand opens three steps: Get the template (Plot it, Download to print), Upload (fa-camera, name 'My hand'), Fitting",
     A1.open && A1.plot && A1.dl && A1.photo && A1.cam && A1.name === "My hand" && /Get the template/.test(A1.steps[0]) && /Upload/.test(A1.steps[1]) && /Fitting/.test(A1.steps[2]), A1);
   await p.setInputFiles("#kui-pen-handphoto", { name: "sheet.jpg", mimeType: "image/jpeg", buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9]) });

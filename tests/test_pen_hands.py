@@ -214,7 +214,7 @@ def test_settings_token_is_a_restricted_path():
     assert '["penHand", "token"]' in funcs["get_settings_restricted_paths"]
     assert '"penHand": {"url": "", "token": ""}' in funcs["get_settings_defaults"]
     assert 'data.pop("penHand", None)' in funcs["on_settings_save"]
-    assert '__plugin_version__ = "3.8.0"' in src
+    assert '__plugin_version__ = "3.8.4"' in src
 
 
 def test_pengpt_accepts_user_hand():
@@ -223,3 +223,39 @@ def test_pengpt_accepts_user_hand():
     assert plot_api.pengpt_validate({"mode": "write", "hand": "user:my-hand-1a2b", "handName": "My hand"})["handName"] == "My hand"
     with pytest.raises(plot_api.Refused):
         plot_api.pengpt_validate({"mode": "write", "handName": "x" * 201})
+
+
+def test_photo_route_allowed_past_octoprints_100kb_body_cap():
+    """OctoPrint drops any bigger body with an empty 400 unless the bodysize hook names the route (found on the
+    real printer: a 600 KB sheet photo never reached the plugin)."""
+    import ast
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "kobra_ui", "__init__.py")
+    src = open(path).read()
+    fn = [f for f in ast.walk(ast.parse(src)) if isinstance(f, ast.FunctionDef) and f.name == "plot_body_sizes"][0]
+    body = ast.get_source_segment(src, fn)
+    assert '("POST", r"/pen/hands/fit", pen_hands.MAX_PHOTO + 2 * mb)' in body
+
+
+def test_photo_is_read_from_octoprints_upload_file(tmp_path):
+    """OctoPrint's upload handler writes a multipart file to its temp dir and gives the route photo.path / photo.name."""
+    f = tmp_path / "octoprint-file-upload-abc123"
+    f.write_bytes(b"\xff\xd8sheet")
+    assert pen_hands.read_upload({"photo.path": str(f), "photo.name": "sheet.jpg"}, str(tmp_path)) == (b"\xff\xd8sheet", "sheet.jpg")
+
+
+@pytest.mark.parametrize("form", [{}, {"photo.path": "/etc/passwd", "photo.name": "x.jpg"}, {"photo.path": "OTHER", "photo.name": "x.jpg"}])
+def test_photo_upload_refuses_missing_or_foreign_paths(tmp_path, form):
+    other = tmp_path / "not-an-upload"
+    other.write_bytes(b"x")
+    form = {k: (str(other) if v == "OTHER" else v) for k, v in form.items()}
+    with pytest.raises(Refused) as e:
+        pen_hands.read_upload(form, str(tmp_path))
+    assert e.value.code == 400
+
+
+def test_photo_upload_too_big(tmp_path):
+    f = tmp_path / "octoprint-file-upload-big"
+    f.write_bytes(b"\0" * (pen_hands.MAX_PHOTO + 1))
+    with pytest.raises(Refused) as e:
+        pen_hands.read_upload({"photo.path": str(f), "photo.name": "big.jpg"}, str(tmp_path))
+    assert e.value.code == 413

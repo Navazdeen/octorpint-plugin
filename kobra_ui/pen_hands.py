@@ -60,6 +60,19 @@ def _check_result(r):
             "template": r.get("template") if isinstance(r.get("template"), int) else None}
 
 
+def read_upload(form, upload_dir):
+    """The photo from OctoPrint's upload handler, which writes a multipart file to its temp dir and gives the route
+    photo.path / photo.name (never request.files). Only a file it wrote there is read. -> (bytes, filename)"""
+    path = os.path.realpath(form.get("photo.path") or "")
+    if (not form.get("photo.path") or os.path.dirname(path) != os.path.realpath(upload_dir)
+            or not os.path.basename(path).startswith("octoprint-file-upload-") or not os.path.isfile(path)):
+        raise Refused(400, "Choose a photo of the filled-in sheet.")
+    if os.path.getsize(path) > MAX_PHOTO:
+        raise Refused(413, "The photo is too big (15 MB at most).")
+    with open(path, "rb") as f:
+        return f.read(), form.get("photo.name") or "photo.jpg"
+
+
 class HandStore(object):
     def __init__(self, root):
         self.root = root

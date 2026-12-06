@@ -1886,18 +1886,22 @@ html.kui-on #offline_overlay .btn:hover, html.kui-on #reloadui_overlay .btn:hove
 #kui .kp-mh { display: flex; gap: 8px; align-items: center; }
 #kui .kp-mh .kp-muted { margin-right: auto; font-size: var(--fs-small); }
 #kui .kp-handpanel { position: absolute; inset: 8px; z-index: 5; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 12px; padding: 16px;
-  background: var(--card); border: 1px solid var(--border); border-radius: var(--r-inner); box-shadow: 0 12px 40px rgba(0, 0, 0, .35); overflow: auto; }
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-inner); box-shadow: 0 12px 40px rgba(0, 0, 0, .35); overflow: auto; }
 #kui .kp-hhead { display: flex; align-items: center; justify-content: space-between; }
 #kui .kp-hhead h3 { margin: 0; display: flex; gap: 8px; align-items: center; font: 500 var(--fs-body, 15px) var(--font); }
 #kui .kp-hhead h3 i { color: var(--accent-ink); }
-#kui .kp-hsteps { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr); gap: 12px; align-items: start; }
-#kui .kp-hstep { display: grid; gap: 10px; align-content: start; padding: 12px; border: 1px solid var(--border); border-radius: var(--r-inner); background: var(--surface); }
+/* steps 1 and 2 stacked on the left, the fit (3) beside them */
+#kui .kp-hsteps { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); grid-template-rows: auto 1fr; gap: 12px; align-items: start; }
+#kui .kp-hstep:nth-child(3) { grid-column: 2; grid-row: 1 / span 2; }
+#kui .kp-hstep .kp-row { flex-wrap: wrap; }
+#kui .kp-hstep .kp-row .kb { flex: 1 1 auto; }
+#kui .kp-hstep { display: grid; gap: 10px; align-content: start; padding: 12px; border: 1px solid var(--border); border-radius: var(--r-inner); background: var(--kp-sunk); }
 #kui .kp-hstep h4 { margin: 0; display: flex; gap: 8px; align-items: center; font: 500 var(--fs-small) var(--font); color: var(--soft); }
 #kui .kp-hstep h4 .num { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--accent-wash); color: var(--accent-ink); font-size: 12px; }
 #kui .kp-hstep p { margin: 0; font-size: var(--fs-small); color: var(--muted); line-height: 1.45; }
 #kui .kp-hstep.live { border-color: var(--accent-line); }
 #kui .kp-hname { display: grid; gap: 4px; font-size: var(--fs-small); color: var(--muted); }
-#kui .kp-hname input { font: var(--fs-small) var(--font); color: var(--text); background: var(--card); border: 1px solid var(--border); border-radius: var(--r-inner); padding: 6px 8px; }
+#kui .kp-hname input { font: var(--fs-small) var(--font); color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-inner); padding: 6px 8px; }
 #kui .kp-hwords { display: flex; flex-wrap: wrap; gap: 6px; }
 #kui .kp-hw { display: inline-flex; gap: 5px; align-items: center; padding: 3px 8px; border-radius: var(--r-inner); background: var(--chip); color: var(--muted); font: var(--fs-small) var(--mono); }
 #kui .kp-hw[data-state="ok"] { background: var(--accent-wash); color: var(--accent-ink); }
@@ -1908,4 +1912,4 @@ html.kui-on #offline_overlay .btn:hover, html.kui-on #reloadui_overlay .btn:hove
 #kui .kp-hline.bad { color: var(--warning-ink); }
 #kui .kp-htest { width: 100%; height: 72px; background: #fbfaf7; border-radius: var(--r-inner); }
 #kui .kp-htest path { fill: none; stroke: #1c1c1f; stroke-linecap: round; stroke-linejoin: round; }
-@media (max-width: 1100px) { #kui .kp-hsteps { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 900px) { #kui .kp-hsteps { grid-template-columns: minmax(0, 1fr); } #kui .kp-hstep:nth-child(3) { grid-column: auto; grid-row: auto; } }

@@ -609,8 +609,9 @@ window.KobraPenStudio = function (self, h) {
             pollFit(run, r.job);
         }, function (x) {
             if (run !== fitRun) return;
-            if (x && x.status === 503) self.penSvc({ state: "down", reason: OFFLINE });
-            self.penFit({ state: "failed", error: errText(x, OFFLINE) });
+            var off = !x || !x.status || x.status === 503;           // no answer, or the service didn't answer the plugin
+            if (off) self.penSvc({ state: "down", reason: OFFLINE });
+            self.penFit({ state: "failed", error: errText(x, off ? OFFLINE : "OctoPrint refused the photo (HTTP " + x.status + "). Try a smaller photo.") });
         });
     };
     function pollFit(run, job) {
