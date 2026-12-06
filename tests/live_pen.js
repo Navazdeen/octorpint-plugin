@@ -223,6 +223,17 @@ const summary = (d) => ({ id: d.id, name: d.name, original: d.original, size_mm:
   await p.waitForFunction(VM_ => eval(VM_).plotSheetCount() === 3, VM, { timeout: 20000 }).catch(() => {});
   ok("W the workbench has the note's 3 sheets", await p.evaluate(VM_ => eval(VM_).plotSheetCount(), VM) === 3);
 
+  // review finding: a text past 20 sheets (or 64 KB) is refused before the hand model writes a word
+  await p.evaluate(VM_ => eval(VM_).penOpen("write"), VM); await p.waitForTimeout(800);
+  const wLong0 = await p.evaluate(() => window._W.filter(x => x.write).length);
+  await p.evaluate(VM_ => eval(VM_).penText("word ".repeat(6000).trim()), VM); await p.waitForTimeout(1500);
+  const LG = await p.evaluate(VM_ => { const v = eval(VM_); return { err: v.penLayoutErr(), busy: v.penBusy(), writes: window._W.filter(x => x.write).length }; }, VM);
+  ok("W a text needing more than 20 sheets is refused before writing (no write sent)", /needs about \d+ sheets; the most is 20/.test(LG.err) && !LG.busy && LG.writes === wLong0, { LG, wLong0 });
+  await p.evaluate(VM_ => eval(VM_).penText("ab ".repeat(23000).trim()), VM); await p.waitForTimeout(1500);
+  const BG = await p.evaluate(VM_ => { const v = eval(VM_); return { err: v.penLayoutErr(), writes: window._W.filter(x => x.write).length }; }, VM);
+  ok("W a text over 64 KB is refused before writing", /up to 64 KB/.test(BG.err) && BG.writes === wLong0, BG);
+  await p.evaluate(VM_ => { const v = eval(VM_); v.penText(""); v.penExit(); }, VM); await p.waitForTimeout(500);
+
   /* ---- Draw ---- */
   await p.evaluate(VM_ => eval(VM_).penOpen("draw"), VM); await p.waitForTimeout(800);
   await p.fill("#kui-pen-prompt", "a cat");

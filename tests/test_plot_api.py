@@ -772,3 +772,17 @@ def test_sheet_gcode_names(rig):
     code, out = rig.api.start({"file": "%s-r1-s3.gcode" % did})
     assert code == 200, out
     assert rig.scripts[-1] == 'SDCARD_PRINT_FILE FILENAME="plot/%s-r1-s3.gcode"' % did
+
+
+def test_a_twenty_sheet_note_is_recorded_in_the_history(rig):
+    # review finding: one history entry lists every sheet; a note has up to 20 sheets, pen art up to 16 pens
+    code, body = rig.api.upload(sheets(20), {"as": "new", "name": "Long", "meta": pen_meta()})
+    assert code == 200, body
+    did = body["design"]
+    pens = [{"id": "s%d" % (i + 1), "name": "Sheet %d" % (i + 1), "mm": 100.0, "skipped": False} for i in range(20)]
+    code, out = rig.api.add_history(did, {"revision": 1, "layer": "art", "seconds": 60, "passes": 1, "pen_mm": 2000.0, "pens": pens})
+    assert code == 200, out
+    assert len(rig.api.get(did)[1]["history"][-1]["pens"]) == 20
+    code, out = rig.api.add_history(did, {"revision": 1, "layer": "art", "seconds": 60, "passes": 1, "pen_mm": 0,
+                                          "pens": pens + [{"id": "s21", "name": "Sheet 21", "mm": 0, "skipped": True}]})
+    assert code == 400, out

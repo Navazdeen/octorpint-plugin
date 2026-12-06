@@ -677,8 +677,8 @@ class PlotApi:
                 raise Refused(400, "layer must be top, bottom or art.")
             pens = body.get("pens")
             if pens is not None:
-                if not art or not isinstance(pens, list) or len(pens) > ps.PENS_MAX:
-                    raise Refused(400, "pens is a list of up to %d pens, for pen art only." % ps.PENS_MAX)
+                if not art or not isinstance(pens, list) or len(pens) > ps.HISTORY_PENS_MAX:
+                    raise Refused(400, "pens is a list of up to %d pens, for pen art only." % ps.HISTORY_PENS_MAX)
                 for p in pens:
                     if (not isinstance(p, dict) or set(p) != {"id", "name", "mm", "skipped"} or not isinstance(p["id"], str)
                             or not isinstance(p["name"], str) or len(p["id"]) > 24 or len(p["name"]) > 32

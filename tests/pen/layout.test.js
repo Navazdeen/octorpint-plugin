@@ -80,3 +80,18 @@ test("strokes stay inside the margins", () => {
         assert.ok(y >= 12 - 1e-9 && y <= 178 + 1e-9, "y " + y);
     })));
 });
+
+test("estimate: the sheet count before writing, from the letters (never more than the real count)", () => {
+    const blocks = [{ type: "p", text: "The quick brown fox jumps over the lazy dog. ".repeat(4).trim() }];
+    assert.equal(L.estimateSheets(blocks, O), 1);
+    const long = Array.from({ length: 60 }, () => ({ type: "p", text: "word ".repeat(400).trim() }));
+    assert.ok(L.estimateSheets(long, O) > 20);
+    // real words are wider than the estimate's letters: 4 letters at 0.12 units vs the measured ~0.14
+    const ws = Array.from({ length: 400 }, () => word(4 * 0.14));
+    const real = L.paginate(ws, Object.assign({}, O, { maxSheets: 99 })).sheets.length;
+    assert.ok(L.estimateSheets([{ type: "p", text: "abcd ".repeat(400).trim() }], O) <= real);
+});
+
+test("no room for a line is refused, not Infinity sheets", () => {
+    assert.throws(() => L.paginate([word(1)], Object.assign({}, O, { sheetMm: [180, 60], marginMm: 30 })), (x) => x.code === "no-room");
+});

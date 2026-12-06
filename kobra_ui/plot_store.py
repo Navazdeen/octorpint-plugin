@@ -346,6 +346,7 @@ PLOT_DEFAULTS = {
     "artPenMap": {}, "artCrop": [0, 0, 1, 1], "artScale": 100, "artPos": None,    # crop: fractions [left, top, right, bottom]
 }
 PENS_MAX = 16
+HISTORY_PENS_MAX = 20             # a history entry lists each pen (pen art, up to 16) or each sheet (a pen studio note, up to 20)
 _PEN_ID = re.compile(r"^[a-z0-9_-]{1,24}\Z")
 _HEX = re.compile(r"^#[0-9a-fA-F]{6}\Z")
 # The spec gives no range for overlap, holes, plate and pen life: these are ours (spacing stays > 0, the plate

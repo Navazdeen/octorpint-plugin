@@ -3,6 +3,7 @@
  * scale(o) -> mm per model unit = o.xHeightMm / 0.123 (PenGPT's x-height)
  * toWord(text, points: Float32Array, block, type) -> {text, strokes: [[x, y]...][], width, block, type}
  *   points: one engine message = one word, (x, y, pen) triplets from x = 0, y down, baseline 0; pen 0 ends a stroke.
+ * estimateSheets(blocks: [{type, text}], o) -> sheets the text will fill, a lower bound, before anything is written
  * paginate(words, o) -> {sheets: [{strokes (mm, y down, sheet top-left origin), lines: [{y, words, type, block}]}], lines}
  *   o = {sheetMm: [w, h], marginMm, lineMm, xHeightMm, maxSheets}; throws {code: "too-many-sheets", sheets} past maxSheets.
  *
@@ -54,6 +55,7 @@
 
     function paginate(words, o) {
         var k = scale(o), cap = (o.sheetMm[1] - 2 * o.marginMm) / o.lineMm, max = o.maxSheets || 20;
+        if (cap < 1 || o.sheetMm[0] - 2 * o.marginMm <= 0) throw { code: "no-room" };
         var lines = breakLines(words, o, k), sheets = [[]];
         // place lines into sheets as [{line, at (line units from the sheet top)}]
         function cursor(sheet) { if (!sheet.length) return 0; return sheet[sheet.length - 1].at + 1; }
@@ -90,5 +92,16 @@
         return { sheets: out, lines: lines.length };
     }
 
-    return { scale: scale, toWord: toWord, paginate: paginate, X_HEIGHT: X_HEIGHT };
+    // before writing: the sheets the blocks will fill, with each letter 0.12 model units wide (PenGPT's are ~0.14), so the
+    // estimate is never above the real count. Used to refuse a too-long text before minutes of writing (spec §3).
+    var LETTER = 0.12;
+    function estimateSheets(blocks, o) {
+        var ws = [];
+        blocks.forEach(function (b, bi) {
+            String(b.text).split(/\s+/).filter(Boolean).forEach(function (t) { ws.push({ text: t, strokes: [], width: t.length * LETTER, block: bi, type: b.type }); });
+        });
+        return ws.length ? paginate(ws, Object.assign({}, o, { maxSheets: Infinity })).sheets.length : 0;
+    }
+
+    return { scale: scale, toWord: toWord, paginate: paginate, estimateSheets: estimateSheets, X_HEIGHT: X_HEIGHT };
 });

@@ -262,11 +262,27 @@ window.KobraPenStudio = function (self, h) {
         self.penDropped(dropped);
         return blocks;
     }
+    // refused before writing (too long for the sheets or over 64 KB), or writing stopped because the sheets ran out
+    var blocked = ko.observable(""), stopped = false;
+    function layoutOpts() {
+        return { sheetMm: sheetMm(), marginMm: clampNum(self.penMarginMm(), 5, 30, 12), lineMm: clampNum(self.penLineMm(), 5, 20, 9),
+                 xHeightMm: clampNum(self.penXh(), 1.5, 8, 3), maxSheets: MAX_SHEETS };
+    }
+    function tooMany(n, about) { return "This needs " + (about ? "about " : "") + n + " sheets; the most is " + MAX_SHEETS + ". Make the letters smaller, the lines closer, or the text shorter."; }
+    function preCheck(blocks) {
+        if (new TextEncoder().encode(self.penText()).length > TEXT_MAX) return "The text can be up to 64 KB. Make it shorter.";
+        try { var n = L.estimateSheets(blocks, layoutOpts()); return n > MAX_SHEETS ? tooMany(n, true) : ""; }
+        catch (x) { return x && x.code === "no-room" ? "There's no room for a line: make the margins smaller or the sheet bigger." : ""; }
+    }
     function rewriteSoon(ms) { clearTimeout(rewriteTimer); rewriteTimer = setTimeout(rewrite, ms === undefined ? 400 : ms); }
     function rewrite() {
         if (self.penStudio() !== "write" || !loaded.write) return;
         var blocks = blocksNow(), key = JSON.stringify([self.penHand(), Number(self.penNeat()), blocks]);
-        if (key === writtenKey) return;
+        var pre = preCheck(blocks);
+        if (pre) { blocked(pre); writtenKey = null; eng().cancel(); writing(null); words([]); return; }
+        blocked("");
+        if (key === writtenKey && !stopped) return;
+        stopped = false;
         writtenKey = key;
         eng().cancel();
         var out = [], total = blocks.reduce(function (n, b) { return n + b.text.split(" ").length; }, 0), my = {};
@@ -292,6 +308,8 @@ window.KobraPenStudio = function (self, h) {
         });
     }
     [self.penText, self.penHand, self.penNeat].forEach(function (o) { o.subscribe(function () { if (self.penStudio() === "write") rewriteSoon(); }); });
+    // a layout change can make a refused (or stopped) text fit: try again
+    [self.penMarginMm, self.penLineMm, self.penXh, self.penSheetKind, self.penCustomW, self.penCustomH].forEach(function (o) { o.subscribe(function () { if (self.penStudio() === "write" && (blocked() || stopped)) rewriteSoon(); }); });
     function afterReady(mode) { if (mode === "write") rewriteSoon(0); else if (pendingDraw) { pendingDraw = false; self.penDraw(); } }
 
     // the sheets: laid out again on every change, never rewritten
@@ -299,15 +317,17 @@ window.KobraPenStudio = function (self, h) {
         var ws = words();
         if (!ws.length) return { sheets: [], lines: 0 };
         try {
-            return L.paginate(ws, { sheetMm: sheetMm(), marginMm: clampNum(self.penMarginMm(), 5, 30, 12), lineMm: clampNum(self.penLineMm(), 5, 20, 9),
-                                    xHeightMm: clampNum(self.penXh(), 1.5, 8, 3), maxSheets: MAX_SHEETS });
+            return L.paginate(ws, layoutOpts());
         } catch (x) {
-            if (x && x.code === "too-many-sheets") return { sheets: [], lines: 0, error: "This needs " + x.sheets + " sheets; the most is " + MAX_SHEETS + ". Make the letters smaller, the lines closer, or the text shorter." };
+            if (x && x.code === "too-many-sheets") return { sheets: [], lines: 0, error: tooMany(x.sheets, !!writing()), over: true };
+            if (x && x.code === "no-room") return { sheets: [], lines: 0, error: "There's no room for a line: make the margins smaller or the sheet bigger." };
             return { sheets: [], lines: 0, error: errText(x, "The sheets couldn't be laid out") };
         }
     });
     self.penSheets = ko.pureComputed(function () { return paged().sheets; });
-    self.penLayoutErr = ko.pureComputed(function () { return paged().error || ""; });
+    self.penLayoutErr = ko.pureComputed(function () { return blocked() || paged().error || ""; });
+    // the estimate is a lower bound: if the written words still run past the sheets, stop writing there
+    paged.subscribe(function (pg) { if (pg.over && writing()) { stopped = true; eng().cancel(); writing(null); } });
     self.penCur = ko.observable(0);
     self.penSheets.subscribe(function (s) { if (self.penCur() >= s.length) self.penCur(Math.max(0, s.length - 1)); });
     self.penCurSheet = ko.pureComputed(function () { return self.penSheets()[self.penCur()] || null; });
