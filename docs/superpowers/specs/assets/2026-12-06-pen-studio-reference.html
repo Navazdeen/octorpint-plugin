@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Kobra UI · Pen studio mockup v2</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/js/all.min.js"></script>
+<style>
+:root{--ground:#171719;--surface:#131217;--raised:#212023;--border:#222224;--rule:#1b1a1f;--control:#3a3a3e;--text:#fff;--muted:#8a8c92;
+--accent:#e8792f;--accent-ink:#f0955a;--accent-wash:#2a1d14;--accent-line:#3a2a1d;--positive:#44a282;--pill-positive-bg:#1b2828;--pill-positive-ink:#5fc39c;
+--warning-wash:#221d12;--warning-line:#3a3020;--warning-ink:#e8c37a;--blue-wash:#18222e;--blue-ink:#a9c6e8;--field:#18171c;--chip:#232227;--track:#2a2930;
+--paper:#f4f4f2;--sunk:#0d0c10;--estop:#d33a50;--ease-out:cubic-bezier(.22,1,.36,1);
+--font:"Public Sans",Inter,system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,monospace}
+/* Kobra UI icon motion, copied from kobra_ui.css (keyframes 1157-1167, 1769; classes 1168-1199, 1770) */
+@keyframes kui-nudge{0%,100%{transform:translateY(0)}40%{transform:translateY(var(--nudge-y,-3px))}}
+@keyframes kui-nudge-x{0%,100%{transform:translateX(0)}40%{transform:translateX(var(--nudge-x,3px))}}
+@keyframes kui-lift{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
+@keyframes kui-shake{0%,100%{transform:rotate(0)}25%{transform:rotate(-12deg)}75%{transform:rotate(12deg)}}
+@keyframes kui-spin{to{transform:rotate(360deg)}}
+@keyframes kui-write{0%,100%{transform:translate(0,0) rotate(0)}25%{transform:translate(2px,-1px) rotate(-6deg)}50%{transform:translate(4px,0) rotate(0)}75%{transform:translate(2px,1px) rotate(6deg)}}
+@keyframes kui-pop{0%{transform:scale(.2);opacity:0}70%{transform:scale(1.2);opacity:1}100%{transform:scale(1);opacity:1}}
+@keyframes kui-ring{0%{transform:scale(.6);opacity:.9}100%{transform:scale(2.2);opacity:0}}
+@keyframes kui-fade{0%,100%{opacity:1}50%{opacity:.35}}
+@keyframes kui-bob{0%,100%{transform:translateY(0)}50%{transform:translateY(2px)}}
+@keyframes kui-drop{0%,100%{transform:translateY(0)}50%{transform:translateY(-4px)}}
+@keyframes kui-swap{0%,100%{transform:translateY(0) rotate(0)}30%{transform:translateY(-3px) rotate(-10deg)}60%{transform:translateY(1px) rotate(6deg)}}
+@keyframes kui-shimmer{to{transform:translateX(100%)}}
+:is(.im-nudge,.im-shake,.im-spin,.im-lift,.im-edit,.im-draw,.im-drop) svg, svg:is(.im-pop,.im-warn,.im-running,.im-swap){display:inline-block}
+.im-nudge:hover svg{animation:kui-nudge .45s var(--ease-out)}
+.im-jog-right:hover svg{animation:kui-nudge-x .45s var(--ease-out);--nudge-x:3px}
+.im-shake:hover svg{transform-origin:50% 90%;animation:kui-shake .35s var(--ease-out) 2}
+.im-spin:hover svg{animation:kui-spin .6s var(--ease-out)}
+.im-lift:hover svg{animation:kui-lift .7s var(--ease-out) infinite}
+.im-edit:hover svg{animation:kui-write .8s ease-in-out}
+.im-draw:hover svg{animation:kui-write .8s ease-in-out infinite}
+.im-drop:hover svg{animation:kui-drop .9s var(--ease-out) infinite}
+svg.im-pop{animation:kui-pop .5s var(--ease-out)}
+svg.im-warn{animation:kui-fade 2.4s ease-in-out infinite}
+svg.im-running{animation:kui-bob .9s ease-in-out infinite}
+svg.im-running.im-draw{animation-name:kui-write;animation-duration:1.2s}
+svg.im-swap{animation:kui-swap 1.4s ease infinite}
+.live{position:relative;display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor}
+.live::after{content:"";position:absolute;inset:0;border-radius:50%;background:currentColor;animation:kui-ring 1.6s var(--ease-out) infinite}
+@media (prefers-reduced-motion:reduce){*{animation-duration:.08s!important;animation-iteration-count:1!important}}
+
+*{box-sizing:border-box}body{margin:0;background:#0b0b0d;color:var(--text);font:13px/1.45 var(--font)}
+.intro{max-width:1440px;margin:0 auto;padding:28px 32px 8px}.intro h1{font-size:22px;margin:0 0 6px}.intro p{color:var(--muted);margin:0 0 6px;max-width:980px}
+.tag{display:inline-flex;gap:6px;align-items:center;font:11px var(--mono);color:var(--accent-ink);background:var(--accent-wash);border:1px solid var(--accent-line);padding:2px 8px;border-radius:999px;margin-right:6px}
+.screen{max-width:1440px;margin:18px auto 36px;border:1px solid #2a2a2e;border-radius:10px;overflow:hidden;background:var(--ground)}
+.cap{max-width:1440px;margin:26px auto 0;padding:0 32px;display:flex;gap:12px;align-items:baseline}.cap b{font-size:16px}.cap span{color:var(--muted)}
+.app{display:flex;height:820px}
+.rail{width:76px;background:var(--surface);border-right:1px solid var(--border);display:flex;flex-direction:column;align-items:center;padding-top:16px;gap:18px;color:var(--muted);font-size:12px}
+.rail .k2{width:36px;height:36px;border-radius:8px;background:var(--accent);color:#1a0d04;display:grid;place-items:center;font-weight:700;margin-bottom:12px}
+.rail a{text-align:center;color:inherit;text-decoration:none;display:block}.rail a svg{display:block;margin:0 auto 4px;font-size:16px}.rail .on{color:#fff;border-left:2px solid #fff;padding-left:8px;margin-left:-10px}
+.main{flex:1;display:flex;flex-direction:column;min-width:0}
+.top{height:76px;display:flex;align-items:center;padding:0 24px;gap:14px}.top h2{font-size:26px;margin:0;font-weight:600}
+.crumb{color:var(--muted);display:flex;gap:8px;align-items:center}.crumb b{color:#fff;font-weight:500}.crumb .sep{font-size:10px}
+.pills{margin-left:auto;display:flex;gap:8px;align-items:center}
+.pill{font-size:12px;padding:6px 10px;border-radius:6px;background:var(--pill-positive-bg);color:var(--pill-positive-ink);display:inline-flex;gap:8px;align-items:center}.pill.o{background:var(--accent-wash);color:var(--accent-ink)}.pill.c{background:#16263a;color:var(--blue-ink)}
+.estop{background:var(--estop);color:#fff;border-radius:999px;padding:10px 18px;font-weight:600;display:inline-flex;gap:10px;align-items:center;cursor:pointer}
+.body{flex:1;display:flex;gap:16px;padding:0 24px 16px;min-height:0}
+.card{background:var(--surface);border-radius:8px;border:1px solid var(--border)}
+.left{flex:1;display:flex;flex-direction:column;min-width:0}.right{width:380px;display:flex;flex-direction:column}
+.hd{display:flex;align-items:center;gap:10px;padding:14px 16px}.hd b{font-size:15px}.hd .sub{color:var(--muted);font-size:12px;display:inline-flex;gap:6px;align-items:center}
+.seg{display:flex;gap:14px;margin-left:auto;font-size:12px;color:var(--muted)}.seg .on{color:#fff;border-bottom:1px solid #fff}
+.btn{border:1px solid var(--control);border-radius:999px;padding:7px 14px;font-size:13px;color:#fff;background:transparent;display:inline-flex;gap:8px;align-items:center;cursor:pointer}
+.btn:hover{border-color:#55555b}.btn.w{background:#fff;color:#111;border-color:#fff;font-weight:600}.btn.a{background:var(--accent);color:#1a0d04;border-color:var(--accent);font-weight:600}
+.lbl{color:var(--muted);font-size:12px;display:flex;align-items:center;gap:8px;margin:16px 0 6px}.lbl svg{color:var(--accent)}
+.field{background:var(--field);border:1px solid var(--control);border-radius:6px;padding:8px 10px;color:#fff}
+.chips{display:flex;flex-wrap:wrap;gap:6px}.chip{background:var(--chip);border-radius:4px;padding:4px 8px;font:12px var(--mono);color:#d6d7da;display:inline-flex;gap:6px;align-items:center;cursor:pointer}
+.chip.on{background:var(--accent-wash);color:var(--accent-ink);outline:1px solid var(--accent-line)}.chip.off{color:var(--muted);text-decoration:line-through}
+.dot{width:9px;height:9px;border-radius:50%;display:inline-block}
+.slider{height:4px;background:var(--track);border-radius:4px;position:relative;margin:10px 0 4px}.slider b{position:absolute;left:0;top:0;bottom:0;background:var(--accent);border-radius:4px}.slider u{position:absolute;top:-6px;width:16px;height:16px;border-radius:50%;background:var(--accent);margin-left:-8px}
+.row{display:flex;justify-content:space-between;font-size:12px;color:var(--muted)}.row b{color:#fff;font:12px var(--mono)}
+.scroll{flex:1;overflow:hidden;padding:0 16px}
+.foot{display:flex;gap:10px;padding:14px 16px;border-top:1px solid var(--rule)}.foot .btn{flex:1;justify-content:center;padding:10px}
+.warn{background:var(--warning-wash);border:1px solid var(--warning-line);color:var(--warning-ink);border-radius:6px;padding:8px 10px;font-size:12px;display:flex;gap:8px}
+.info{background:var(--blue-wash);color:var(--blue-ink);border-radius:6px;padding:8px 10px;font-size:12px;display:flex;gap:8px}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;padding:0 16px 16px}
+.tile{border:1px solid var(--border);border-radius:8px;background:var(--raised);overflow:hidden}.tile .th{height:150px;background:var(--sunk);display:grid;place-items:center}
+.tile .tb{padding:10px 12px}.tile .tb b{display:block;font:13px var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tile .tb span{color:var(--muted);font-size:12px}
+.drop{border:1px dashed var(--control);border-radius:8px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:18px;color:var(--muted);gap:8px}.drop>svg{font-size:22px;color:var(--accent)}
+.new{border:1px solid var(--accent-line);background:linear-gradient(180deg,#221a14,#1a1612);border-radius:8px;padding:18px;display:flex;flex-direction:column;gap:8px;position:relative;cursor:pointer}
+.new b{font-size:15px}.new p{margin:0;color:var(--muted);font-size:12px}.new>.ic{font-size:22px;color:var(--accent)}
+.new:hover>.ic.w{animation:kui-write .8s ease-in-out infinite}.new:hover>.ic.d{animation:kui-write .8s ease-in-out infinite}
+.badge{position:absolute;top:10px;right:10px;font:10px var(--mono);color:var(--accent-ink);background:var(--accent-wash);padding:2px 6px;border-radius:4px}
+.bed{flex:1;margin:0 16px 12px;background:#0f0e12;border-radius:6px;display:flex;align-items:center;justify-content:center;position:relative}
+.strip{display:flex;gap:10px;padding:0 16px 22px;align-items:flex-end}.pg{width:64px;height:70px;background:var(--paper);border-radius:2px;position:relative;opacity:.55}.pg.on{opacity:1;outline:2px solid var(--accent);outline-offset:2px}
+.pg em{position:absolute;bottom:-20px;left:0;right:0;text-align:center;font:11px var(--mono);color:var(--muted);font-style:normal;display:flex;gap:4px;justify-content:center;align-items:center}.pg em svg{color:var(--positive)}
+.hw{font-family:"Segoe Script","Bradley Hand","Comic Sans MS",cursive}
+.opts{max-width:1440px;margin:12px auto;padding:0 32px;display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.opt{background:var(--surface);border:1px solid #2a2a2e;border-radius:8px;padding:14px;cursor:pointer}.opt.selected{outline:2px solid var(--accent)}
+.opt h3{margin:0 0 6px;font-size:14px;display:flex;gap:8px;align-items:center}.opt h3 svg{color:var(--accent)}.opt p{margin:0;color:var(--muted);font-size:12px}.opt .L{font:11px var(--mono);color:var(--accent-ink)}
+.swap{background:var(--raised);border:1px solid var(--border);border-radius:8px;padding:12px}
+.step{display:flex;gap:10px;align-items:flex-start;padding:6px 0;font-size:12px}.step u{text-decoration:none;width:20px;height:20px;border-radius:50%;border:1px solid var(--control);display:grid;place-items:center;font:11px var(--mono);flex:none}
+.step.done u{background:var(--positive);border-color:var(--positive);color:#111}.step.cur u{border-color:var(--accent);color:var(--accent)}
+.skel{position:relative;overflow:hidden;background:#1e1d23}.skel::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.06),transparent);transform:translateX(-100%);animation:kui-shimmer 1.4s infinite}
+.thumbs{display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:0 16px 16px;flex:1}
+.th4{background:var(--paper);border-radius:6px;display:grid;place-items:center;position:relative;cursor:pointer}.th4.pick{outline:3px solid var(--accent)}
+.th4 .chip{position:absolute;top:8px;left:8px}.th4.pick .chip{background:var(--accent);color:#1a0d04}
+.mute{color:var(--muted)}
+</style></head><body>
+
+<div class="intro">
+  <span class="tag"><i class="fa-solid fa-layer-group"></i>mockup v2</span><span class="tag"><i class="fa-solid fa-pen-nib"></i>Plot tab · Kobra UI 3.7 (proposed)</span>
+  <h1>Pen studio: handwritten notes from PDFs, and drawings for your kid</h1>
+  <p>Font Awesome 6 icons and the plugin's own motion: hover a button to see <code>im-nudge</code> / <code>im-edit</code> / <code>im-draw</code>; running states use <code>im-running im-draw</code>, <code>kui-ring</code>, <code>im-warn</code> and <code>im-swap</code>, as on the live Plot tab.
+  Everything runs in the browser (PenGPT's JavaScript + WebAssembly pen; model files served by the plugin). The result is saved as an ordinary <b>line-art design</b>, so the workbench, touch-off, frame, Draw and swaps you already have do the plotting.</p>
+</div>
+
+<div class="cap"><b>Where it lives</b><span>pick one (click). My pick: A.</span></div>
+<div class="opts">
+  <div class="opt selected" data-choice="a" onclick="toggleSelect(this)"><div class="L">A · RECOMMENDED</div><h3><i class="fa-solid fa-table-cells"></i>Two "create" tiles in the Library</h3><p>Next to the drop zone: <b>Write by hand</b> and <b>Draw a picture</b>. Each opens a studio screen; <b>Save</b> puts the result in the library and opens the workbench. One path in, same path out.</p></div>
+  <div class="opt" data-choice="b" onclick="toggleSelect(this)"><div class="L">B</div><h3><i class="fa-solid fa-sliders"></i>A source switch on the workbench</h3><p>Workbench header gets File / Write / Draw. Fewer screens, but the 380 px panel would carry generation <i>and</i> placement settings, and a 6-sheet note doesn't fit the one-design workbench.</p></div>
+  <div class="opt" data-choice="c" onclick="toggleSelect(this)"><div class="L">C</div><h3><i class="fa-solid fa-signature"></i>Its own tab in the rail ("Pen")</h3><p>Easy to find, but it duplicates the library and the run path, and splits plotting across two tabs.</p></div>
+</div>
+
+<!-- ================= SCREEN 1: LIBRARY ================= -->
+<div class="cap"><b>1 · Library</b><span>two new tiles; generated designs look and behave like the others</span></div>
+<div class="screen"><div class="app">
+  <nav class="rail"><div class="k2">K2</div><a href="#"><i class="fa-solid fa-print"></i>Printer</a><a href="#"><i class="fa-solid fa-table-cells"></i>Macros</a><a href="#"><i class="fa-solid fa-sliders"></i>Tune</a><a class="on" href="#"><i class="fa-solid fa-pen-nib"></i>Plot</a><a href="#"><i class="fa-solid fa-chart-area"></i>Insight</a><a href="#"><i class="fa-solid fa-folder-open"></i>Files</a><a href="#"><i class="fa-solid fa-microchip"></i>Klipper</a></nav>
+  <div class="main">
+    <div class="top"><h2>Plot</h2><div class="crumb"><i class="fa-solid fa-layer-group"></i>Library</div><div class="pills"><span class="pill c"><i class="fa-solid fa-temperature-low"></i>Hotend cold</span><span class="pill"><span class="live"></span>Klipper ready</span><span class="estop im-shake"><i class="fa-solid fa-hand"></i>Emergency stop</span></div></div>
+    <div class="body">
+      <div class="card left">
+        <div class="hd"><b>Designs</b><span class="sub">5, kept apart from print files</span><div class="seg"><span class="on">Recent</span><span>A to Z</span><span>Most drawn</span></div></div>
+        <div class="grid">
+          <div class="new"><span class="badge">PenGPT</span><i class="fa-solid fa-signature ic w"></i><b>Write by hand</b><p>Drop a PDF or type. It's laid out on sheets that fit the bed and written in a hand you pick.</p><span class="btn im-drop" style="align-self:flex-start;margin-top:auto"><i class="fa-solid fa-file-pdf"></i>Choose a PDF</span></div>
+          <div class="new"><span class="badge">PenGPT</span><i class="fa-solid fa-pencil ic d"></i><b>Draw a picture</b><p>Type what to draw. Four tries come back; pick one or draw again.</p><span class="btn im-spin" style="align-self:flex-start;margin-top:auto"><i class="fa-solid fa-wand-magic-sparkles"></i>Surprise me</span></div>
+          <div class="drop"><i class="fa-solid fa-arrow-up-from-bracket"></i><b style="color:#fff">Drop a Gerber zip, a picture or an SVG</b><span style="font-size:12px">as today</span></div>
+          <div class="tile"><div class="th"><svg width="120" height="130" viewBox="0 0 120 130"><rect x="10" y="5" width="100" height="120" fill="#f4f4f2"/><g fill="none" stroke="#1a237e" stroke-width="1.3" stroke-linecap="round"><path d="M20 22c6-6 10 4 14-2s6-4 10 0 8-3 12 1 9-2 14 0 8 2 12-1"/><path d="M20 36c5-4 9 3 13-1s7-5 11 0 8-2 12 1 7-3 11 0 10 1 14-1"/><path d="M20 50c7-5 9 2 14-2s6-3 10 1 9-3 13 0 8 2 12-1"/><path d="M20 64c6-4 10 4 14-1s7-4 11 0 8-3 12 0 9 2 13-1"/><path d="M20 78c5-5 9 3 13-1s7-3 11 1 8-3 12 0"/></g></svg></div><div class="tb"><b>Letter to grandma</b><span>3 sheets · hand "sam" · not drawn yet</span></div></div>
+          <div class="tile"><div class="th"><svg width="120" height="130" viewBox="0 0 120 130"><rect x="10" y="5" width="100" height="120" fill="#f4f4f2"/><g fill="none" stroke="#111" stroke-width="1.6" stroke-linecap="round"><path d="M45 95c-10-2-14-16-6-24 8-7 26-6 32 3 6 10-2 22-14 22z"/><path d="M50 72c-4-14-6-30-1-34 4-2 6 14 6 32"/><path d="M62 72c2-14 6-28 11-28 4 1 0 16-6 30"/><circle cx="52" cy="82" r="1.5"/><circle cx="64" cy="82" r="1.5"/><path d="M56 88c2 2 4 2 6 0"/><path d="M40 98c-4 6 2 10 8 8M70 98c4 6-2 10-8 8"/></g></svg></div><div class="tb"><b>a rabbit with a balloon</b><span>drawing · 120 × 140 mm · drawn twice</span></div></div>
+          <div class="tile"><div class="th"><svg width="70" height="110"><rect x="5" y="5" width="60" height="100" fill="#1a1410" stroke="#3a2c20"/><g stroke="#e8792f" fill="none"><path d="M15 20h20v30h15M20 60h30v25"/></g></svg></div><div class="tb"><b>555 Adjustable Delay…</b><span>33.5 × 68.5 mm · board</span></div></div>
+          <div class="tile"><div class="th"><svg width="110" height="110"><rect x="5" y="5" width="100" height="100" fill="#f4f4f2"/><circle cx="55" cy="55" r="28" fill="none" stroke="#e63946"/><path d="M20 80Q55 0 90 80" fill="none" stroke="#2a9d8f"/></svg></div><div class="tb"><b>spiro-a1b2</b><span>2 pens · 175 × 154 mm</span></div></div>
+        </div>
+      </div>
+      <div class="card right"><div class="hd"><b>Letter to grandma</b><span style="margin-left:auto;display:flex;gap:6px"><span class="btn im-nudge" style="padding:6px 9px"><i class="fa-regular fa-copy"></i></span><span class="btn im-shake" style="padding:6px 9px"><i class="fa-regular fa-trash-can"></i></span></span></div>
+        <div class="scroll">
+          <div class="bed" style="margin:0 0 12px;height:230px;flex:none"><svg width="150" height="200" viewBox="0 0 150 200"><rect width="150" height="200" fill="#f4f4f2"/><text class="hw" x="14" y="30" font-size="11" fill="#1a237e">Dear grandma,</text><text class="hw" x="14" y="52" font-size="9" fill="#1a237e">Thank you for the lovely sweater,</text><text class="hw" x="14" y="68" font-size="9" fill="#1a237e">it fits perfectly and the kids keep</text><text class="hw" x="14" y="84" font-size="9" fill="#1a237e">asking to wear it to school ...</text></svg></div>
+          <div class="lbl"><i class="fa-regular fa-file-lines"></i>Sheets</div><div class="chips"><span class="chip on">1</span><span class="chip">2</span><span class="chip">3</span><span class="chip mute">180 × 190 mm each</span></div>
+          <div class="lbl"><i class="fa-solid fa-signature"></i>Made with</div><div class="chips"><span class="chip">PenGPT hand · sam</span><span class="chip">neat 0.3</span><span class="chip">x-height 3 mm</span><span class="chip"><i class="fa-regular fa-file-pdf"></i>notes.pdf</span></div>
+          <div class="lbl"><i class="fa-regular fa-note-sticky"></i>Notes</div><div class="field mute">What worked, what to change next time</div>
+        </div>
+        <div class="foot"><span class="btn im-edit"><i class="fa-solid fa-pen-to-square"></i>Edit in the studio</span><span class="btn w im-jog-right"><i class="fa-solid fa-arrow-right-to-bracket"></i>Open on the workbench</span></div>
+      </div>
+    </div>
+  </div>
+</div></div>
+
+<!-- ================= SCREEN 2: WRITE STUDIO ================= -->
+<div class="cap"><b>2 · Write studio</b><span>PDF to text, laid out on bed-sized sheets, written by PenGPT sheet by sheet, live</span></div>
+<div class="screen"><div class="app">
+  <nav class="rail"><div class="k2">K2</div><a href="#"><i class="fa-solid fa-print"></i>Printer</a><a href="#"><i class="fa-solid fa-table-cells"></i>Macros</a><a href="#"><i class="fa-solid fa-sliders"></i>Tune</a><a class="on" href="#"><i class="fa-solid fa-pen-nib"></i>Plot</a><a href="#"><i class="fa-solid fa-chart-area"></i>Insight</a><a href="#"><i class="fa-solid fa-folder-open"></i>Files</a></nav>
+  <div class="main">
+    <div class="top"><h2>Plot</h2><div class="crumb"><i class="fa-solid fa-layer-group"></i>Library<i class="fa-solid fa-chevron-right sep"></i><b>Write by hand</b><span>· notes.pdf · 3 sheets of 180 × 190 mm</span></div><div class="pills"><span class="pill"><span class="live"></span>Klipper ready</span><span class="estop im-shake"><i class="fa-solid fa-hand"></i>Emergency stop</span></div></div>
+    <div class="body">
+      <div class="card left">
+        <div class="hd"><b>Sheet 2 of 3</b><span class="sub"><i class="fa-solid fa-signature im-running im-draw" style="color:var(--accent-ink)"></i>writing line 9 of 17 · in this browser · about 4 s left</span><div class="seg"><span class="on">Ink</span><span>Layout</span><span>Text</span></div></div>
+        <div class="bed">
+          <svg width="520" height="560" viewBox="0 0 180 194"><rect x="0" y="0" width="180" height="194" fill="#f4f4f2"/>
+            <rect x="12" y="12" width="156" height="170" fill="none" stroke="#e8792f" stroke-dasharray="2 2" stroke-width=".4"/>
+            <g class="hw" fill="#1a237e" font-size="5.2">
+              <text x="14" y="22">and so the water cycle keeps going. The sun</text>
+              <text x="14" y="31">warms the sea, the vapour rises and cools into</text>
+              <text x="14" y="40">clouds, and when the drops get heavy enough</text>
+              <text x="14" y="49">they fall again as rain or snow.</text>
+              <text x="14" y="63" font-size="6.2">Key words</text>
+              <text x="18" y="72">- evaporation: liquid to gas</text>
+              <text x="18" y="81">- condensation: gas to liquid</text>
+              <text x="18" y="90">- precipitation: falling as rain</text>
+              <text x="14" y="104" opacity=".35">Most of the rain that falls on land runs</text>
+            </g>
+            <rect x="96" y="100" width="1.2" height="6" fill="#e8792f"><animate attributeName="opacity" values="1;0;1" dur="1s" repeatCount="indefinite"/></rect>
+          </svg>
+          <span class="chip" style="position:absolute;left:12px;bottom:10px"><i class="fa-solid fa-ruler-combined"></i>margin 12 mm · lines 9 mm · 17 lines a sheet</span>
+        </div>
+        <div class="strip"><div class="pg"><em><i class="fa-solid fa-circle-check"></i>1</em></div><div class="pg on"><em>2</em></div><div class="pg" style="background:#1e1d23"><em>3</em></div><span style="margin-left:auto;color:var(--muted);font-size:12px">Text runs on to the next sheet by itself; a heading never sits alone at the bottom.</span></div>
+      </div>
+      <div class="card right"><div class="hd"><b>Write</b><span class="sub" style="margin-left:auto"><i class="fa-solid fa-circle-check" style="color:var(--positive)"></i>hand model 5.8 MB · cached</span></div>
+        <div class="scroll">
+          <div class="lbl"><i class="fa-regular fa-file-pdf"></i>Source</div>
+          <div class="field" style="display:flex;justify-content:space-between;align-items:center"><span>notes.pdf <span class="mute">· 2 pages · 1,240 words</span></span><span class="btn im-spin" style="padding:4px 10px;font-size:12px"><i class="fa-solid fa-rotate"></i>Replace</span></div>
+          <div class="info" style="margin-top:8px"><i class="fa-solid fa-circle-info"></i><span>Text taken from the PDF. Pictures and tables in it are left out; edit anything under <b>Text</b>.</span></div>
+          <div class="lbl"><i class="fa-solid fa-signature"></i>Hand</div>
+          <div class="chips"><span class="chip on">sam</span><span class="chip">print 0214</span><span class="chip">cursive 0871</span><span class="chip im-spin"><i class="fa-solid fa-shuffle"></i>another hand</span></div>
+          <div class="row" style="margin-top:14px"><span>Neat to loose</span><b>0.30</b></div><div class="slider"><b style="width:30%"></b><u style="left:30%"></u></div>
+          <div class="row" style="margin-top:10px"><span>Letter size (x-height)</span><b>3.0 mm</b></div><div class="slider"><b style="width:40%"></b><u style="left:40%"></u></div>
+          <div class="row" style="margin-top:10px"><span>Line spacing</span><b>9 mm</b></div><div class="slider"><b style="width:45%"></b><u style="left:45%"></u></div>
+          <div class="lbl"><i class="fa-regular fa-file"></i>Sheet</div>
+          <div class="chips"><span class="chip on">180 × 190 (largest on the bed)</span><span class="chip off"><i class="fa-solid fa-ban"></i>A5 148 × 210 too tall</span><span class="chip"><i class="fa-solid fa-ruler-combined"></i>Custom</span></div>
+          <div class="row" style="margin-top:10px"><span>Margins</span><b>12 mm</b></div>
+          <div class="lbl"><i class="fa-solid fa-palette"></i>Pen</div><div class="chips"><span class="chip on"><span class="dot" style="background:#1a237e"></span>Blue 0.4</span><span class="chip"><span class="dot" style="background:#111;outline:1px solid #555"></span>Black 0.4</span></div>
+        </div>
+        <div class="foot"><span class="btn im-nudge"><i class="fa-solid fa-arrow-right-from-bracket fa-flip-horizontal"></i>Exit</span><span class="btn w im-jog-right"><i class="fa-solid fa-floppy-disk"></i>Save 3 sheets</span></div>
+      </div>
+    </div>
+  </div>
+</div></div>
+
+<!-- ================= SCREEN 3: DRAW STUDIO ================= -->
+<div class="cap"><b>3 · Draw studio</b><span>typed words, four drawings in the browser, pick one, workbench</span></div>
+<div class="screen"><div class="app">
+  <nav class="rail"><div class="k2">K2</div><a href="#"><i class="fa-solid fa-print"></i>Printer</a><a href="#"><i class="fa-solid fa-table-cells"></i>Macros</a><a href="#"><i class="fa-solid fa-sliders"></i>Tune</a><a class="on" href="#"><i class="fa-solid fa-pen-nib"></i>Plot</a><a href="#"><i class="fa-solid fa-chart-area"></i>Insight</a><a href="#"><i class="fa-solid fa-folder-open"></i>Files</a></nav>
+  <div class="main">
+    <div class="top"><h2>Plot</h2><div class="crumb"><i class="fa-solid fa-layer-group"></i>Library<i class="fa-solid fa-chevron-right sep"></i><b>Draw a picture</b></div><div class="pills"><span class="pill"><span class="live"></span>Klipper ready</span><span class="estop im-shake"><i class="fa-solid fa-hand"></i>Emergency stop</span></div></div>
+    <div class="body">
+      <div class="card left">
+        <div class="hd" style="gap:12px"><div class="field" style="flex:1;font-size:16px;padding:12px 14px;display:flex;gap:10px;align-items:center"><i class="fa-solid fa-pencil" style="color:var(--accent)"></i>a dinosaur eating ice cream</div><span class="btn a im-draw" style="padding:11px 18px"><i class="fa-solid fa-pen-nib"></i>Draw</span><span class="btn im-spin" style="padding:11px 14px"><i class="fa-solid fa-wand-magic-sparkles"></i>Surprise me</span></div>
+        <div class="thumbs">
+          <div class="th4 pick"><span class="chip"><i class="fa-solid fa-check im-pop"></i>picked</span>
+            <svg width="230" height="200" viewBox="0 0 230 200"><g fill="none" stroke="#111" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M40 150c0-40 30-60 70-60 30 0 40-30 60-40 15-6 28 4 26 16-2 10-14 12-24 10-10 8-12 26-12 40 0 30-20 44-50 44"/><path d="M60 150v28M80 154v26M130 150v28M150 146v30"/><path d="M40 150c-14 6-26 2-30-6"/><circle cx="182" cy="60" r="2"/><path d="M186 40l14-28 10 24z"/><path d="M196 20c4-6 12-6 14 0"/><path d="M90 100l6-10 6 10 6-10 6 10"/></g></svg></div>
+          <div class="th4"><svg width="220" height="190" viewBox="0 0 230 200"><g fill="none" stroke="#111" stroke-width="2.2" stroke-linecap="round"><path d="M30 160c10-50 40-70 90-66 30-30 60-40 70-20 6 14-10 24-26 20-6 20-10 50-30 66"/><path d="M60 162v22M100 166v20M150 160v22"/><path d="M190 90l20-40 14 34"/><circle cx="180" cy="74" r="2"/></g></svg></div>
+          <div class="th4"><svg width="220" height="190" viewBox="0 0 230 200"><g fill="none" stroke="#111" stroke-width="2.2" stroke-linecap="round"><path d="M50 150c0-30 20-50 50-50h40c30 0 40-40 60-40 12 0 16 14 6 22-10 8-20 10-24 30-4 24-20 40-50 40H70"/><path d="M80 152v24M120 152v24"/><path d="M200 50l8-30 12 26zM205 25c3-5 8-4 10 1"/></g></svg></div>
+          <div class="th4 skel" style="background:#1e1d23;color:var(--muted);font-size:12px;display:flex;gap:8px;justify-content:center;align-items:center"><i class="fa-solid fa-pen-nib im-running im-draw" style="color:var(--accent-ink)"></i>drawing <span style="font:11px var(--mono)">3 s</span></div>
+        </div>
+      </div>
+      <div class="card right"><div class="hd"><b>Draw</b><span class="sub" style="margin-left:auto"><i class="fa-solid fa-circle-check" style="color:var(--positive)"></i>drawing model 76 MB · cached</span></div>
+        <div class="scroll">
+          <div class="lbl"><i class="fa-regular fa-lightbulb"></i>Ideas</div>
+          <div class="chips"><span class="chip">a rocket going to the moon</span><span class="chip">a cat in a boat</span><span class="chip">a castle with a dragon</span><span class="chip">an elephant with a hat</span></div>
+          <div class="row" style="margin-top:16px"><span>Literal (sticks to the words)</span><b>2.0</b></div><div class="slider"><b style="width:50%"></b><u style="left:50%"></u></div>
+          <div class="row" style="margin-top:10px"><span>Dense (how much ink)</span><b>1.0</b></div><div class="slider"><b style="width:35%"></b><u style="left:35%"></u></div>
+          <div class="lbl"><i class="fa-solid fa-up-right-and-down-left-from-center"></i>Size on the sheet</div><div class="chips"><span class="chip">small 80 mm</span><span class="chip on">medium 120 mm</span><span class="chip">big 170 mm</span></div>
+          <div class="lbl"><i class="fa-solid fa-signature"></i>Caption (optional, handwritten under it)</div><div class="field">Made just for you</div>
+          <div class="lbl"><i class="fa-solid fa-palette"></i>Pen</div><div class="chips"><span class="chip on"><span class="dot" style="background:#111;outline:1px solid #555"></span>Black 0.4</span><span class="chip"><span class="dot" style="background:#e63946"></span>Red 0.4</span><span class="chip"><span class="dot" style="background:#2a9d8f"></span>Green 0.4</span></div>
+          <div class="warn" style="margin-top:16px"><i class="fa-solid fa-triangle-exclamation im-warn"></i><span>Every drawing is new, so some come out odd. Pick the best of four, or press Draw again.</span></div>
+        </div>
+        <div class="foot"><span class="btn im-nudge"><i class="fa-solid fa-arrow-right-from-bracket fa-flip-horizontal"></i>Exit</span><span class="btn w im-jog-right"><i class="fa-solid fa-floppy-disk"></i>Save the picked one</span></div>
+      </div>
+    </div>
+  </div>
+</div></div>
+
+<!-- ================= SCREEN 4: SHEET SWAP ================= -->
+<div class="cap"><b>4 · Drawing a 3-sheet note</b><span>the workbench as today; the pen-swap card reused as a sheet-swap card</span></div>
+<div class="screen"><div class="app" style="height:540px">
+  <nav class="rail"><div class="k2">K2</div><a class="on" href="#"><i class="fa-solid fa-pen-nib"></i>Plot</a></nav>
+  <div class="main">
+    <div class="top"><h2>Plot</h2><div class="crumb"><i class="fa-solid fa-layer-group"></i>Library<i class="fa-solid fa-chevron-right sep"></i><b>Letter to grandma</b><span>· sheet 1 of 3 done · about 6 min a sheet</span></div><div class="pills"><span class="pill o"><i class="fa-solid fa-pen-nib fa-bounce"></i>Pen mounted</span><span class="pill"><span class="live"></span>Klipper ready</span></div></div>
+    <div class="body">
+      <div class="card left"><div class="bed" style="margin:16px"><svg width="300" height="320" viewBox="0 0 180 194"><rect width="180" height="194" fill="#f4f4f2"/><g class="hw" fill="#1a237e" font-size="5.2" opacity=".45"><text x="14" y="22">Dear grandma,</text><text x="14" y="36">Thank you for the lovely sweater, it fits</text><text x="14" y="45">perfectly and the kids keep asking to wear</text><text x="14" y="54">it to school. We planted the tomatoes ...</text></g></svg></div></div>
+      <div class="card right"><div class="hd"><i class="fa-solid fa-arrows-rotate im-swap" style="color:var(--accent)"></i><b>Next sheet</b></div>
+        <div style="padding:0 16px"><div class="swap">
+          <div class="step done"><u><i class="fa-solid fa-check"></i></u><div>Sheet 1 drawn · 5 min 40 s · pen parked at the front</div></div>
+          <div class="step cur"><u>2</u><div><b>Take sheet 1 off, put sheet 2 on.</b><br><span class="mute">Same corner mark; the motors stay on so the place is kept.</span></div></div>
+          <div class="step"><u>3</u><div>Touch off again (paper thickness can change)</div></div>
+          <div class="step"><u>4</u><div>Draw sheet 2</div></div>
+        </div></div>
+        <div class="foot" style="margin-top:auto"><span class="btn im-jog-right"><i class="fa-solid fa-forward"></i>Skip sheet 2</span><span class="btn w im-nudge"><i class="fa-solid fa-location-crosshairs"></i>Sheet is on, touch off</span></div>
+      </div>
+    </div>
+  </div>
+</div></div>
+
+<div class="intro" style="padding-bottom:40px"><p>Left out of v1: "my hand from a photo". PenGPT can copy a hand from a photo, but that step needs a Claude API key and a 0.7 GB model on a server, so it can't run in the browser. The Ideas chips are a fixed list here; they could come from the Rock 5C's LLM later.</p></div>
+</body></html>
