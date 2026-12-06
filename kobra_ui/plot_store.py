@@ -261,6 +261,8 @@ class PlotStore:
                 d["revisions"].append({"n": n, "project": meta.get("project"), "generated": meta.get("generated"),
                                        "size_mm": meta.get("size_mm"), "layers": meta.get("layers", []), "kind": meta.get("kind", "pcb"),
                                        "files": sorted(clean), "created": time.time()})
+                if meta.get("pengpt") is not None:
+                    d["revisions"][-1]["pengpt"] = meta["pengpt"]
                 self._save(d)
             except BaseException:
                 shutil.rmtree(tmp, ignore_errors=True)
