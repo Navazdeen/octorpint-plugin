@@ -645,7 +645,8 @@ window.KobraPlotBench = function (self, h) {
             var cxs = MARGIN + plan.bounds[0], cys = -(MARGIN + plan.bounds[1]), ck = P1 * 7;
             o.push('<path class="kp-g-startx" d="M' + (cxs - ck).toFixed(3) + ' ' + cys.toFixed(3) + 'h' + (2 * ck).toFixed(3) + 'M' + cxs.toFixed(3) + ' ' + (cys - ck).toFixed(3) + 'v' + (2 * ck).toFixed(3) + '"/>');
             o.push(chip(cxs + P1 * 6, cys + P1 * 16, "Starts at X " + f1(sx0) + "  Y " + f1(sy0), "start"));
-            o.push('<circle class="kp-g-arthandle" cx="' + (MARGIN + plan.bounds[2]).toFixed(3) + '" cy="' + (-(MARGIN + plan.bounds[3])).toFixed(3) + '" r="' + (hs / 2).toFixed(3) + '"/></g>');
+            if (!self.plotPenKind()) o.push('<circle class="kp-g-arthandle" cx="' + (MARGIN + plan.bounds[2]).toFixed(3) + '" cy="' + (-(MARGIN + plan.bounds[3])).toFixed(3) + '" r="' + (hs / 2).toFixed(3) + '"/>');
+            o.push('</g>');
         } else {
         o.push('<rect class="kp-g-board" x="' + MARGIN + '" y="' + (-(MARGIN + H)).toFixed(3) + '" width="' + W.toFixed(3) + '" height="' + H.toFixed(3) + '"/>');
         o.push('<path class="kp-g-cu" d="' + pathOf(plan.copper, true) + '"/>');
@@ -790,6 +791,8 @@ window.KobraPlotBench = function (self, h) {
     /* ====================== pen art: Lines, Pens and the pen box (spec 2026-10-23-pen-art §2) ====================== */
     self.plotArt = ko.pureComputed(function () { var got = imp(); return !!(got && got.imp.art); });
     self.plotArtKind = ko.pureComputed(function () { var got = imp(); return got && got.imp.art ? got.imp.art.kind : ""; });
+    // a pen studio design (pen-note / pen-drawing): placed 1:1, so no resizing, scaling or cropping (pen studio spec §6)
+    self.plotPenKind = ko.pureComputed(function () { var got = imp(); return !!(got && got.imp.art && got.imp.art.exact); });
     self.plotArtLines = ko.pureComputed(function () { return self.plotArtKind() === "lines"; });
     self.plotArtTag = ko.pureComputed(function () { return self.plotArtLines() ? "Drawn as is" : "Traced into lines"; });
     self.plotArtIso = ko.observable(null);                 // a pen shown alone on the board

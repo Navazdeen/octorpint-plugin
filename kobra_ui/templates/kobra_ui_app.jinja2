@@ -973,7 +973,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                   </span></div>
                   <!-- /ko -->
                 </div>
-                <div class="kp-asect" id="kui-plot-artsize"><h3><i class="fa-solid fa-crop-simple" aria-hidden="true"></i>Size and crop <span class="num kp-asize" data-bind="text: plotArtSizeText()"></span></h3>
+                <div class="kp-asect" id="kui-plot-artsize" data-bind="visible: !plotPenKind()"><h3><i class="fa-solid fa-crop-simple" aria-hidden="true"></i>Size and crop <span class="num kp-asize" data-bind="text: plotArtSizeText()"></span></h3>
                   <label class="kp-range"><span>Size, % of the plate <b class="num" data-bind="text: Math.round(plotArtScale()) + ' %'"></b></span><input type="range" id="kui-plot-artscale" min="10" max="100" step="1" data-bind="value: plotArtScale, valueUpdate: 'input', event: { change: plotArtScale.save }"></label>
                   <div class="kp-crops">
                     <label class="kp-range"><span>Crop left <b class="num" data-bind="text: plotArtCropL() + ' %'"></b></span><input type="range" id="kui-plot-cropl" min="0" max="45" step="1" data-bind="value: plotArtCropL, valueUpdate: 'input', event: { change: plotArtCropL.save }"></label>

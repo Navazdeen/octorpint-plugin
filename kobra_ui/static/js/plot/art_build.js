@@ -4,7 +4,8 @@
  * build(input, o) -> plan                 (pen art spec §1-2)
  *   input = {kind: "picture", image: {width, height, data}} | {kind: "lines"|"traced", svgText}
  *   o     = {pens, style, minShape (mm), dark, light, fills: "outline"|"hatch"|"skip", sheet: [w, h], margin, rotate, penMap,
- *            crop: [l, t, r, b] fractions of the file, scale: % of the fitted size, pos: [x, y] lower-left on the plate or null (centred)}
+ *            crop: [l, t, r, b] fractions of the file, scale: % of the fitted size, pos: [x, y] lower-left on the plate or null (centred),
+ *            exact: true = a pen studio sheet: drawn at its own mm size (scale 1, no margin, crop and scale ignored); sheet is the plate}
  * plan has the board plan's shape, so the workbench, the frame and the G-code writer take it as it is:
  *   {art: true, kind, strokes: [{pts, pen, pass: 1}], pens: [{pen, name, color, tip, mm, n}], bounds: [x0, y0, x1, y1],
  *    copper: [polys of the traced shapes, sheet mm], sources: [{color, pen, de, far}], warnings, warningGroups: [],
@@ -66,8 +67,14 @@
         if (!pens.length) throw new Error("Switch on at least one pen in the pen box");
         var penById = {}; pens.forEach(function (p) { penById[p.id] = p; });
         var shapes = [], copper = [], sources = [], dims, f, skipped = null;
-        var crop = o.crop && o.crop.length === 4 ? o.crop : [0, 0, 1, 1], pct = Math.max(10, Math.min(100, Number(o.scale) || 100)) / 100;
+        var crop = !o.exact && o.crop && o.crop.length === 4 ? o.crop : [0, 0, 1, 1], pct = Math.max(10, Math.min(100, Number(o.scale) || 100)) / 100;
         function fitTo(d) {
+            if (o.exact) {
+                var f1 = art.fit(d, { sheet: [d.width, d.height], margin: 0, rotate: o.rotate, scale: 1 });
+                if (f1.size[0] > o.sheet[0] + 1e-6 || f1.size[1] > o.sheet[1] + 1e-6)
+                    throw new Error("This sheet is bigger than the plate (" + o.sheet[0] + " \u00d7 " + o.sheet[1] + " mm). Make it smaller in the studio.");
+                return f1;
+            }
             var f0 = art.fit(d, { sheet: o.sheet, margin: o.margin, rotate: o.rotate });
             return art.fit(d, { sheet: o.sheet, margin: o.margin, rotate: o.rotate, scale: f0.scale * pct });
         }

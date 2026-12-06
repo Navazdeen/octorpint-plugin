@@ -219,10 +219,11 @@ window.KobraPlot = function (self, h) {
         imports[key] = Promise.all([self.plotLibs(), getDesign(id)]).then(function (got) {
             var d = got[1], r = (d.revisions || []).filter(function (x) { return x.n === n; })[0];
             if (!r) throw new Error("r" + n + " of " + d.name + " is gone. Reload the library.");
-            if (/^art-/.test(r.kind || "")) {                      // pen art: the one file, decoded for the art planner
+            if (/^(art|pen)-/.test(r.kind || "")) {                 // pen art: the one file, decoded for the art planner
+                var pen = /^pen-/.test(r.kind);                       // a pen studio sheet: drawn as is, 1:1 (pen studio spec §6)
                 return getBin(rpath(id, n) + "/files/" + encodeURIComponent(r.files[0])).then(function (buf) {
-                    return artInput(r.files[0], new Uint8Array(buf), r.kind === "art-lines" ? "lines" : "traced");
-                }).then(function (inp) { return { art: inp }; });
+                    return artInput(r.files[0], new Uint8Array(buf), r.kind === "art-traced" ? "traced" : "lines");
+                }).then(function (inp) { if (pen) { inp.exact = true; inp.design = r.kind; } return { art: inp }; });
             }
             return Promise.all(r.files.map(function (name) {
                 return getBin(rpath(id, n) + "/files/" + encodeURIComponent(name)).then(function (buf) { return { name: name, data: new Uint8Array(buf) }; });
@@ -270,7 +271,7 @@ window.KobraPlot = function (self, h) {
         var sheet = self.plotPlateFor ? self.plotPlateFor(s) : [186, 200];
         return { pens: s.pens || [], style: s.artStyle, minShape: s.artMinShape, dark: s.artDark, light: s.artLight, fills: s.artFills,
                  margin: s.artMargin, sheet: sheet, rotate: Number(s.rotate) || 0, penMap: s.artPenMap || {},
-                 crop: s.artCrop || [0, 0, 1, 1], scale: s.artScale || 100, pos: s.artPos || null };
+                 crop: s.artCrop || [0, 0, 1, 1], scale: s.artScale || 100, pos: s.artPos || null, exact: !!(input && input.exact) };
     };
     function artPreview(input, design) {
         var s = Object.assign({}, (self.plotSettings() || {}).settings || {}, (design && design.settings) || {});
