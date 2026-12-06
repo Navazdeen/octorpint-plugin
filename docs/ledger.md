@@ -61,4 +61,39 @@ Klipper is deployed while a print is running.
 | P5 | Page could scroll sideways on phones (OctoPrint's hidden navbar was wider than the screen) | deployed + verified |
 | P6 | Back/forward into printer.cfg before it had loaded showed an empty editor | deployed + verified |
 
+## Macro deck and Ctrl+K palette (2026-10-21, branch macro-deck)
+
+| # | Item | Status |
+|---|---|---|
+| D1 | Macros read from Klipper's live config: parameters, defaults (from _PRINTER_SETTINGS), choices, hints | deployed + verified (pytest 33/33) |
+| D2 | Shared deck on the Cubie (deck.json): versioned saves, 20-version history, corrupt-file fallback, 409 merge | deployed + verified |
+| D3 | run_macro: the plugin builds and checks the command (known macro, known params, numbers for number params) | deployed + verified |
+| D4 | Macros view, parameter panel, Quick macros card on the Printer screen | deployed + verified (deck.js) |
+| D5 | Edit deck: drag reorder, tile menu (pin, hide, colour, ask first, rename/delete presets), Undo, new groups | deployed + verified |
+| D6 | Ctrl+K / "/" palette: macros, presets, config sections, settings, files, views; Tab for parameters; > for raw G-code | deployed + verified |
+| D7 | Motion per the spec table; reduced motion = short fades; phone bottom sheet | deployed + verified |
+| D8 | Whole-UI speed-up: other plugins' root :has() rules (PrettyGCode) restyled ~37k elements on every DOM change; rewritten to attribute flags (style recalc per deck switch 18 → 4 ms) | deployed + verified (PrettyGCode 3D renders) |
+| D10 | Final review fixes: Ctrl+K/"/" then Enter no longer runs anything; mid-print confirms for anything that moves, ends the print, heats, homes or restarts (hints now follow called macros); Enter on edit-mode menus no longer runs the macro; Enter keeps typed values; edit only in Groups; OctoPrint fallback fixed; :has rewrite narrowed; run counts flushed every 30 s and on shutdown; macro list refreshed before pushes | deployed + verified (deck.js R1-R6) |
+| D9 | INCIDENT during testing: a palette test sent PURGE_FILAMENT LENGTH=5x to the printer (homed, heated to 210 C, purged at the tower). Heater turned off right after. Tests now run behind a network safety net that blocks every command except RESPOND and server-rejected calls | fixed |
+
 Verification: `tools/shot/verify.js` + `probe8.js` (U1, U3–U12 pass; print-only states simulated in the browser only).
+
+## Live tuning (2026-10-21, branch live-tuning)
+
+| # | Item | Status |
+|---|---|---|
+| L1 | Tune API: knob table in Python (`tuning.KNOBS`) sent via `GET /tune/state`; `POST /tune/save` edits only the live line in the named `printer.cfg` section (never the `#*#` block) | deployed + verified (pytest 85/85, tune.js) |
+| L2 | Restart queue: `SAVE_CONFIG`/`RESTART` once idle, only for changes made here; hold / release / now; state survives an OctoPrint restart | deployed + verified (pytest, tune.js) |
+| L3 | Tune view: sliders for live values (sent on release only), Klipper pushes follow the row, Printer-screen Tune card | deployed + verified (tune.js) |
+| L4 | Save / revert / restart chip | deployed + verified (tune.js) |
+| L5 | Wizard frame + Z offset paper test | deployed + verified (tune.js, commands held by the safety net); on-printer paper test pending: with the user |
+| L6 | PID wizard (inline SVG graph, no chart library) | deployed + verified (tune.js, commands held by the safety net); on-printer PID run pending: with the user |
+| L7 | Rotation distance wizard | deployed + verified (tune.js) |
+| L8 | Review fix: restart blocked during an OctoPrint-streamed pause | deployed + verified (pytest) |
+| L9 | Review fix: wizard cleanup never touches a running print | deployed + verified (tune.js) |
+| L10 | Review fix: per-tab wizard token, so one tab cannot clear another's wizard flag | deployed + verified (tune.js) |
+| L11 | Review fix: PID never queued twice | deployed + verified (tune.js) |
+| L12 | Review fix: extrusion waits for `M400` before the measured length is taken | deployed + verified (tune.js) |
+| L13 | Phone layout at 390x844: `?kui=tune`, open Z offset wizard, Printer-screen Tune card: no horizontal scroll | verified (scrollWidth 390; shots/t10-phone-*.png) |
+
+Verification: pytest 85 passed; `tools/shot/tune.js` 108 PASS / 0 FAIL and `deck.js` 65 PASS / 0 FAIL, both ending "nothing physical was attempted". `verify.js` was not run: it predates the safety net, clicks a gallery image (selects a file on the printer) and sends commands unguarded.

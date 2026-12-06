@@ -1,0 +1,923 @@
+<title>Kobra Pen Art Import</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Public+Sans:wght@400;500;600&display=swap">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/js/all.min.js"></script>
+<style>
+/* Layout: the Plot tab's one-screen workbench (board left, accordion stepper right, drawer over the panel), extended for
+   pen art. One workbench serves both sources; a pipeline ribbon over the board shows which stages run: a picture is
+   traced into lines, a line SVG skips tracing and keeps every path. Dark-only, as the app. */
+:root {
+  color-scheme: dark;
+  --ground: #171719; --surface: #131217; --raised: #1b1a1f; --sunk: #0e0d11; --field: #18171c; --chip: #232227;
+  --border: #222224; --rule: #1f1e23; --control: #3a3a3e; --dash: #4a4a50; --line-hover: #55555b;
+  --text: #fff; --soft: #c9cad0; --muted: #8a8c92; --faint: #5d5c64;
+  --accent: #e8792f; --accent-ink: #f0955a; --accent-wash: #2a1d14; --accent-line: #3a2a1d; --on-accent: #1a0d04;
+  --positive: #44a282; --positive-ink: #6fcaa4; --positive-wash: #15281f;
+  --warning: #d9a441; --warning-ink: #e8c37a; --warning-wash: #221d12; --warning-line: #3a3020;
+  --negative: #d93f55; --negative-ink: #ef7a8e; --estop-ring: #3a1720;
+  --blue: #4a8ad6; --blue-ink: #a9c6e8; --blue-wash: #18222e;
+  --copper: #5a3a1e; --copper-hi: #8a5a2e; --copper-ink: #d29a63; --plate: #1a1410; --white: #fff; --ink-dark: #111;
+  --glass: rgba(14,13,17,.85); --shade: rgba(0,0,0,.35); --paper-shadow: rgba(0,0,0,.45);
+  /* paper and the pens in the box (example rack) */
+  --paper: #f3f1ea; --paper-edge: #d8d4c8;
+  --pen-yellow: #f2c230; --pen-orange: #f07a1a; --pen-lightblue: #4fb0e6; --pen-green: #1e8a4c;
+  --pen-red: #d7263d; --pen-blue: #1f4fb4; --pen-black: #1c1c1f; --pen-violet: #7b4bb8;
+  /* the example picture's own colours */
+  --src-sky-top: #7fb6e8; --src-sky-low: #dcecf6; --src-sun: #ffd23f; --src-sun-core: #ff9a1f;
+  --src-far: #8cc46a; --src-near: #3f8f3a; --src-lake: #2e6fb5; --src-lake-hi: #5e9bd6; --src-trunk: #6b4226; --src-canopy: #276b2c;
+  /* the example SVG's stroke colours */
+  --svg-navy: #1f3c88; --svg-red: #e63946; --svg-teal: #2a9d8f; --svg-black: #222222;
+  --font: "Public Sans", system-ui, sans-serif; --mono: "JetBrains Mono", ui-monospace, monospace;
+  --ease: cubic-bezier(.2,.8,.2,1); --panel: 392px;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; overflow-x: clip; }
+body { background: var(--ground); color: var(--text); font: 13px/1.45 var(--font); }
+.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+button { font: inherit; color: inherit; cursor: pointer; }
+button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; transition: none; }
+[hidden] { display: none !important; }
+
+.app { display: grid; grid-template-columns: 76px minmax(0, 1fr); height: 100%; }
+.rail { border-right: 1px solid var(--border); padding: 14px 8px; display: flex; flex-direction: column; gap: 4px; }
+.mark { width: 36px; height: 36px; margin: 0 auto 18px; border-radius: 8px; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; flex: none; }
+.rail a { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0 7px; color: var(--muted); font-size: 11px; border-radius: 6px; text-decoration: none; position: relative; }
+.rail a svg { font-size: 16px; }
+.rail a.on { color: var(--text); }
+.rail a.on::before { content: ""; position: absolute; right: -9px; top: 8px; bottom: 8px; width: 1px; background: var(--accent); }
+
+main { display: grid; grid-template-rows: auto auto minmax(0, 1fr); min-width: 0; min-height: 0; height: 100%; }
+.gut { padding-left: max(24px, env(safe-area-inset-left, 0px)); padding-right: max(24px, env(safe-area-inset-right, 0px)); }
+.top { display: flex; align-items: center; gap: 14px; padding-block: 14px 10px; flex-wrap: wrap; }
+.top h1 { font: 600 24px/30px var(--font); letter-spacing: -.02em; text-wrap: balance; }
+.top .finding { color: var(--muted); font-size: 13.5px; min-width: 0; }
+.top .finding b { color: var(--text); font-weight: 500; }
+.top .right { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.pill { display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 10px; border-radius: 999px; background: var(--positive-wash); color: var(--positive-ink); font-size: 12px; white-space: nowrap; }
+.pill.pen { background: var(--accent-wash); color: var(--accent-ink); }
+.pill .sw { width: 9px; height: 9px; border-radius: 50%; }
+.estop { height: 40px; padding: 0 18px 0 14px; border-radius: 999px; border: 0; background: var(--negative); color: var(--white); font-weight: 600; font-size: 14px; display: inline-flex; gap: 9px; align-items: center; box-shadow: 0 0 0 3px var(--estop-ring); }
+.switch { display: flex; gap: 6px; padding-block: 0 12px; flex-wrap: wrap; align-items: center; }
+.switch button { height: 28px; padding: 0 12px; border-radius: 999px; border: 1px dashed var(--dash); background: none; color: var(--muted); font-size: 12px; display: inline-flex; gap: 7px; align-items: center; }
+.switch button.on { border-style: solid; border-color: var(--accent); color: var(--text); }
+.switch .sep { width: 1px; height: 18px; background: var(--control); margin: 0 6px; }
+.switch .note { color: var(--faint); font-size: 12px; margin-left: 6px; }
+
+.work { display: grid; grid-template-columns: minmax(0, 1fr) var(--panel); gap: 16px; min-height: 0; padding-bottom: max(16px, env(safe-area-inset-bottom, 0px)); }
+
+/* ---------- shared bits ---------- */
+.card { background: var(--surface); border-radius: 6px; min-height: 0; overflow: hidden; }
+.chead { display: flex; align-items: center; gap: 10px; padding: 12px 14px 10px; flex-wrap: wrap; }
+.chead h2 { font: 600 15px/20px var(--font); display: flex; gap: 8px; align-items: center; }
+.chead .tools { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.kb { height: 32px; padding: 0 13px; border-radius: 999px; border: 1px solid var(--control); background: none; display: inline-flex; align-items: center; gap: 8px; font-size: 13px; white-space: nowrap; transition: border-color .15s ease, background-color .15s ease; }
+.kb:hover { border-color: var(--line-hover); }
+.kb:active { transform: scale(.97); }
+.kb svg { color: var(--muted); font-size: 12px; }
+.kb.sm { height: 28px; padding: 0 11px; font-size: 12px; }
+.kb.icon { width: 32px; padding: 0; justify-content: center; }
+.kb.sm.icon { width: 28px; }
+.kb.primary { background: var(--white); color: var(--ink-dark); border-color: var(--white); font-weight: 500; }
+.kb.primary svg { color: var(--ink-dark); }
+.kb.accent { border-color: var(--accent); color: var(--accent-ink); }
+.kb.accent svg { color: var(--accent-ink); }
+.kb.danger { border-color: var(--negative); color: var(--negative-ink); }
+.kb.danger svg { color: var(--negative-ink); }
+.seg { display: inline-flex; gap: 12px; flex-wrap: wrap; }
+.seg button { background: none; border: 0; color: var(--muted); font-size: 12px; padding: 4px 0; }
+.seg button.on { color: var(--text); box-shadow: inset 0 -1px 0 var(--accent); }
+.choice { display: inline-flex; border: 1px solid var(--control); border-radius: 999px; overflow: hidden; flex-wrap: wrap; }
+.choice button { border: 0; background: none; padding: 0 11px; height: 28px; font-size: 11.5px; color: var(--muted); display: inline-flex; gap: 6px; align-items: center; transition: background-color .15s ease, color .15s ease; }
+.choice button.on { background: var(--accent-wash); color: var(--accent-ink); }
+.tag { font: 11px/18px var(--font); padding: 0 7px; border-radius: 4px; background: var(--chip); color: var(--soft); white-space: nowrap; display: inline-flex; gap: 5px; align-items: center; }
+.tag.trace { background: var(--accent-wash); color: var(--accent-ink); }
+.tag.lines { background: var(--blue-wash); color: var(--blue-ink); }
+.tag.pcb { background: var(--plate); color: var(--copper-ink); }
+.tag svg { font-size: 9px; }
+.sw { display: inline-block; width: 14px; height: 14px; border-radius: 50%; flex: none; box-shadow: 0 0 0 1px var(--control); }
+.sw.sq { border-radius: 3px; }
+
+/* ---------- board (left) ---------- */
+.boardcard { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; }
+.src { display: inline-flex; gap: 8px; align-items: center; min-width: 0; }
+.src .fname { font: 500 13px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* pipeline ribbon: the one place the two sources differ at a glance */
+.ribbon { position: relative; margin: 0 14px 10px; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 22px; }
+.ribbon svg.bypass { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.bypass path { fill: none; stroke: var(--blue); stroke-width: 1.5; stroke-dasharray: 4 4; }
+.bypass .flow { stroke-dasharray: 260; stroke-dashoffset: 260; transition: stroke-dashoffset .6s var(--ease); stroke-width: 1.5; stroke: var(--blue); fill: none; }
+.ribbon.svg .bypass .flow { stroke-dashoffset: 0; }
+.bypass .base { opacity: 0; transition: opacity .3s ease; }
+.ribbon.svg .bypass .base { opacity: .35; }
+.node { position: relative; background: var(--raised); border: 1px solid var(--rule); border-radius: 6px; padding: 7px 10px 8px; min-width: 0; transition: opacity .45s var(--ease), transform .45s var(--ease), border-color .3s ease, background-color .3s ease; }
+.node + .node::before { content: ""; position: absolute; left: -17px; top: 50%; width: 12px; height: 1px; background: var(--control); }
+.node + .node::after { content: ""; position: absolute; left: -9px; top: calc(50% - 3px); border: 3px solid transparent; border-left-color: var(--control); }
+.node .nt { display: flex; gap: 7px; align-items: center; font-size: 12px; color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.node .nt svg { color: var(--muted); font-size: 11px; flex: none; }
+.node .nv { font: 11px var(--mono); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+.node.key { border-color: var(--accent-line); background: var(--accent-wash); }
+.node.key .nt { color: var(--accent-ink); }
+.node.key .nt svg { color: var(--accent-ink); }
+.node.skip { opacity: .55; transform: translateY(6px); background: none; border-style: dashed; border-color: var(--dash); }
+.node.skip .nt { text-decoration: line-through; text-decoration-color: var(--faint); }
+.node.skip .nv { color: var(--blue-ink); }
+.node.busy .nt svg { animation: kui-spin .6s linear infinite; }
+
+.board { position: relative; min-height: 0; background: var(--sunk); margin: 0 14px; border-radius: 6px; overflow: hidden; touch-action: none; }
+.board canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.board.cmp { cursor: ew-resize; }
+.overlay { position: absolute; left: 10px; right: 10px; top: 10px; display: flex; gap: 8px; flex-wrap: wrap; pointer-events: none; }
+.overlay > * { pointer-events: auto; }
+.badge { display: inline-flex; gap: 7px; align-items: center; height: 28px; padding: 0 11px; border-radius: 999px; background: var(--warning-wash); color: var(--warning-ink); font-size: 12px; border: 1px solid var(--warning-line); }
+.sidecap { position: absolute; top: 44px; font-size: 11.5px; color: var(--muted); background: var(--glass); padding: 3px 10px; border-radius: 999px; pointer-events: none; transition: opacity .2s ease; }
+.sidecap.l { left: 10px; } .sidecap.r { right: 10px; }
+.legend { position: absolute; left: 10px; bottom: 10px; right: 10px; display: flex; gap: 6px; flex-wrap: wrap; font-size: 11.5px; pointer-events: none; }
+.legend button { pointer-events: auto; display: inline-flex; gap: 6px; align-items: center; height: 26px; padding: 0 10px 0 7px; border-radius: 999px; border: 1px solid transparent; background: var(--glass); color: var(--soft); font-size: 11.5px; transition: border-color .15s ease, opacity .15s ease; }
+.legend button.on { border-color: var(--accent); }
+.legend button.dim { opacity: .45; }
+.legend .sw { width: 11px; height: 11px; }
+.strip { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1px; background: var(--rule); margin: 12px 14px 14px; border-radius: 6px; overflow: hidden; }
+.strip > div { background: var(--surface); padding: 8px 10px; min-width: 0; }
+.strip b { display: block; font: 500 15px var(--mono); white-space: nowrap; }
+.strip span { color: var(--muted); font-size: 11px; }
+.strip .warn b { color: var(--warning-ink); }
+
+/* ---------- panel (right) ---------- */
+.panel { position: relative; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+.phead .aside { margin-left: auto; display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 12px; }
+.pbody { overflow: auto; padding: 0 14px 10px; min-height: 0; overscroll-behavior: contain; }
+.pfoot { border-top: 1px solid var(--rule); padding: 10px 14px; display: grid; gap: 8px; }
+.pfoot .row { display: flex; gap: 8px; }
+.pfoot .row .kb { flex: 1; justify-content: center; height: 38px; }
+.readout { display: flex; gap: 14px; font: 12px var(--mono); color: var(--muted); flex-wrap: wrap; }
+.readout b { color: var(--text); font-weight: 500; }
+
+.step { border-top: 1px solid var(--rule); }
+.step:first-child { border-top: 0; }
+.shead { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 9px 0; width: 100%; text-align: left; background: none; border: 0; }
+.dot { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font: 500 11px var(--mono); border: 1px solid var(--control); color: var(--muted); }
+.done .dot { background: var(--positive-wash); border-color: var(--positive-wash); color: var(--positive-ink); }
+.now .dot { border-color: var(--accent); color: var(--accent-ink); }
+.skipped .dot { border-style: dashed; border-color: var(--blue); color: var(--blue-ink); }
+.shead .t { font-size: 13px; display: flex; gap: 8px; align-items: center; min-width: 0; }
+.shead .r { color: var(--muted); font: 11.5px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 190px; }
+.skipped .shead .r { color: var(--blue-ink); }
+.done .shead .t { color: var(--soft); }
+.later .shead { opacity: .5; }
+.sbody { padding: 0 0 13px 34px; display: grid; gap: 11px; animation: kui-open .22s var(--ease) both; }
+.sbody p, .hint { color: var(--muted); font-size: 12px; }
+.fieldrow { display: grid; gap: 5px; }
+.fieldrow > label, .fieldrow > .lab { font-size: 11.5px; color: var(--soft); display: flex; justify-content: space-between; gap: 8px; }
+.fieldrow .lab output { font: 11.5px var(--mono); color: var(--accent-ink); }
+input[type=range] { width: 100%; accent-color: var(--accent); height: 18px; }
+.tog { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--soft); background: none; border: 0; text-align: left; }
+.tog .swi { width: 30px; height: 17px; border-radius: 999px; background: var(--control); position: relative; flex: none; transition: background-color .2s ease; }
+.tog .swi::after { content: ""; position: absolute; top: 2px; left: 2px; width: 13px; height: 13px; border-radius: 50%; background: var(--white); transition: transform .2s var(--ease); }
+.tog[aria-checked=true] .swi { background: var(--accent); }
+.tog[aria-checked=true] .swi::after { transform: translateX(13px); }
+.keep { display: flex; gap: 10px; padding: 10px 12px; border-radius: 6px; background: var(--blue-wash); color: var(--blue-ink); font-size: 12px; }
+.keep svg { margin-top: 2px; flex: none; }
+.note { display: flex; gap: 10px; padding: 10px 12px; border-radius: 6px; background: var(--raised); font-size: 12px; color: var(--muted); }
+.note svg { margin-top: 2px; flex: none; }
+.note.warn { background: var(--warning-wash); color: var(--warning-ink); }
+
+/* colour to pen mapping */
+.map { display: grid; gap: 4px; }
+.mrow { display: grid; grid-template-columns: 14px minmax(0, 1fr) 12px minmax(0, 1.25fr) auto; gap: 8px; align-items: center; padding: 5px 8px; border-radius: 6px; background: var(--raised); font-size: 12px; }
+.mrow .what { color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mrow .what small { color: var(--muted); font: 10.5px var(--mono); font-variant-numeric: tabular-nums; margin-left: 4px; }
+.mrow > svg { color: var(--faint); font-size: 10px; }
+.penpick { display: inline-flex; gap: 7px; align-items: center; height: 26px; padding: 0 9px 0 6px; border-radius: 999px; border: 1px solid var(--control); background: var(--field); font-size: 12px; min-width: 0; }
+.penpick span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.penpick .sw { width: 12px; height: 12px; }
+.penpick.distant { border-color: var(--warning); }
+.mrow .m { font: 11px var(--mono); color: var(--muted); white-space: nowrap; }
+.order { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; font-size: 11.5px; color: var(--muted); }
+.order .o { display: inline-flex; gap: 5px; align-items: center; height: 24px; padding: 0 8px 0 5px; border-radius: 999px; background: var(--raised); color: var(--soft); font: 11px var(--mono); }
+.order .o .sw { width: 11px; height: 11px; }
+.order > svg { color: var(--faint); font-size: 9px; }
+
+/* drawing + pen swap */
+.pbar { display: flex; gap: 2px; height: 8px; border-radius: 999px; overflow: hidden; background: var(--chip); }
+.pbar i { display: block; height: 100%; position: relative; background: var(--chip); }
+.pbar i b { position: absolute; inset: 0 auto 0 0; background: var(--c); transform-origin: left; }
+.seq { display: grid; gap: 4px; }
+.srow { display: grid; grid-template-columns: 22px 14px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 6px 8px; border-radius: 6px; font-size: 12px; color: var(--soft); }
+.srow .st { color: var(--muted); font: 11px var(--mono); }
+.srow.done { color: var(--muted); }
+.srow.done .st { color: var(--positive-ink); }
+.srow.now { background: var(--accent-wash); color: var(--text); }
+.srow.now .st { color: var(--accent-ink); }
+.srow .ic { color: var(--faint); font-size: 12px; display: grid; place-items: center; }
+.srow.done .ic { color: var(--positive-ink); }
+.srow.now .ic { color: var(--accent-ink); }
+.swap { border: 1px solid var(--accent-line); border-radius: 6px; padding: 12px; display: grid; gap: 10px; }
+.swap h3 { font: 600 13px var(--font); display: flex; gap: 8px; align-items: center; }
+.swap h3 svg { color: var(--accent-ink); }
+.swap ol { list-style: none; display: grid; gap: 8px; counter-reset: s; }
+.swap li { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 8px; align-items: start; font-size: 12px; color: var(--soft); counter-increment: s; }
+.swap li::before { content: counter(s); width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--control); display: grid; place-items: center; font: 10.5px var(--mono); color: var(--muted); }
+.swap li.ok::before { background: var(--positive-wash); border-color: var(--positive-wash); color: var(--positive-ink); }
+.swap li.cur::before { border-color: var(--accent); color: var(--accent-ink); }
+.swap li small { display: block; color: var(--muted); font-size: 11.5px; margin-top: 2px; }
+.zjog { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.zjog .z { font: 12px var(--mono); color: var(--muted); margin-left: 4px; }
+.zjog .z b { color: var(--text); font-weight: 500; }
+.kv { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.kv div { background: var(--raised); border-radius: 6px; padding: 8px 10px; min-width: 0; }
+.kv b { display: block; font: 500 15px var(--mono); }
+.kv span { font-size: 11px; color: var(--muted); }
+
+/* pen box drawer */
+.drawer { position: absolute; inset: 0; background: var(--surface); display: grid; grid-template-rows: auto minmax(0, 1fr); transform: translateX(102%); visibility: hidden; transition: transform .26s var(--ease), visibility 0s .26s; z-index: 3; box-shadow: -18px 0 40px var(--shade); }
+.drawer.open { transform: none; visibility: visible; transition: transform .26s var(--ease); }
+.dbody { overflow: auto; padding: 0 14px 14px; overscroll-behavior: contain; display: grid; gap: 14px; align-content: start; }
+.grp h3 { font: 500 12px var(--font); color: var(--muted); margin-bottom: 8px; display: flex; gap: 8px; align-items: center; }
+.grp h3 svg { color: var(--accent-ink); }
+.grp + .grp { padding-top: 12px; border-top: 1px solid var(--rule); }
+.pens { display: grid; gap: 4px; }
+.prow { display: grid; grid-template-columns: 12px 18px minmax(0, 1fr) auto auto; gap: 9px; align-items: center; padding: 6px 8px; border-radius: 6px; background: var(--raised); font-size: 12px; }
+.prow .grip { color: var(--faint); font-size: 11px; cursor: grab; }
+.prow .nm { min-width: 0; }
+.prow .nm b { font-weight: 500; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prow .nm span { font: 10.5px var(--mono); color: var(--muted); }
+.prow.out { opacity: .5; }
+.prow .sw { width: 18px; height: 18px; }
+.prow .life { font: 10.5px var(--mono); color: var(--muted); text-align: right; }
+
+/* ---------- import / library ---------- */
+.lib { display: grid; grid-template-columns: minmax(0, 1fr) var(--panel); gap: 16px; min-height: 0; padding-bottom: max(16px, env(safe-area-inset-bottom, 0px)); }
+.libmain { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.search { display: inline-flex; gap: 8px; align-items: center; height: 30px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--control); color: var(--muted); font-size: 12px; min-width: 160px; }
+.grid { overflow: auto; padding: 0 14px 14px; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; align-content: start; overscroll-behavior: contain; }
+.drop { background: none; border: 1px dashed var(--dash); border-radius: 8px; display: grid; place-items: center; align-content: center; text-align: center; gap: 8px; padding: 14px; color: var(--muted); font-size: 12px; min-height: 206px; transition: border-color .2s ease; }
+.drop:hover { border-color: var(--accent); }
+.drop:hover .fa-cloud-arrow-up { animation: kui-lift .7s var(--ease) infinite; }
+.drop .fa-cloud-arrow-up { font-size: 26px; color: var(--accent-ink); }
+.drop b { color: var(--text); font-weight: 500; font-size: 13px; }
+.drop .kinds { display: flex; gap: 4px; flex-wrap: wrap; justify-content: center; }
+.dcard { background: var(--field); border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; display: grid; text-align: left; padding: 0; transition: border-color .15s ease; }
+.dcard:hover { border-color: var(--control); }
+.dcard.sel { border-color: var(--accent); }
+.dcard canvas { width: 100%; aspect-ratio: 4 / 3; display: block; background: var(--sunk); max-width: 100%; }
+.dmeta { padding: 9px 11px 10px; display: grid; gap: 5px; }
+.dname { font: 500 12.5px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dsub { display: flex; gap: 6px; align-items: center; color: var(--muted); font-size: 11.5px; flex-wrap: wrap; }
+.dsub .pdots { display: inline-flex; gap: 2px; }
+.dsub .pdots i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.fresh { display: grid; gap: 8px; }
+.frow { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 10px; padding: 8px; border-radius: 6px; background: var(--raised); align-items: center; }
+.frow canvas { width: 56px; height: 42px; border-radius: 4px; background: var(--sunk); }
+.frow .fn { font: 500 12px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.frow .why { color: var(--muted); font-size: 11.5px; margin: 2px 0 5px; }
+.lanes { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.lane { border-radius: 6px; padding: 10px; font-size: 11.5px; color: var(--muted); display: grid; gap: 6px; align-content: start; }
+.lane.t { background: var(--accent-wash); }
+.lane.l { background: var(--blue-wash); }
+.lane b { font-size: 12px; font-weight: 600; display: flex; gap: 7px; align-items: center; }
+.lane.t b { color: var(--accent-ink); }
+.lane.l b { color: var(--blue-ink); }
+.lane ul { list-style: none; display: grid; gap: 3px; }
+.lane li { display: flex; gap: 6px; align-items: baseline; }
+.lane li svg { font-size: 9px; flex: none; }
+.lane li.no { opacity: .55; text-decoration: line-through; }
+
+/* icon motion: transform/opacity only, the app's tuned timings */
+@keyframes kui-nudge { 0%,100% { transform: translateY(0); } 40% { transform: translateY(-3px); } }
+@keyframes kui-spin { to { transform: rotate(360deg); } }
+@keyframes kui-lift { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
+@keyframes kui-draw { 0%,100% { transform: rotate(0); } 30% { transform: rotate(-14deg) translateX(-1px); } 65% { transform: rotate(8deg) translateX(1px); } }
+@keyframes kui-shake { 0%,100% { transform: rotate(0); } 25% { transform: rotate(-12deg); } 75% { transform: rotate(12deg); } }
+@keyframes kui-write { 0%,100% { transform: translate(0,0) rotate(0); } 25% { transform: translate(2px,-1px) rotate(-6deg); } 50% { transform: translate(4px,0) rotate(0); } 75% { transform: translate(2px,1px) rotate(6deg); } }
+@keyframes kui-gear { to { transform: rotate(90deg); } }
+@keyframes kui-open { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+@keyframes kui-swap { 0%,100% { transform: translateY(0) rotate(0); } 30% { transform: translateY(-4px) rotate(-10deg); } 60% { transform: translateY(1px) rotate(6deg); } }
+.rail a:hover svg { animation: kui-nudge .45s var(--ease); }
+.hv-spin:hover svg { animation: kui-spin .6s var(--ease); }
+.hv-lift:hover svg { animation: kui-lift .7s var(--ease) infinite; }
+.hv-draw:not([disabled]):hover svg { animation: kui-draw .8s var(--ease) infinite; }
+.hv-shake:hover svg { animation: kui-shake .35s ease-in-out 2; }
+.hv-gear:hover svg { animation: kui-gear .4s var(--ease) both; }
+.hv-nudge:hover svg { animation: kui-nudge .45s var(--ease); }
+.writing { animation: kui-write 1.2s ease-in-out infinite; }
+.swapping { animation: kui-swap 1.4s var(--ease) infinite; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition-duration: .01ms !important; }
+}
+
+/* ---------- smaller screens ---------- */
+@media (max-width: 1100px), (max-height: 640px) {
+  html, body { height: auto; }
+  .app { height: auto; min-height: 100%; }
+  main { height: auto; }
+  .work, .lib { grid-template-columns: minmax(0, 1fr); }
+  .board { aspect-ratio: 4 / 3; max-width: 100%; }
+  .grid { max-height: none; }
+  .panel { min-height: 520px; }
+}
+@media (max-width: 760px) {
+  .app { grid-template-columns: minmax(0, 1fr); }
+  .rail { flex-direction: row; border-right: 0; border-bottom: 1px solid var(--border); padding: 8px max(12px, env(safe-area-inset-left, 0px)); overflow-x: auto; gap: 2px; }
+  .rail .mark { margin: 0 10px 0 0; width: 30px; height: 30px; }
+  .rail a { padding: 4px 10px; }
+  .rail a.on::before { right: 8px; left: 8px; top: auto; bottom: -9px; width: auto; height: 1px; }
+  .gut { padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+  .top .finding { flex-basis: 100%; order: 3; }
+  .ribbon { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+  .node + .node::before, .node + .node::after { display: none; }
+  .node .nv { display: none; }
+  .node .nt { font-size: 11px; }
+  .strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lanes { grid-template-columns: minmax(0, 1fr); }
+  .pfoot { position: sticky; bottom: 0; background: var(--surface); padding-bottom: max(10px, env(safe-area-inset-bottom, 0px)); }
+}
+</style>
+
+<div class="app">
+  <nav class="rail" aria-label="Sections">
+    <div class="mark"><i class="fa-solid fa-cube"></i></div>
+    <a href="#"><i class="fa-solid fa-print"></i>Printer</a>
+    <a href="#"><i class="fa-solid fa-bolt"></i>Macros</a>
+    <a href="#"><i class="fa-solid fa-folder-open"></i>Files</a>
+    <a href="#" class="on"><i class="fa-solid fa-pen-nib"></i>Plot</a>
+    <a href="#"><i class="fa-solid fa-chart-line"></i>Insight</a>
+    <a href="#"><i class="fa-solid fa-ellipsis"></i>More</a>
+  </nav>
+
+  <main>
+    <header class="top gut">
+      <h1>Plot</h1>
+      <p class="finding" id="finding"></p>
+      <div class="right">
+        <span class="pill"><i class="fa-solid fa-circle-check"></i>Homed</span>
+        <span class="pill pen" id="penPill"><span class="sw" id="penPillSw"></span><span id="penPillTxt"></span></span>
+        <button class="estop hv-shake" type="button"><i class="fa-solid fa-hand"></i>Stop</button>
+      </div>
+    </header>
+
+    <div class="switch gut" role="toolbar" aria-label="Mockup screens">
+      <button type="button" data-screen="import"><i class="fa-solid fa-cloud-arrow-up"></i>Import</button>
+      <button type="button" data-screen="wb"><i class="fa-solid fa-sliders"></i>Workbench</button>
+      <button type="button" data-screen="swap"><i class="fa-solid fa-arrows-rotate"></i>Pen swap</button>
+      <span class="sep" aria-hidden="true"></span>
+      <button type="button" data-src="img"><i class="fa-regular fa-image"></i>sunset.png</button>
+      <button type="button" data-src="svg"><i class="fa-solid fa-bezier-curve"></i>spirograph.svg</button>
+      <span class="note">Mockup: example files and an example pen box</span>
+    </div>
+
+    <!-- ===================== import ===================== -->
+    <section class="lib gut" id="scr-import" hidden>
+      <div class="card libmain">
+        <div class="chead">
+          <h2>Library</h2>
+          <div class="tools">
+            <span class="search"><i class="fa-solid fa-magnifying-glass"></i>Search designs</span>
+            <div class="seg"><button class="on" type="button">All</button><button type="button">Boards</button><button type="button">Pen art</button></div>
+          </div>
+        </div>
+        <div class="grid" id="libGrid">
+          <button class="drop" type="button">
+            <i class="fa-solid fa-cloud-arrow-up"></i>
+            <b>Drop files to add</b>
+            <span>Each file is checked by what is inside it, not by its name.</span>
+            <span class="kinds"><span class="tag pcb">Gerber zip</span><span class="tag trace">PNG JPG</span><span class="tag lines">SVG</span></span>
+          </button>
+        </div>
+      </div>
+      <aside class="card panel">
+        <div class="chead phead"><h2><i class="fa-solid fa-wand-magic-sparkles" style="color:var(--accent-ink)"></i>Just added</h2><span class="aside">3 files</span></div>
+        <div class="pbody">
+          <div class="fresh" id="fresh"></div>
+          <p class="hint" style="margin:14px 0 8px">Both kinds open on the same workbench. What changes is one step:</p>
+          <div class="lanes">
+            <div class="lane t">
+              <b><i class="fa-solid fa-wand-magic-sparkles"></i>Traced into lines</b>
+              <span>Pictures, and SVGs made of filled shapes.</span>
+              <ul>
+                <li><i class="fa-solid fa-check"></i>Lines step: hatch, crosshatch or outline</li>
+                <li><i class="fa-solid fa-check"></i>Colours reduced to the pens you have</li>
+                <li><i class="fa-solid fa-check"></i>Detail and spacing sliders</li>
+              </ul>
+            </div>
+            <div class="lane l">
+              <b><i class="fa-solid fa-bezier-curve"></i>Drawn as is</b>
+              <span>SVGs whose shapes are stroked lines.</span>
+              <ul>
+                <li class="no"><i class="fa-solid fa-xmark"></i>No tracing</li>
+                <li><i class="fa-solid fa-check"></i>Every path kept, in its own colour</li>
+                <li><i class="fa-solid fa-check"></i>Each stroke colour matched to a pen</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+        <div class="pfoot"><div class="row"><button class="kb primary hv-nudge" type="button" data-go="wb"><i class="fa-solid fa-up-right-from-square"></i>Open on the workbench</button></div></div>
+      </aside>
+    </section>
+
+    <!-- ===================== workbench + swap ===================== -->
+    <section class="work gut" id="scr-wb">
+      <div class="card boardcard">
+        <div class="chead">
+          <span class="src"><span id="srcIcon" style="color:var(--muted);display:inline-flex"></span><span class="fname" id="srcName"></span><span id="srcTag"></span></span>
+          <div class="tools">
+            <div class="seg" id="viewSeg"><button type="button" data-view="compare">Compare</button><button type="button" data-view="lines">Pen lines</button><button type="button" data-view="source">File</button></div>
+            <button class="kb sm icon hv-spin" type="button" aria-label="Rotate 90 degrees"><i class="fa-solid fa-rotate-right"></i></button>
+            <button class="kb sm hv-lift" type="button" data-go="import"><i class="fa-solid fa-folder-open"></i>Load</button>
+          </div>
+        </div>
+        <div class="ribbon" id="ribbon">
+          <svg class="bypass" aria-hidden="true"><path class="base" id="bpBase"></path><path class="flow" id="bpFlow"></path></svg>
+          <div class="node" id="n1"><div class="nt"><i class="fa-regular fa-file"></i>File</div><div class="nv" id="n1v"></div></div>
+          <div class="node" id="n2"><div class="nt"><i class="fa-solid fa-wand-magic-sparkles" id="n2i"></i>Trace to lines</div><div class="nv" id="n2v"></div></div>
+          <div class="node" id="n3"><div class="nt"><i class="fa-solid fa-palette"></i>Match to pens</div><div class="nv" id="n3v"></div></div>
+          <div class="node" id="n4"><div class="nt"><i class="fa-solid fa-route"></i>Order strokes</div><div class="nv" id="n4v"></div></div>
+          <div class="node" id="n5"><div class="nt"><i class="fa-solid fa-file-code"></i>G-code</div><div class="nv" id="n5v"></div></div>
+        </div>
+        <div class="board" id="board">
+          <canvas id="cv" aria-label="Preview of the sheet"></canvas>
+          <div class="overlay" id="overlay"></div>
+          <span class="sidecap l" id="capL"></span><span class="sidecap r" id="capR"></span>
+          <div class="legend" id="legend"></div>
+        </div>
+        <div class="strip" id="strip"></div>
+      </div>
+
+      <aside class="card panel" id="panel">
+        <div class="chead phead">
+          <h2 id="phTitle"></h2>
+          <div class="aside"><span id="phAside"></span><button class="kb sm icon hv-gear" type="button" id="gear" aria-label="Pen box"><i class="fa-solid fa-gear"></i></button></div>
+        </div>
+        <div class="pbody" id="pbody"></div>
+        <div class="pfoot" id="pfoot"></div>
+
+        <div class="drawer" id="drawer" aria-label="Pen box">
+          <div class="chead"><h2><i class="fa-solid fa-box-open" style="color:var(--accent-ink)"></i>Pen box</h2><div class="tools"><button class="kb sm icon" type="button" id="drawerClose" aria-label="Close"><i class="fa-solid fa-xmark"></i></button></div></div>
+          <div class="dbody">
+            <div class="grp">
+              <h3><i class="fa-solid fa-pen"></i>Pens you have</h3>
+              <div class="pens" id="pens"></div>
+              <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><button class="kb sm hv-nudge" type="button"><i class="fa-solid fa-plus"></i>Add a pen</button><button class="kb sm hv-draw" type="button"><i class="fa-solid fa-swatchbook"></i>Draw a swatch card</button></div>
+              <p class="hint" style="margin-top:8px">Drag to change the default draw order. Switch a pen off when it runs dry or goes missing; nothing gets matched to it.</p>
+            </div>
+            <div class="grp">
+              <h3><i class="fa-solid fa-palette"></i>Matching colours</h3>
+              <div class="fieldrow"><span class="lab">Draw order</span><div class="choice"><button class="on" type="button">Light to dark</button><button type="button">Box order</button><button type="button">Fewest swaps</button></div></div>
+              <div class="fieldrow" style="margin-top:8px"><span class="lab">Warn when a colour is far from every pen<output>ΔE 15</output></span><input type="range" min="5" max="40" value="15" aria-label="Colour warning threshold"></div>
+            </div>
+            <div class="grp">
+              <h3><i class="fa-solid fa-arrows-rotate"></i>Between pens</h3>
+              <button class="tog" type="button" role="switch" aria-checked="true"><span class="swi"></span>Touch off again after each swap</button>
+              <p class="hint" style="margin-top:6px">Pens differ in length. The spring holder takes up about 1 mm, more than that shows as a lighter or blotchy line.</p>
+              <button class="tog" type="button" role="switch" aria-checked="true" style="margin-top:8px"><span class="swi"></span>Park at the front for the swap</button>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </section>
+  </main>
+</div>
+
+<script>
+(function () {
+  const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const $ = (s) => document.querySelector(s);
+  const SHEET = { w: 210, h: 148 };
+
+  /* example pen box, default order light to dark */
+  const PENS = [
+    { id: 'yellow', name: 'Yellow', make: 'Fineliner 0.3', tip: .3, tok: '--pen-yellow', have: true, m: 12.4 },
+    { id: 'orange', name: 'Orange', make: 'Fineliner 0.3', tip: .3, tok: '--pen-orange', have: true, m: 8.1 },
+    { id: 'lightblue', name: 'Light blue', make: 'Fineliner 0.3', tip: .3, tok: '--pen-lightblue', have: true, m: 21.7 },
+    { id: 'green', name: 'Green', make: 'Lumocolor 0.4', tip: .4, tok: '--pen-green', have: true, m: 30.2 },
+    { id: 'red', name: 'Red', make: 'Lumocolor 0.4', tip: .4, tok: '--pen-red', have: true, m: 17.9 },
+    { id: 'violet', name: 'Violet', make: 'Fineliner 0.3', tip: .3, tok: '--pen-violet', have: false, m: 61.0 },
+    { id: 'blue', name: 'Blue', make: 'Lumocolor 0.4', tip: .4, tok: '--pen-blue', have: true, m: 26.5 },
+    { id: 'black', name: 'Black', make: 'Lumocolor 0.4', tip: .4, tok: '--pen-black', have: true, m: 44.0 },
+  ];
+  const pen = (id) => PENS.find((p) => p.id === id);
+
+  const S = { screen: 'wb', src: 'img', style: 'hatch', detail: 1.5, light: 3.2, view: 'compare', split: .5, isolate: null, open: 'lines', drawer: false, fills: 'outline' };
+
+  /* ---------- geometry helpers ---------- */
+  const probe = document.createElement('canvas').getContext('2d');
+  const inP = (p, x, y) => probe.isPointInPath(p, x, y);
+  function runs(pts, region, above, minLen) {
+    const out = []; let cur = [];
+    const flush = () => { if (cur.length > 1 && plen(cur) >= minLen) out.push(cur); cur = []; };
+    for (const [x, y] of pts) {
+      const vis = (!region || inP(region, x, y)) && !above.some((a) => inP(a, x, y));
+      if (vis) cur.push([x, y]); else flush();
+    }
+    flush(); return out;
+  }
+  const plen = (pts) => { let l = 0; for (let i = 1; i < pts.length; i++) l += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); return l; };
+  function hatchLines(b, angle, sp, wob) {
+    const a = angle * Math.PI / 180, d = [Math.cos(a), Math.sin(a)], n = [-d[1], d[0]];
+    const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2, R = Math.hypot(b[2] - b[0], b[3] - b[1]) / 2 + 1;
+    const lines = [];
+    for (let t = -R; t <= R; t += sp) {
+      const pts = [];
+      for (let s = -R; s <= R; s += .5) {
+        const w = wob ? wob * Math.sin(s / 3.2 + t) : 0;
+        pts.push([cx + n[0] * (t + w) + d[0] * s, cy + n[1] * (t + w) + d[1] * s]);
+      }
+      lines.push(pts);
+    }
+    return lines;
+  }
+  function ring(cx, cy, r, ry) { const pts = [], k = Math.max(24, Math.ceil(2 * Math.PI * r / .5)); for (let i = 0; i <= k; i++) { const t = i / k * 2 * Math.PI; pts.push([cx + r * Math.cos(t), cy + (ry || r) * Math.sin(t)]); } return pts; }
+  function curveTop(f) { const pts = []; for (let x = -1; x <= SHEET.w + 1; x += .5) pts.push([x, f(x)]); return pts; }
+  function polyPath(pts) { const p = new Path2D(); pts.forEach(([x, y], i) => i ? p.lineTo(x, y) : p.moveTo(x, y)); p.closePath(); return p; }
+
+  /* ---------- example picture: sunset.png ---------- */
+  const farTop = (x) => 74 - 9 * Math.sin(x / SHEET.w * Math.PI * 1.4 + .4);
+  const nearTop = (x) => 101 + 7 * Math.sin(x / 38 + 1) - 7 * (x / SHEET.w);
+  const REG = (() => {
+    const sky = new Path2D(); sky.rect(0, 0, SHEET.w, SHEET.h);
+    const sun = new Path2D(); sun.arc(136, 38, 16, 0, Math.PI * 2);
+    const sunCore = new Path2D(); sunCore.arc(136, 38, 8, 0, Math.PI * 2);
+    const far = polyPath([...curveTop(farTop), [SHEET.w + 1, SHEET.h + 1], [-1, SHEET.h + 1]]);
+    const near = polyPath([...curveTop(nearTop), [SHEET.w + 1, SHEET.h + 1], [-1, SHEET.h + 1]]);
+    const lake = new Path2D(); lake.ellipse(62, 126, 50, 12, 0, 0, Math.PI * 2);
+    const trunk = new Path2D(); trunk.rect(163, 74, 5.5, 32);
+    const canopy = new Path2D(); canopy.arc(165.5, 66, 15, 0, Math.PI * 2);
+    return [
+      { id: 'sky', name: 'Sky', path: sky, b: [0, 0, 210, 100], tok: '--src-sky-top', hex: '#a9cdee', pen: 'lightblue', shade: .2, angle: 0, wob: 0, edge: null },
+      { id: 'sun', name: 'Sun', path: sun, b: [120, 22, 152, 54], tok: '--src-sun', hex: '#ffd23f', pen: 'yellow', shade: .35, rings: [136, 38, 16, 8.4], edge: ring(136, 38, 16) },
+      { id: 'core', name: 'Sun core', path: sunCore, b: [128, 30, 144, 46], tok: '--src-sun-core', hex: '#ff9a1f', pen: 'orange', shade: .5, rings: [136, 38, 8, 0], edge: null, inner: true },
+      { id: 'far', name: 'Far hills', path: far, b: [0, 62, 210, 148], tok: '--src-far', hex: '#8cc46a', pen: 'green', shade: .4, angle: 32, wob: 0, edge: curveTop(farTop) },
+      { id: 'near', name: 'Near hills', path: near, b: [0, 92, 210, 148], tok: '--src-near', hex: '#3f8f3a', pen: 'green', shade: .68, angle: -38, wob: 0, edge: curveTop(nearTop) },
+      { id: 'lake', name: 'Lake', path: lake, b: [12, 114, 112, 138], tok: '--src-lake', hex: '#2e6fb5', pen: 'blue', shade: .55, angle: 0, wob: .5, edge: ring(62, 126, 50, 12) },
+      { id: 'trunk', name: 'Trunk', path: trunk, b: [163, 74, 168.5, 106], tok: '--src-trunk', hex: '#6b4226', pen: 'black', shade: .8, angle: 90, wob: 0, edge: null, far: 'no brown pen' },
+      { id: 'canopy', name: 'Tree', path: canopy, b: [150, 51, 181, 81], tok: '--src-canopy', hex: '#276b2c', pen: 'green', shade: .86, angle: 58, wob: 0, edge: ring(165.5, 66, 15) },
+    ];
+  })();
+
+  function buildImage() {
+    const items = []; const minLen = S.detail * .55;
+    REG.forEach((r, i) => {
+      // shapes drawn later in the picture sit on top; a sun core sits inside the sun so only later regions hide it
+      const above = REG.slice(i + 1).filter((a) => !(r.id === 'sun' && a.id === 'core')).map((a) => a.path);
+      const sp = S.light - r.shade * (S.light - .6);
+      if (S.style !== 'outline') {
+        if (r.rings) {
+          for (let rr = r.rings[2] - .2; rr > Math.max(.4, r.rings[3]); rr -= Math.max(.7, sp * .6)) runs(ring(r.rings[0], r.rings[1], rr), null, above, minLen).forEach((p) => items.push({ pen: r.pen, pts: p, reg: r.id }));
+        } else {
+          hatchLines(r.b, r.angle, sp, r.wob).forEach((l) => runs(l, r.path, above, minLen).forEach((p) => items.push({ pen: r.pen, pts: p, reg: r.id })));
+          if (S.style === 'cross' && r.shade > .5) hatchLines(r.b, r.angle + 90, sp * 1.35, 0).forEach((l) => runs(l, r.path, above, minLen).forEach((p) => items.push({ pen: r.pen, pts: p, reg: r.id })));
+        }
+      }
+      if (r.edge) runs(r.edge, null, above, minLen).forEach((p) => items.push({ pen: S.style === 'outline' ? r.pen : 'black', pts: p, reg: 'edge' }));
+    });
+    if (S.style === 'outline') items.forEach((it) => { if (it.reg === 'edge') it.pen = it.pen; });
+    return items;
+  }
+
+  /* ---------- example line SVG: spirograph.svg ---------- */
+  const SVGC = [
+    { id: 'navy', name: 'stroke', tok: '--svg-navy', hex: '#1f3c88', pen: 'blue', de: 6 },
+    { id: 'red', name: 'stroke', tok: '--svg-red', hex: '#e63946', pen: 'red', de: 4 },
+    { id: 'teal', name: 'stroke', tok: '--svg-teal', hex: '#2a9d8f', pen: 'green', de: 21, far: true },
+    { id: 'black', name: 'stroke', tok: '--svg-black', hex: '#222222', pen: 'black', de: 2 },
+  ];
+  function buildSvg() {
+    const paths = []; const cx = 105, cy = 74;
+    const curve = (fn, tmax, step, col) => { const pts = []; for (let t = 0; t <= tmax; t += step) pts.push(fn(t)); paths.push({ col, pts }); };
+    curve((t) => { const R = 5, r = 3, d = 4.2, k = 9; return [cx + k * ((R - r) * Math.cos(t) + d * Math.cos((R - r) / r * t)), cy + k * ((R - r) * Math.sin(t) - d * Math.sin((R - r) / r * t))]; }, Math.PI * 6, .01, 'navy');
+    curve((t) => { const R = 3, r = 1, d = 1.4, k = 6.4; return [cx + k * ((R + r) * Math.cos(t) - d * Math.cos((R + r) / r * t)), cy + k * ((R + r) * Math.sin(t) - d * Math.sin((R + r) / r * t))]; }, Math.PI * 2, .006, 'red');
+    curve((t) => { const r = 21 * Math.cos(5 / 3 * t); return [cx + r * Math.cos(t), cy + r * Math.sin(t)]; }, Math.PI * 6, .006, 'teal');
+    const rect = (a, b, c, d) => paths.push({ col: 'black', pts: [[a, b], [c, b], [c, d], [a, d], [a, b]] });
+    rect(8, 8, 202, 140); rect(11, 11, 199, 137);
+    const fills = [[34, 74], [176, 74]].map(([x, y]) => ({ col: 'black', fill: true, pts: [[x, y - 9], [x + 7, y], [x, y + 9], [x - 7, y], [x, y - 9]] }));
+    return { paths, fills };
+  }
+  function svgItems(sv) {
+    const items = sv.paths.map((p) => ({ pen: SVGC.find((c) => c.id === p.col).pen, pts: p.pts, col: p.col }));
+    sv.fills.forEach((f) => {
+      if (S.fills === 'skip') return;
+      items.push({ pen: 'black', pts: f.pts, col: 'black', fillEdge: true });
+      if (S.fills === 'hatch') { const xs = f.pts.map((p) => p[0]), ys = f.pts.map((p) => p[1]); const poly = polyPath(f.pts); hatchLines([Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], 45, .5, 0).forEach((l) => runs(l, poly, [], .2).forEach((p) => items.push({ pen: 'black', pts: p, col: 'black' }))); }
+    });
+    return items;
+  }
+
+  /* ---------- derived numbers ---------- */
+  let cache = {}, SV = null;
+  function model() {
+    const key = S.src + S.style + S.detail + S.light + S.fills;
+    if (cache.key === key) return cache;
+    const sv = SV || (SV = buildSvg());
+    const items = S.src === 'img' ? buildImage() : svgItems(sv);
+    const used = PENS.filter((p) => p.have && items.some((it) => it.pen === p.id));
+    const per = {}; used.forEach((p) => { per[p.id] = { m: 0, n: 0 }; });
+    items.forEach((it) => { const l = plen(it.pts); per[it.pen].m += l; per[it.pen].n += 1; it.len = l; });
+    const total = Object.values(per).reduce((a, b) => a + b.m, 0), strokes = items.length;
+    const secs = total / 30 + strokes * .32;
+    cache = { key, sv, items, used, per, total, strokes, secs };
+    return cache;
+  }
+  const fmtM = (mm) => (mm / 1000).toFixed(1) + ' m';
+  const fmtT = (s) => s >= 3600 ? Math.floor(s / 3600) + ' h ' + Math.round(s % 3600 / 60) + ' min' : Math.round(s / 60) + ' min';
+  const fmtN = (n) => n.toLocaleString('en-GB');
+
+  /* ---------- canvas ---------- */
+  const cv = $('#cv'), board = $('#board');
+  const off = { src: document.createElement('canvas'), ink: document.createElement('canvas') };
+  function fit(W, H, pad, bottom) { const b = bottom || pad; const s = Math.min((W - pad * 2) / SHEET.w, (H - pad - b) / SHEET.h); return { s, x: (W - SHEET.w * s) / 2, y: pad + (H - pad - b - SHEET.h * s) / 2 }; }
+  function paintSource(ctx, f) {
+    ctx.save(); ctx.translate(f.x, f.y); ctx.scale(f.s, f.s);
+    if (S.src === 'img') {
+      REG.forEach((r) => {
+        let fill = css(r.tok);
+        if (r.id === 'sky') { const g = ctx.createLinearGradient(0, 0, 0, 90); g.addColorStop(0, css('--src-sky-top')); g.addColorStop(1, css('--src-sky-low')); fill = g; }
+        if (r.id === 'sun') { const g = ctx.createRadialGradient(136, 38, 2, 136, 38, 16); g.addColorStop(0, css('--src-sun-core')); g.addColorStop(1, css('--src-sun')); fill = g; }
+        if (r.id === 'core') return;
+        if (r.id === 'lake') { const g = ctx.createLinearGradient(0, 114, 0, 138); g.addColorStop(0, css('--src-lake-hi')); g.addColorStop(1, css('--src-lake')); fill = g; }
+        if (r.id === 'near') { const g = ctx.createLinearGradient(0, 92, 0, 148); g.addColorStop(0, css('--src-near')); g.addColorStop(1, css('--src-canopy')); fill = g; }
+        ctx.fillStyle = fill; ctx.fill(r.path);
+      });
+    } else {
+      ctx.fillStyle = css('--paper'); ctx.fillRect(0, 0, SHEET.w, SHEET.h);
+      const sv = model().sv; ctx.lineJoin = ctx.lineCap = 'round';
+      sv.paths.forEach((p) => { ctx.strokeStyle = css(SVGC.find((c) => c.id === p.col).tok); ctx.lineWidth = .45; ctx.beginPath(); p.pts.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.stroke(); });
+      sv.fills.forEach((p) => { ctx.fillStyle = css('--svg-black'); ctx.fill(polyPath(p.pts)); });
+    }
+    ctx.restore();
+  }
+  function paintInk(ctx, f, alphaFor) {
+    ctx.save(); ctx.translate(f.x, f.y); ctx.scale(f.s, f.s);
+    ctx.fillStyle = css('--paper'); ctx.fillRect(0, 0, SHEET.w, SHEET.h);
+    const m = model(); ctx.lineJoin = ctx.lineCap = 'round';
+    PENS.forEach((p) => {
+      const its = m.items.filter((it) => it.pen === p.id); if (!its.length) return;
+      ctx.strokeStyle = css(p.tok); ctx.lineWidth = Math.max(p.tip, .9 / f.s);
+      its.forEach((it, i) => {
+        const a = alphaFor ? alphaFor(p.id, i / its.length) : 1; if (!a) return;
+        ctx.globalAlpha = a * (p.id === 'yellow' ? 1 : .92);
+        ctx.beginPath(); it.pts.forEach(([x, y], k) => k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.stroke();
+      });
+    });
+    ctx.restore();
+  }
+  function sheetFrame(ctx, f) {
+    ctx.save(); ctx.shadowColor = css('--paper-shadow'); ctx.shadowBlur = 18; ctx.shadowOffsetY = 6;
+    ctx.fillStyle = css('--paper'); ctx.fillRect(f.x, f.y, SHEET.w * f.s, SHEET.h * f.s); ctx.restore();
+  }
+  function draw() {
+    const r = board.getBoundingClientRect(); if (!r.width) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1), W = Math.round(r.width * dpr), H = Math.round(r.height * dpr);
+    [cv, off.src, off.ink].forEach((c) => { c.width = W; c.height = H; });
+    const f = fit(W, H, 46 * dpr, 64 * dpr);
+    const ctx = cv.getContext('2d'); ctx.clearRect(0, 0, W, H);
+    // bed grid, 10 mm
+    ctx.strokeStyle = css('--rule'); ctx.lineWidth = 1;
+    for (let x = f.x % (10 * f.s); x < W; x += 10 * f.s) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+    for (let y = f.y % (10 * f.s); y < H; y += 10 * f.s) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+    sheetFrame(ctx, f);
+    const swapAlpha = S.screen === 'swap' ? swapAlphaFn() : null;
+    const iso = S.isolate ? (id) => (id === S.isolate ? 1 : .08) : null;
+    const alphaFor = swapAlpha || (iso ? (id) => iso(id) : null);
+    const view = S.screen === 'swap' ? 'lines' : S.view;
+    if (view === 'source') paintSource(ctx, f);
+    else if (view === 'lines') paintInk(ctx, f, alphaFor);
+    else {
+      paintSource(off.src.getContext('2d'), f); paintInk(off.ink.getContext('2d'), f, alphaFor);
+      const sx = Math.round(f.x + SHEET.w * f.s * S.split);
+      ctx.drawImage(off.src, 0, 0, sx, H, 0, 0, sx, H);
+      ctx.drawImage(off.ink, sx, 0, W - sx, H, sx, 0, W - sx, H);
+      ctx.strokeStyle = css('--accent'); ctx.lineWidth = 2 * dpr;
+      ctx.beginPath(); ctx.moveTo(sx, f.y - 10 * dpr); ctx.lineTo(sx, f.y + SHEET.h * f.s + 10 * dpr); ctx.stroke();
+      ctx.fillStyle = css('--accent'); ctx.beginPath(); ctx.arc(sx, f.y + SHEET.h * f.s / 2, 9 * dpr, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = css('--on-accent'); ctx.font = `${10 * dpr}px "Font Awesome 6 Free"`;
+      ctx.strokeStyle = css('--on-accent'); ctx.lineWidth = 1.5 * dpr; const cy = f.y + SHEET.h * f.s / 2;
+      ctx.beginPath(); ctx.moveTo(sx - 3 * dpr, cy - 3.5 * dpr); ctx.lineTo(sx - 5.5 * dpr, cy); ctx.lineTo(sx - 3 * dpr, cy + 3.5 * dpr); ctx.moveTo(sx + 3 * dpr, cy - 3.5 * dpr); ctx.lineTo(sx + 5.5 * dpr, cy); ctx.lineTo(sx + 3 * dpr, cy + 3.5 * dpr); ctx.stroke();
+    }
+    // origin mark, lower-left of the sheet (Klipper's front-left)
+    ctx.strokeStyle = css('--accent'); ctx.lineWidth = 1.5 * dpr; const ox = f.x, oy = f.y + SHEET.h * f.s;
+    ctx.beginPath(); ctx.moveTo(ox - 8 * dpr, oy); ctx.lineTo(ox + 8 * dpr, oy); ctx.moveTo(ox, oy - 8 * dpr); ctx.lineTo(ox, oy + 8 * dpr); ctx.stroke();
+    ctx.fillStyle = css('--muted'); ctx.font = `${11 * dpr}px "JetBrains Mono", monospace`;
+    ctx.fillText('A5 landscape, 210 × 148 mm', f.x + 14 * dpr, f.y + SHEET.h * f.s + 16 * dpr);
+    if (S.screen === 'swap') { // pen head parked at the front for the swap
+      const px = f.x + 105 * f.s, py = f.y + SHEET.h * f.s + 12 * dpr;
+      ctx.fillStyle = css('--accent'); ctx.beginPath(); ctx.arc(px, py, 5 * dpr, 0, Math.PI * 2); ctx.fill();
+    }
+    const cmp = view === 'compare';
+    board.classList.toggle('cmp', cmp);
+    $('#capL').hidden = $('#capR').hidden = !cmp;
+    $('#capL').textContent = S.src === 'img' ? 'The picture' : 'File colours'; $('#capR').textContent = S.src === 'img' ? 'Traced lines' : 'Your pens';
+    // thumbs share the same painters
+  }
+  let dragging = false;
+  board.addEventListener('pointerdown', (e) => { if (S.view !== 'compare' || S.screen !== 'wb') return; dragging = true; board.setPointerCapture(e.pointerId); move(e); });
+  board.addEventListener('pointermove', (e) => dragging && move(e));
+  board.addEventListener('pointerup', () => { dragging = false; });
+  function move(e) { const r = board.getBoundingClientRect(); const f = fit(r.width, r.height, 46, 64); S.split = Math.min(1, Math.max(0, (e.clientX - r.left - f.x) / (SHEET.w * f.s))); draw(); }
+  new ResizeObserver(() => { draw(); placeBypass(); }).observe(board);
+
+  /* ---------- pen swap state ---------- */
+  const SWAP_AT = 3; // pens 1-3 done, 4th is next
+  function swapAlphaFn() { const ids = model().used.map((p) => p.id); return (id) => { const i = ids.indexOf(id); return i < SWAP_AT ? 1 : .12; }; }
+
+  /* ---------- UI render ---------- */
+  function sw(tok, sq) { return `<span class="sw${sq ? ' sq' : ''}" style="background:var(${tok})"></span>`; }
+  function render() {
+    document.querySelectorAll('[data-screen]').forEach((b) => b.classList.toggle('on', b.dataset.screen === S.screen));
+    document.querySelectorAll('[data-src]').forEach((b) => b.classList.toggle('on', b.dataset.src === S.src));
+    $('#scr-import').hidden = S.screen !== 'import'; $('#scr-wb').hidden = S.screen === 'import';
+    const m = model(), img = S.src === 'img';
+    const swaps = Math.max(0, m.used.length - 1);
+    const fname = img ? 'sunset.png' : 'spirograph.svg';
+    $('#finding').innerHTML = S.screen === 'import' ? 'Add a board, a picture or a line drawing. <b>3 new files</b> were sorted by what is inside them.'
+      : S.screen === 'swap' ? `<b>${fname}</b>: pen ${SWAP_AT} of ${m.used.length} done. Swap pens to carry on.`
+      : img ? `<b>${fname}</b> is a picture, so it is traced into lines and its colours are matched to your pens.`
+      : `<b>${fname}</b> is already lines, so every path is drawn as it is. Only its colours are matched to your pens.`;
+    const cur = S.screen === 'swap' ? m.used[SWAP_AT - 1] : m.used[0];
+    $('#penPillSw').style.background = `var(${cur.tok})`; $('#penPillTxt').textContent = `Pen mounted: ${cur.name} ${cur.tip}`;
+
+    // board head
+    $('#srcIcon').innerHTML = img ? '<i class="fa-regular fa-image"></i>' : '<i class="fa-solid fa-bezier-curve"></i>';
+    $('#srcName').textContent = fname;
+    $('#srcTag').innerHTML = img ? '<span class="tag trace"><i class="fa-solid fa-wand-magic-sparkles"></i>Traced into lines</span>' : '<span class="tag lines"><i class="fa-solid fa-bezier-curve"></i>Drawn as is</span>';
+    document.querySelectorAll('#viewSeg button').forEach((b) => { b.classList.toggle('on', b.dataset.view === S.view); b.textContent = { compare: 'Compare', lines: 'Pen lines', source: img ? 'Picture' : 'File' }[b.dataset.view]; });
+    $('#viewSeg').hidden = S.screen === 'swap';
+
+    // ribbon
+    const rb = $('#ribbon'); rb.classList.toggle('svg', !img);
+    $('#n1v').textContent = img ? 'PNG 1600 × 1200' : `SVG, ${m.sv.paths.length + m.sv.fills.length} paths`;
+    $('#n2').className = 'node' + (img ? ' key' : ' skip');
+    $('#n2v').textContent = img ? `${{ hatch: 'Hatch', cross: 'Crosshatch', outline: 'Outline' }[S.style]}, ${fmtN(m.strokes)} strokes` : 'Already lines';
+    $('#n3').className = 'node' + (img ? '' : ' key');
+    $('#n3v').textContent = img ? `8 colours to ${m.used.length} pens` : `${SVGC.length} colours to ${m.used.length} pens`;
+    $('#n4v').textContent = `${swaps} pen swaps`;
+    $('#n5v').textContent = `${fmtT(m.secs)} drawing`;
+    placeBypass();
+
+    // overlay warnings
+    const warns = img ? ['Trunk is brown, drawn in Black'] : ['Teal has no close pen, drawn in Green', '2 filled shapes, ' + { outline: 'outlined', hatch: 'hatched', skip: 'left out' }[S.fills]];
+    $('#overlay').innerHTML = S.screen === 'swap' ? '' : warns.map((w) => `<span class="badge"><i class="fa-solid fa-triangle-exclamation"></i>${w}</span>`).join('');
+
+    // legend: one chip per pen used, click to show that pen alone
+    $('#legend').innerHTML = m.used.map((p) => `<button type="button" data-iso="${p.id}" class="${S.isolate === p.id ? 'on' : S.isolate ? 'dim' : ''}">${sw(p.tok)}${p.name} <span class="num" style="color:var(--muted)">${fmtM(m.per[p.id].m)}</span></button>`).join('');
+
+    // strip
+    const thin = Math.min(...m.used.map((p) => p.tip));
+    $('#strip').innerHTML = [
+      [fmtM(m.total), 'pen down'], [fmtN(m.strokes), 'strokes'], [String(swaps), 'pen swaps'],
+      img ? [S.detail.toFixed(1) + ' mm', 'smallest shape kept'] : ['0.2 mm', 'ends joined under'],
+      [fmtT(m.secs), 'drawing, plus swaps'],
+    ].map(([b, s]) => `<div><b>${b}</b><span>${s}</span></div>`).join('');
+
+    if (S.screen === 'swap') renderSwap(m); else renderSteps(m, img, swaps);
+    renderPens(m);
+    draw();
+  }
+
+  function stepHtml(id, n, title, right, state, body) {
+    const open = S.open === id && body;
+    return `<div class="step ${state}"><button class="shead" type="button" data-open="${id}" aria-expanded="${open ? 'true' : 'false'}"><span class="dot">${state === 'done' ? '<i class="fa-solid fa-check"></i>' : state === 'skipped' ? '<i class="fa-solid fa-forward"></i>' : n}</span><span class="t">${title}</span><span class="r">${right}</span></button>${open ? `<div class="sbody">${body}</div>` : ''}</div>`;
+  }
+  function renderSteps(m, img, swaps) {
+    $('#phTitle').innerHTML = '<i class="fa-solid fa-list-check" style="color:var(--accent-ink)"></i>Setting up';
+    $('#phAside').textContent = img ? 'picture' : 'line drawing';
+    const linesImg = `
+      <div class="fieldrow"><span class="lab">Line style</span><div class="choice" id="styleChoice">
+        <button type="button" data-style="hatch" class="${S.style === 'hatch' ? 'on' : ''}"><i class="fa-solid fa-grip-lines"></i>Hatch</button>
+        <button type="button" data-style="cross" class="${S.style === 'cross' ? 'on' : ''}"><i class="fa-solid fa-hashtag"></i>Crosshatch</button>
+        <button type="button" data-style="outline" class="${S.style === 'outline' ? 'on' : ''}"><i class="fa-regular fa-circle"></i>Outline</button></div></div>
+      <div class="fieldrow"><span class="lab">Smallest shape kept<output>${S.detail.toFixed(1)} mm</output></span><input type="range" id="detail" min="0.5" max="4" step="0.1" value="${S.detail}" aria-label="Smallest shape kept"></div>
+      <div class="fieldrow"><span class="lab">Spacing in the lightest areas<output>${S.light.toFixed(1)} mm</output></span><input type="range" id="light" min="1.2" max="5" step="0.1" value="${S.light}" aria-label="Spacing in light areas"></div>
+      <p>Darker areas get closer lines, down to 0.6 mm. Edges are outlined in Black. Nothing is filled solid: every mark is a pen line.</p>`;
+    const linesSvg = `
+      <div class="keep"><i class="fa-solid fa-bezier-curve"></i><span>Kept as drawn. The file is already lines, so nothing is traced: ${m.sv.paths.length} paths go to the pens exactly as they are.</span></div>
+      <div class="fieldrow"><span class="lab">Filled shapes in the file (2)</span><div class="choice" id="fillChoice">
+        <button type="button" data-fill="outline" class="${S.fills === 'outline' ? 'on' : ''}">Outline</button>
+        <button type="button" data-fill="hatch" class="${S.fills === 'hatch' ? 'on' : ''}">Hatch</button>
+        <button type="button" data-fill="skip" class="${S.fills === 'skip' ? 'on' : ''}">Leave out</button></div></div>
+      <button class="tog" type="button" role="switch" aria-checked="true"><span class="swi"></span>Join path ends closer than 0.2 mm</button>
+      <p>Stroke widths in the file (0.25 to 0.5 mm) are ignored: each pen draws at its own tip width.</p>`;
+    const rows = img
+      ? REG.map((r) => ({ tok: r.tok, what: r.name, hex: r.hex, pen: r.pen, far: r.far })).concat([{ tok: '--pen-black', what: 'Edges', hex: 'outline', pen: 'black' }])
+      : SVGC.map((c) => ({ tok: c.tok, what: 'Stroke', hex: c.hex, pen: c.pen, far: c.far ? `ΔE ${c.de}` : '' }));
+    const pensBody = `
+      <p>${img ? `The picture's colours, each matched to the nearest pen in your box.` : `Each stroke colour in the file, matched to the nearest pen in your box.`} Tap a pen to change it.</p>
+      <div class="map">${rows.map((r) => { const p = pen(r.pen); const mm = img ? '' : fmtM(m.items.filter((it) => it.col && SVGC.find((c) => c.id === it.col).hex === r.hex).reduce((a, b) => a + b.len, 0)); return `<div class="mrow">${sw(r.tok, true)}<span class="what">${r.what}<small>${r.hex}</small></span><i class="fa-solid fa-arrow-right-long"></i><span class="penpick${r.far ? ' distant' : ''}">${sw(p.tok)}<span>${p.name} ${p.tip}</span></span><span class="m">${r.far ? `<i class="fa-solid fa-triangle-exclamation" style="color:var(--warning-ink)"></i>` : mm}</span></div>`; }).join('')}</div>
+      ${img ? '' : '<div class="note warn"><i class="fa-solid fa-triangle-exclamation"></i><span>No pen is close to teal (#2a9d8f). Green is the nearest. Add a teal pen to the box to draw it true.</span></div>'}
+      <div class="fieldrow"><span class="lab">Draw order, light to dark</span><div class="order">${m.used.map((p, i) => `${i ? '<i class="fa-solid fa-chevron-right"></i>' : ''}<span class="o">${sw(p.tok)}${p.name}</span>`).join('')}</div></div>`;
+    $('#pbody').innerHTML =
+      stepHtml('source', 1, 'File', img ? 'picture, 1600 × 1200' : `line SVG, ${m.sv.paths.length} paths`, 'done', '') +
+      stepHtml('lines', 2, img ? 'Lines' : 'Lines', img ? { hatch: 'hatch', cross: 'crosshatch', outline: 'outline' }[S.style] : 'skipped, kept as drawn', img ? (S.open === 'lines' ? 'now' : 'done') : 'skipped', img ? linesImg : linesSvg) +
+      stepHtml('pens', 3, 'Pens', `${m.used.length} pens, ${swaps} swaps`, S.open === 'pens' ? 'now' : 'done', pensBody) +
+      stepHtml('place', 4, 'Place on the sheet', 'A5, 8 mm margin', 'later', '<p>Fit to the sheet, rotate in 90° steps, set the corner with the pen.</p>') +
+      stepHtml('touch', 5, 'Touch off the first pen', m.used[0].name, 'later', '<p>Jog Z down until the pen just touches the paper.</p>');
+    $('#pfoot').innerHTML = `<div class="readout"><span><b>${fmtT(m.secs)}</b> drawing</span><span><b>${m.used.length}</b> pens</span><span><b>${swaps}</b> swaps</span><span><b>${fmtM(m.total)}</b> ink</span></div>
+      <div class="row"><button class="kb hv-spin" type="button"><i class="fa-regular fa-square"></i>Frame</button><button class="kb primary hv-draw" type="button" disabled style="opacity:.4"><i class="fa-solid fa-pen-nib"></i>Draw ${m.used.length} pens</button></div>`;
+  }
+
+  function renderSwap(m) {
+    const used = m.used, done = used.slice(0, SWAP_AT), next = used[SWAP_AT], prev = used[SWAP_AT - 1];
+    $('#phTitle').innerHTML = '<i class="fa-solid fa-pen-nib writing" style="color:var(--accent-ink)"></i>Drawing';
+    $('#phAside').textContent = `pen ${SWAP_AT} of ${used.length} done`;
+    const doneMm = done.reduce((a, p) => a + m.per[p.id].m, 0);
+    const bar = used.map((p, i) => `<i style="flex:${m.per[p.id].m.toFixed(0)};--c:var(${p.tok})"><b style="transform:scaleX(${i < SWAP_AT ? 1 : 0})"></b></i>`).join('');
+    $('#pbody').innerHTML = `
+      <div style="display:grid;gap:8px;margin-bottom:12px">
+        <div class="pbar" aria-label="Progress by pen">${bar}</div>
+        <div class="kv"><div><b>${Math.round(doneMm / m.total * 100)}%</b><span>of the ink</span></div><div><b>${fmtT(m.secs * (1 - doneMm / m.total))}</b><span>left</span></div><div><b>${fmtM(doneMm)}</b><span>drawn</span></div></div>
+      </div>
+      <div class="swap">
+        <h3><i class="fa-solid fa-arrows-rotate swapping"></i>Swap to ${next.name} ${next.tip}</h3>
+        <ol>
+          <li class="ok"><span>Pen lifted 10 mm and parked at the front<small>Heaters stay off. Nothing moves until you continue.</small></span></li>
+          <li class="cur"><span>Cap the ${prev.name} pen, take it out, put in ${next.name}<small>Push it down to the same collar mark.</small></span></li>
+          <li><span>Touch off ${next.name}<small>Jog down until it just touches the paper.</small>
+            <div class="zjog" style="margin-top:7px"><button class="kb sm icon hv-nudge" type="button" aria-label="Z up"><i class="fa-solid fa-arrow-up"></i></button><button class="kb sm icon hv-nudge" type="button" aria-label="Z down"><i class="fa-solid fa-arrow-down"></i></button><div class="choice"><button class="on" type="button">0.1</button><button type="button">0.02</button></div><span class="z">Z <b>3.40</b></span></div></span></li>
+        </ol>
+        <button class="kb primary hv-draw" type="button" style="justify-content:center;height:38px"><i class="fa-solid fa-pen-nib"></i>Set pen Z and draw ${next.name}</button>
+      </div>
+      <div class="seq" style="margin-top:12px">${used.map((p, i) => { const st = i < SWAP_AT ? 'done' : i === SWAP_AT ? 'now' : ''; return `<div class="srow ${st}"><span class="ic">${st === 'done' ? '<i class="fa-solid fa-circle-check"></i>' : st === 'now' ? '<i class="fa-solid fa-hand-pointer fa-beat-fade" style="--fa-animation-duration:1.6s"></i>' : '<i class="fa-regular fa-circle"></i>'}</span>${sw(p.tok)}<span>${p.name} ${p.tip}</span><span class="st">${st === 'done' ? fmtM(m.per[p.id].m) : st === 'now' ? 'mount' : fmtM(m.per[p.id].m)}</span></div>`; }).join('')}</div>`;
+    $('#pfoot').innerHTML = `<div class="readout"><span>X <b>105.0</b></span><span>Y <b>-6.0</b></span><span>Z <b>13.40</b></span><span>pen <b>${SWAP_AT + 1}/${used.length}</b></span></div>
+      <div class="row"><button class="kb hv-lift" type="button"><i class="fa-solid fa-forward"></i>Skip ${next.name}</button><button class="kb danger hv-shake" type="button"><i class="fa-solid fa-stop"></i>Stop</button></div>`;
+  }
+
+  function renderPens(m) {
+    $('#pens').innerHTML = PENS.map((p) => `<div class="prow${p.have ? '' : ' out'}"><i class="fa-solid fa-grip-vertical grip"></i>${sw(p.tok)}<span class="nm"><b>${p.name}</b><span>${p.make}, ${p.tip} mm</span></span><span class="life">${p.m.toFixed(0)} / 100 m</span><button class="tog" type="button" role="switch" aria-checked="${p.have}" aria-label="${p.name} in the box" data-have="${p.id}"><span class="swi"></span></button></div>`).join('');
+  }
+
+  /* ribbon bypass: an arc from File over the skipped Trace node into Match to pens */
+  function placeBypass() {
+    const rb = $('#ribbon'), a = $('#n1').getBoundingClientRect(), c = $('#n3').getBoundingClientRect(), o = rb.getBoundingClientRect();
+    const x1 = a.right - o.left - 14, x2 = c.left - o.left + 14, y = a.top - o.top, lift = 8;
+    const d = `M ${x1} ${y} C ${x1} ${y - lift - 4}, ${x2} ${y - lift - 4}, ${x2} ${y}`;
+    $('#bpBase').setAttribute('d', d); $('#bpFlow').setAttribute('d', d);
+  }
+
+  /* ---------- library ---------- */
+  function thumb(canvas, kind) {
+    const r = canvas.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
+    const W = Math.max(1, Math.round(r.width * dpr)), H = Math.max(1, Math.round(r.height * dpr));
+    canvas.width = W; canvas.height = H; const ctx = canvas.getContext('2d');
+    const f = fit(W, H, 8 * dpr);
+    if (kind === 'pcb') {
+      ctx.fillStyle = css('--plate'); ctx.fillRect(f.x, f.y, SHEET.w * f.s, SHEET.h * f.s);
+      ctx.strokeStyle = css('--copper-hi'); ctx.lineWidth = 3 * dpr; ctx.lineCap = 'round';
+      for (let i = 0; i < 6; i++) { const y = f.y + (20 + i * 20) * f.s; ctx.beginPath(); ctx.moveTo(f.x + 20 * f.s, y); ctx.lineTo(f.x + (80 + i * 12) * f.s, y); ctx.lineTo(f.x + (110 + i * 12) * f.s, y - 12 * f.s); ctx.stroke(); ctx.fillStyle = css('--copper-hi'); ctx.beginPath(); ctx.arc(f.x + 20 * f.s, y, 6 * dpr, 0, 7); ctx.fill(); }
+      return;
+    }
+    const keep = S.src; S.src = kind; sheetFrame(ctx, f); paintInk(ctx, f); S.src = keep;
+  }
+  function renderLib() {
+    const g = $('#libGrid');
+    const cards = [
+      { k: 'svg', n: 'spirograph.svg', tag: '<span class="tag lines">Drawn as is</span>', sub: 'Added just now', pens: ['blue', 'red', 'green', 'black'] },
+      { k: 'img', n: 'sunset.png', tag: '<span class="tag trace">Traced</span>', sub: 'Added just now', pens: ['yellow', 'orange', 'lightblue', 'green', 'blue', 'black'] },
+      { k: 'pcb', n: 'esp32-relay-v3', tag: '<span class="tag pcb">Board</span>', sub: 'Drawn 2 days ago', pens: ['black'] },
+      { k: 'pcb', n: 'led-driver', tag: '<span class="tag pcb">Board</span>', sub: 'Drawn last week', pens: ['black'] },
+    ];
+    g.querySelectorAll('.dcard').forEach((c) => c.remove());
+    cards.forEach((c, i) => {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'dcard' + (i === 1 ? ' sel' : '');
+      b.innerHTML = `<canvas></canvas><span class="dmeta"><span class="dname">${c.n}</span><span class="dsub">${c.tag}<span class="pdots">${c.pens.map((p) => `<i style="background:var(${pen(p).tok})"></i>`).join('')}</span>${c.sub}</span></span>`;
+      b.addEventListener('click', () => { if (c.k !== 'pcb') { S.src = c.k; S.screen = 'wb'; render(); } });
+      g.appendChild(b);
+    });
+    const fresh = [
+      { k: 'img', n: 'sunset.png', why: 'Picture, 1600 × 1200 pixels.', tag: '<span class="tag trace"><i class="fa-solid fa-wand-magic-sparkles"></i>Traced into lines</span>' },
+      { k: 'svg', n: 'spirograph.svg', why: '5 stroked paths, 2 small filled shapes.', tag: '<span class="tag lines"><i class="fa-solid fa-bezier-curve"></i>Drawn as is</span>' },
+      { k: 'img', n: 'logo.svg', why: 'An SVG, but only filled shapes, no lines.', tag: '<span class="tag trace"><i class="fa-solid fa-wand-magic-sparkles"></i>Traced into lines</span>' },
+    ];
+    $('#fresh').innerHTML = fresh.map((f) => `<div class="frow"><canvas data-k="${f.k}"></canvas><div style="min-width:0"><div class="fn">${f.n}</div><div class="why">${f.why}</div>${f.tag}</div></div>`).join('');
+    requestAnimationFrame(() => {
+      g.querySelectorAll('.dcard canvas').forEach((cv, i) => thumb(cv, cards[i].k));
+      $('#fresh').querySelectorAll('canvas').forEach((cv) => thumb(cv, cv.dataset.k));
+    });
+  }
+
+  /* ---------- events ---------- */
+  document.addEventListener('click', (e) => {
+    const t = e.target.closest('button'); if (!t) return;
+    if (t.dataset.screen) { S.screen = t.dataset.screen; S.isolate = null; render(); if (S.screen === 'import') renderLib(); }
+    else if (t.dataset.go) { S.screen = t.dataset.go; render(); if (S.screen === 'import') renderLib(); }
+    else if (t.dataset.src) { S.src = t.dataset.src; S.isolate = null; S.open = 'lines'; flashTrace(); render(); if (S.screen === 'import') renderLib(); }
+    else if (t.dataset.view) { S.view = t.dataset.view; render(); }
+    else if (t.dataset.iso) { S.isolate = S.isolate === t.dataset.iso ? null : t.dataset.iso; render(); }
+    else if (t.dataset.open) { if (t.dataset.open === 'source' || t.closest('.later')) return; S.open = t.dataset.open; render(); }
+    else if (t.dataset.style) { S.style = t.dataset.style; flashTrace(); render(); }
+    else if (t.dataset.fill) { S.fills = t.dataset.fill; render(); }
+    else if (t.dataset.have) { const p = pen(t.dataset.have); p.have = !p.have; cache = {}; render(); }
+    else if (t.id === 'gear') { $('#drawer').classList.add('open'); }
+    else if (t.id === 'drawerClose') { $('#drawer').classList.remove('open'); }
+    else if (t.classList.contains('tog') && t.getAttribute('role') === 'switch') { t.setAttribute('aria-checked', t.getAttribute('aria-checked') === 'true' ? 'false' : 'true'); }
+  });
+  document.addEventListener('input', (e) => {
+    if (e.target.id === 'detail') { S.detail = +e.target.value; e.target.previousElementSibling.querySelector('output').textContent = S.detail.toFixed(1) + ' mm'; schedule(); }
+    if (e.target.id === 'light') { S.light = +e.target.value; e.target.previousElementSibling.querySelector('output').textContent = S.light.toFixed(1) + ' mm'; schedule(); }
+  });
+  let tmr; function schedule() { clearTimeout(tmr); flashTrace(); tmr = setTimeout(() => { const a = document.activeElement && document.activeElement.id; render(); if (a) { const el = document.getElementById(a); el && el.focus(); } }, 120); }
+  function flashTrace() { if (S.src !== 'img') return; const n = $('#n2'); n.classList.add('busy'); clearTimeout(n._t); n._t = setTimeout(() => n.classList.remove('busy'), 600); }
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#drawer').classList.remove('open'); });
+
+  render();
+  if (document.fonts) document.fonts.ready.then(() => { draw(); placeBypass(); });
+})();
+</script>

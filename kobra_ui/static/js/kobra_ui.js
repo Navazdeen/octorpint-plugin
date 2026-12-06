@@ -42,6 +42,56 @@ $(function () {
     function layerHeight(n) { var m = /_(\d+(?:\.\d+)?)mm_/.exec(n || ""); return m ? m[1] : null; }
     function material(n) { var m = /_\d+(?:\.\d+)?mm_([A-Za-z0-9+-]+)_/.exec(n || ""); return m ? m[1] : null; }
 
+    // Other plugins' root-anchored :has() rules (":root:has(X)", "html:has(X)", ".pg-dark:has(X)") make the browser re-check
+    // styles across the whole page after every DOM change. Rewrite each one to depend on an attribute on <html> that is
+    // set while X exists: same styling, but a change inside the Kobra UI no longer restyles ~37k elements.
+    function flattenRootHas() {
+        var flags = [], root = document.documentElement;
+        function split(sel) {   // top-level commas only
+            var out = [], depth = 0, cur = "";
+            for (var i = 0; i < sel.length; i++) {
+                var c = sel.charAt(i);
+                if (c === "(") depth++; else if (c === ")") depth--;
+                if (c === "," && !depth) { out.push(cur.trim()); cur = ""; } else cur += c;
+            }
+            out.push(cur.trim()); return out;
+        }
+        function rewrite(part) {
+            var m = /^(:root|html|\.pg-dark|html\.pg-dark):has\(/.exec(part);
+            if (!m) return part;
+            var depth = 1, i = m[0].length;
+            for (; i < part.length && depth; i++) { if (part.charAt(i) === "(") depth++; else if (part.charAt(i) === ")") depth--; }
+            var inner = part.slice(m[0].length, i - 1), rest = part.slice(i);
+            if (rest.indexOf(":has(") >= 0) return part;
+            // only selectors whose match can change by class or by nodes coming and going (what the observer watches),
+            // and .pg-dark only while no element but the root carries it (PrettyGCode toggles it on <html> only, often
+            // after this runs: checking "the root has it now" lost that race and left all its rules on the slow path)
+            if (!/^[\w\s.#>+~*,-]+$/.test(inner.replace(/:not\(\.[\w-]+\)/g, ""))) return part;
+            if (m[1].indexOf(".pg-dark") >= 0 && Array.prototype.some.call(document.querySelectorAll(".pg-dark"), function (e) { return e !== root; })) return part;
+            try { document.querySelector(inner); } catch (e) { return part; }
+            var n = flags.indexOf(inner); if (n < 0) { flags.push(inner); n = flags.length - 1; }
+            return m[1] + "[data-kui-has-" + n + "]" + rest;
+        }
+        function walk(rules) {
+            Array.prototype.forEach.call(rules || [], function (r) {
+                if (r.cssRules && !r.selectorText) { walk(r.cssRules); return; }
+                if (!r.selectorText || r.selectorText.indexOf(":has(") < 0) return;
+                var next = split(r.selectorText).map(rewrite).join(", ");
+                if (next !== r.selectorText) r.selectorText = next;
+            });
+        }
+        Array.prototype.forEach.call(document.styleSheets, function (sh) { try { walk(sh.cssRules); } catch (e) { /* cross-origin sheet */ } });
+        if (!flags.length) return;
+        var queued = false;
+        function update() {
+            queued = false;
+            flags.forEach(function (sel, n) { var hit = document.querySelector(sel), on = !!hit && hit !== root; if (root.hasAttribute("data-kui-has-" + n) !== on) root.toggleAttribute("data-kui-has-" + n, on); });
+        }
+        update();
+        new MutationObserver(function () { if (!queued) { queued = true; requestAnimationFrame(update); } })
+            .observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
+    }
+
     function KobraUiViewModel(parameters) {
         var self = this;
         self.settings = parameters[0];
@@ -50,6 +100,18 @@ $(function () {
         self.prettyVM = parameters[3];
         self.gcodeVM = parameters[4];
         self.klipperVM = parameters[5];
+        // OctoPrint's printer state view model fetches GET /api/files/<origin>/<path> for the selected file and, on a 404,
+        // fetches again on every push (once a second). Klipper's virtual SD files (the plot files) have no entry there:
+        // answer "no metadata" for origin sdcard instead of asking, so the cache key is set and the loop never starts.
+        (function (ps) {
+            if (!ps || typeof ps._loadFileData !== "function" || ps._kuiPatched) return;
+            var load = ps._loadFileData;
+            ps._kuiPatched = true;
+            ps._loadFileData = function (origin, path) {
+                if (origin === "sdcard") { if (ps.filedata) ps.filedata(undefined); return $.Deferred().resolve().promise(); }
+                return load.apply(ps, arguments);
+            };
+        })(parameters[6]);
 
         /* ====================== OctoPrint state ====================== */
         self.flags = ko.observable({});
@@ -119,7 +181,7 @@ $(function () {
         self.layerCurrent = ko.pureComputed(function () {
             var live = self.flags().printing || self.flags().paused || self.flags().pausing || self.flags().resuming;
             if (!live) return 0;
-            if (self.layerTracking() && self.kLayerTotal() > 0) return self.kLayerCurrent();
+            if (self.layerTracking()) return self.kLayerTotal() > 0 ? self.kLayerCurrent() : 0;   // 0 until the slicer's first layer: START_PRINT's probing moves Z
             return self.layerFromZ();
         });
         self.layerEstimated = ko.pureComputed(function () { return self.layerCurrent() > 0 && !(self.layerTracking() && self.kLayerTotal() > 0); });
@@ -143,15 +205,26 @@ $(function () {
         self.homedZ = ko.pureComputed(function () { return (k("toolhead", "homed_axes", "") || "").indexOf("z") >= 0; });
         self.fanSpeed = ko.pureComputed(function () { return k("fan", "speed", 0) || 0; });
 
-        self.canJog = ko.pureComputed(function () { return self.isOperational() && !self.isPrinting(); });
-        self.canFilament = self.canJog;
-        self.canHeat = self.canJog;
-        self.canMachine = ko.pureComputed(function () { return self.isOperational() && !self.isPrinting() && !self.isPaused(); });
-        self.canStartAny = self.canMachine;
-        self.canStart = ko.pureComputed(function () { return self.canMachine() && !!self.filePath(); });
+        // Decision 5: a plot runs when Klipper prints (or holds paused) a file under plot/. OctoPrint doesn't see it (it runs
+        // from Klipper's virtual SD card), so everything that moves, homes or heats checks this too (spec §5.3).
+        self.plotRunning = ko.pureComputed(function () {
+            var st = k("print_stats", "state", ""), f = String(k("print_stats", "filename", "") || "");
+            return (st === "printing" || st === "paused") && f.indexOf("plot/") === 0;
+        });
+        self.canJog = ko.pureComputed(function () { return self.isOperational() && !self.isPrinting() && !self.plotRunning(); });
+        // spec §5.3: while the pen is mounted (plot_pen 1) nothing may home, heat or start a print; jogging stays (the
+        // workbench places the pen with it). The macros refuse too; this keeps the buttons from offering it.
+        self.PEN_WHY = "Pen mounted: take it off first";
+        self.penMounted = ko.pureComputed(function () { var v = k("save_variables", "variables", {}) || {}; return Number(v.plot_pen) === 1; });
+        self.canHeat = ko.pureComputed(function () { return self.canJog() && !self.penMounted(); });
+        self.canFilament = self.canHeat;
+        self.canMachine = ko.pureComputed(function () { return self.isOperational() && !self.isPrinting() && !self.isPaused() && !self.plotRunning(); });
+        self.canHomeHeat = ko.pureComputed(function () { return self.canMachine() && !self.penMounted(); });
+        self.canStartAny = self.canHomeHeat;
+        self.canStart = ko.pureComputed(function () { return self.canStartAny() && !!self.filePath(); });
 
         self.stateLabel = ko.pureComputed(function () {
-            if (!self.isConnected()) return "Printer offline";
+            if (!self.isConnected()) return self.kconnected() && self.klipperReady() ? "OctoPrint disconnected" : "Printer offline";
             var s = self.klipperState();
             return s === "ready" ? "Klipper ready" : "Klipper " + s;
         });
@@ -164,6 +237,18 @@ $(function () {
         /* ====================== formatting ========================== */
         self.shortName = shortName;
         self.pct = function (v, max) { return Math.max(0, Math.min(100, (v / max) * 100)).toFixed(1) + "%"; };
+        // progress bars fill by scaleX (GPU only): takes 0-100 or "37%"
+        self.barX = function (p) { return "scaleX(" + Math.max(0, Math.min(1, (parseFloat(p) || 0) / 100)) + ")"; };
+        // temperature bar: fill revealed by clip-path over a cold→hot gradient, state drives the animation
+        function heatBar(actual, target, max) {
+            return ko.pureComputed(function () {
+                var a = actual(), t = target(), f = Math.max(0, Math.min(1, a / max));
+                var state = t > 0 ? (Math.abs(a - t) <= 3 ? "holding" : (a < t ? "heating" : "cooling")) : (a > 40 ? "cooling" : "off");
+                return { state: state, clip: "inset(0 " + ((1 - f) * 100).toFixed(1) + "% 0 0 round 4px)", edge: (f * 100).toFixed(1) + "%" };
+            });
+        }
+        self.toolBar = heatBar(self.toolActual, self.toolTarget, 280);
+        self.bedBar = heatBar(self.bedActual, self.bedTarget, 120);
         self.fmtDur = function (s) {
             if (s === null || s === undefined || isNaN(s)) return "—";
             var m = Math.round(s / 60);
@@ -230,21 +315,40 @@ $(function () {
         }
         function setBusy(btn, on) { if (!btn) return; btn.classList.toggle("is-busy", on); if (on) btn.setAttribute("aria-busy", "true"); else btn.removeAttribute("aria-busy"); }
         function cleanError(e) { return String(e || "Klipper didn't say why.").split("\n")[0].replace(/^!!\s*/, "").slice(0, 200); }
-        self.gcode = function (cmd) {
-            var fb = feedbackFor(cmd), id = "r" + (++runSeq) + "-" + Date.now().toString(36);
-            var btn = document.activeElement && document.activeElement.closest ? document.activeElement.closest("#kui button") : null;
-            var run = runs[id] = { cmd: cmd, fb: fb, btn: btn, toast: fb.busy ? self.toast(fb.busy, "busy") : null };
+        // register a run so its pushed result turns into a toast and the clicked button's spinner stops
+        // el: the element that started it (its button gets the spinner); null for none; left out, the focused button
+        self.runFeedback = function (id, cmd, after, el) {
+            var fb = feedbackFor(cmd);
+            if (el === undefined) el = document.activeElement;
+            var btn = el && el.closest ? el.closest("#kui button") : null;
+            var run = runs[id] = { cmd: cmd, fb: fb, btn: btn, after: after, toast: fb.busy ? self.toast(fb.busy, "busy") : null };
             setBusy(btn, true);
+            return run;
+        };
+        // the plugin refused the run before sending it (bad parameter, unknown macro)
+        self.runAbort = function (id, title, detail) {
+            var run = runs[id]; if (!run) return;
+            delete runs[id]; setBusy(run.btn, false);
+            if (run.toast && !run.toast.leaving()) self.toastSet(run.toast, title, "bad", detail); else self.toast(title, "bad", detail);
+            if (run.after) run.after(false);
+        };
+        self.newRunId = function () { return "r" + (++runSeq) + "-" + Date.now().toString(36); };
+        // after(ok) runs once Klipper has answered (ok false: it refused the command); on the OctoPrint fallback right away,
+        // as after(true, {fallback: true}): sent, outcome unknown (callers that only look at ok treat it as done)
+        self.gcode = function (cmd, after, el) {
+            var id = self.newRunId(), run = self.runFeedback(id, cmd, after, el);
             OctoPrint.simpleApiCommand(PLUGIN, "run", { script: cmd, id: id }).fail(function () {
                 // no socket path (Klipper's API socket missing): send through OctoPrint, without a completion signal
-                delete runs[id]; setBusy(btn, false);
+                delete runs[id]; setBusy(run.btn, false);
                 OctoPrint.control.sendGcode(cmd);
                 if (run.toast) self.toastSet(run.toast, "Sent " + cmd.split(/\s/)[0], "info", "Watch the console for the result.");
+                if (after) after(true, { fallback: true });   // sent, but nobody knows whether Klipper took it
             });
         };
         function finishRun(r) {
             var run = runs[r.id]; if (!run) return;
             delete runs[r.id]; setBusy(run.btn, false);
+            if (run.after) run.after(!!r.ok);
             var live = run.toast && !run.toast.leaving();
             if (r.ok) {
                 if (run.fb.done) { if (live) self.toastSet(run.toast, run.fb.done, "good"); else if (!run.toast) self.toast(run.fb.done, "good"); }
@@ -281,10 +385,21 @@ $(function () {
             self.toast("Emergency stop sent", "bad", "Use Firmware restart to recover.");
         };
         self.firmwareRestart = function () {
-            self.confirm("Firmware restart?", "Restarts Klipper and the printer board. A running print is lost.", "Restart", true, function () { restartToast = self.toast("Restarting the firmware…", "busy"); OctoPrint.control.sendGcode("FIRMWARE_RESTART"); });
+            self.confirm("Firmware restart?", "Restarts Klipper and the printer board. A running print is lost.", "Restart", true, function () { restartToast = self.toast("Restarting the firmware…", "busy"); self.gcode("FIRMWARE_RESTART", null, null); });
         };
         self.hostRestart = function () {
-            self.confirm("Restart Klipper?", "Reloads printer.cfg and macros.cfg. A running print is lost.", "Restart", true, function () { restartToast = self.toast("Restarting Klipper…", "busy"); OctoPrint.control.sendGcode("RESTART"); });
+            self.confirm("Restart Klipper?", "Reloads printer.cfg and macros.cfg. A running print is lost.", "Restart", true, function () { restartToast = self.toast("Restarting Klipper…", "busy"); self.gcode("RESTART", null, null); });
+        };
+        // restarts go straight to Klipper's socket, so they also work while OctoPrint has lost its serial connection
+        self.canRestart = ko.pureComputed(function () { return self.kconnected(); });
+        // OctoPrint dropped its serial link but Klipper answers: reconnect with OctoPrint's saved port (AUTO finds Klipper's)
+        self.octoOffline = ko.pureComputed(function () { return !self.isConnected() && self.kconnected(); });
+        self.octoConnecting = ko.observable(false);
+        self.octoConnect = function () {
+            if (self.octoConnecting()) return;
+            self.octoConnecting(true);
+            OctoPrint.connection.connect().fail(function () { self.toast("Couldn't reconnect OctoPrint", "bad", "Try again, or use Connection in classic OctoPrint."); })
+                .always(function () { setTimeout(function () { self.octoConnecting(false); }, 3000); });
         };
         self.confirmGcode = function (title, text, button, cmd) { self.confirm(title, text, button, false, function () { self.gcode(cmd); }); };
         self.meshCalibrate = function () {
@@ -304,19 +419,29 @@ $(function () {
         self.pauseLayerInput = ko.observable("");
         self.pauseMacro = ko.observable(store("pauseMacro") || "PAUSE");
         self.pauseMacro.subscribe(function (v) { store("pauseMacro", v); });
+        // what was last asked of Klipper and not yet answered: Klipper runs one command at a time, so a request made during
+        // START_PRINT (heating, probing) waits minutes; the card shows it as waiting instead of "No pause armed"
+        self.armPending = ko.observable(null);
+        var armSeq = 0;
+        function armSend(cmd, want) {
+            var seq = ++armSeq;
+            self.armPending(want);
+            self.gcode(cmd, function () { if (seq === armSeq) self.armPending(null); });
+        }
+        function kindOf(macro) { return macro === "M600" ? "Filament change" : "Pause"; }
         self.setPauseAtLayer = function () {
             var n = parseInt(self.pauseLayerInput(), 10);
             if (!(n > 0)) { self.toast("Type a layer number first.", "bad"); return; }
-            self.gcode("SET_PAUSE_AT_LAYER LAYER=" + n + " MACRO=" + self.pauseMacro());
+            armSend("SET_PAUSE_AT_LAYER LAYER=" + n + " MACRO=" + self.pauseMacro(), { kind: kindOf(self.pauseMacro()), layer: n });
         };
         self.pauseLayerKey = function (d, e) { if (e.key === "Enter") { self.setPauseAtLayer(); return false; } return true; };
-        self.setPauseNextLayer = function () { self.gcode("SET_PAUSE_NEXT_LAYER MACRO=" + self.pauseMacro()); };
-        self.clearPauseLayer = function () { self.gcode("SET_PAUSE_AT_LAYER ENABLE=0\nSET_PAUSE_NEXT_LAYER ENABLE=0"); };
+        self.setPauseNextLayer = function () { armSend("SET_PAUSE_NEXT_LAYER MACRO=" + self.pauseMacro(), { kind: kindOf(self.pauseMacro()), next: true }); };
+        self.clearPauseLayer = function () { armSend("SET_PAUSE_AT_LAYER ENABLE=0\nSET_PAUSE_NEXT_LAYER ENABLE=0", { clear: true }); };
         self.pauseAtLayerClick = function (layer) {
             if (!self.layerTracking()) { self.toast("This file was sliced without layer tracking. Re-slice it in Orca to pause at a layer.", "bad"); return; }
             if (!self.isOperational() || layer <= self.layerCurrent()) return;
             self.pauseLayerInput(String(layer));
-            self.gcode("SET_PAUSE_AT_LAYER LAYER=" + layer + " MACRO=" + self.pauseMacro());
+            armSend("SET_PAUSE_AT_LAYER LAYER=" + layer + " MACRO=" + self.pauseMacro(), { kind: kindOf(self.pauseMacro()), layer: layer });
         };
         self.armed = ko.pureComputed(function () {
             var at = k("gcode_macro SET_PRINT_STATS_INFO", "pause_at_layer", {}) || {};
@@ -326,6 +451,9 @@ $(function () {
             return null;
         });
         self.armedText = ko.pureComputed(function () {
+            var w = self.armPending();
+            if (w) return w.clear ? "Clearing the armed pause, waiting for Klipper…"
+                : esc(w.kind) + (w.next ? " at the next layer" : " at layer " + bnum(w.layer)) + ", waiting for Klipper…";
             var a = self.armed();
             if (!a) return "";
             if (a.next) return esc(a.kind) + " at the next layer";
@@ -359,11 +487,13 @@ $(function () {
             return bits;
         };
         self.layerCells = ko.pureComputed(function () {
-            var tot = self.layerTotal(), cur = self.layerCurrent(), a = self.armed(), out = [];
+            var tot = self.layerTotal(), cur = self.layerCurrent(), a = self.armed(), w = self.armPending(), out = [];
+            if (w && w.layer) a = { kind: w.kind, layer: w.layer, pending: true };   // the request shows on the track at once
+            else if (w && w.clear) a = null;
             var past = {}; self.pauseHistory().forEach(function (h) { past[h.layer] = h.kind; });
             for (var i = 1; i <= tot; i++) {
                 var cls = i < cur ? "done" : (i === cur ? "now" : "");
-                if (a && a.layer === i && i >= cur) cls = a.kind === "Pause" ? "pause" : "m600";
+                if (a && a.layer === i && i >= cur) cls = (a.kind === "Pause" ? "pause" : "m600") + (a.pending ? " pending" : "");
                 if (past[i]) cls += " was-" + past[i];
                 out.push({ layer: i, cls: cls, title: "Layer " + i + ", " + self.layerInfo(i).join(", ") });
             }
@@ -376,13 +506,29 @@ $(function () {
         // leave, in one rAF loop, so re-entering mid-way continues from where the bars are instead of snapping.
         var trackFrame = null, trackX = 0, trackHover = false, trackRect = null, barLefts = null, barW = 0, lastHot = -1;
         var amp = 0, ampT = 0, lastTs = 0, reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        // the bars are equal flex items, so their unmagnified layout follows from the track width and the gap; reading
+        // each bar's rect instead picked up the magnifier's own transforms mid-ease (the lens drifted up to 13 layers)
         function measureTrack(el) {
             trackRect = el.getBoundingClientRect();
-            barLefts = Array.prototype.map.call(el.children, function (b) { return b.getBoundingClientRect().left - trackRect.left; });
-            barW = el.children.length ? el.children[0].getBoundingClientRect().width : 0;
+            var n = el.children.length, gap = parseFloat(getComputedStyle(el).columnGap) || 0;
+            barW = n ? Math.max(0, (trackRect.width - gap * (n - 1)) / n) : 0;
+            barLefts = [];
+            for (var i = 0; i < n; i++) barLefts.push(i * (barW + gap));
         }
         function kick() { if (!trackFrame) { lastTs = 0; trackFrame = requestAnimationFrame(magnify); } }
+        var mag = null, magLT = [];
+        if (window.PerformanceObserver) try { new PerformanceObserver(function (l) { if (mag) l.getEntries().forEach(function (e) { magLT.push(Math.round(e.duration)); }); }).observe({ entryTypes: ["longtask"] }); } catch (e) { /* not supported */ }
         function magnify(ts) {
+            var t0 = performance.now();
+            try { magnifyFrame(ts); } finally {
+                if (mag && trackHover) {
+                    var ex = performance.now() - t0; mag.n++; mag.ex += ex; mag.exMax = Math.max(mag.exMax, ex);
+                    if (mag.last) { var gap = ts - mag.last; mag.gap += gap; mag.gapMax = Math.max(mag.gapMax, gap); if (gap > 34) mag.slow++; }
+                    mag.last = ts;
+                }
+            }
+        }
+        function magnifyFrame(ts) {
             trackFrame = null;
             var el = document.getElementById("kui-layers"), tip = document.getElementById("kui-laytip");
             if (!el || !el.children.length) { amp = 0; return; }
@@ -433,7 +579,8 @@ $(function () {
         $(window).on("resize", function () { trackRect = null; barLefts = null; });
         document.addEventListener("scroll", function () { trackRect = null; }, true);
         self.trackMove = function (d, e) {
-            if (!trackHover) { trackHover = true; trackRect = null; }
+            if (!trackHover) { trackHover = true; trackRect = null; barLefts = null; mag = { n: 0, ex: 0, exMax: 0, gap: 0, gapMax: 0, slow: 0, last: 0, t: performance.now(), moves: 0 }; magLT = []; }
+            if (mag) mag.moves++;
             ampT = 1;
             trackX = (e.originalEvent || e).clientX;
             kick();
@@ -443,6 +590,12 @@ $(function () {
         // hit test can land on the neighbour at a boundary)
         self.trackClick = function (layer) { self.pauseAtLayerClick(trackHover && lastHot >= 0 ? lastHot + 1 : layer); };
         self.trackLeave = function () {
+            if (mag && mag.n > 5) {
+                var bars = document.getElementById("kui-layers");
+                self.diag("mag", { frames: mag.n, moves: mag.moves, ms: Math.round(performance.now() - mag.t), execAvg: +(mag.ex / mag.n).toFixed(2), execMax: +mag.exMax.toFixed(1),
+                                   gapAvg: +(mag.gap / Math.max(1, mag.n - 1)).toFixed(1), gapMax: Math.round(mag.gapMax), slowFrames: mag.slow, longTasks: magLT.slice(0, 10), bars: bars ? bars.children.length : 0 });
+            }
+            mag = null;
             trackHover = false; ampT = 0;
             var el = document.getElementById("kui-layers"), tip = document.getElementById("kui-laytip");
             if (tip) tip.classList.remove("show");
@@ -458,36 +611,20 @@ $(function () {
             return [1, Math.round(t / 4), Math.round(t / 2), Math.round(3 * t / 4), t];
         });
 
-        /* ====================== objects (exclude_object) ============= */
-        self.objects = ko.pureComputed(function () {
-            var eo = self.kstat().exclude_object || {}, skipped = eo.excluded_objects || [], cur = eo.current_object;
-            return (eo.objects || []).map(function (o) {
-                var poly = (o.polygon || []).map(function (p) { return p[0].toFixed(1) + "," + (220 - p[1]).toFixed(1); }).join(" ");
-                return { name: o.name, label: shortName(o.name.replace(/_id_\d+_copy_\d+$/, "").replace(/\.stl$/i, "").replace(/_/g, " ")),
-                         skipped: skipped.indexOf(o.name) >= 0, current: o.name === cur, points: poly };
-            });
-        });
-        self.objectsActive = ko.pureComputed(function () { return self.objects().filter(function (o) { return !o.skipped; }).length; });
-        self.skipObject = function (o) {
-            self.openMenu(null);
-            if (!(self.isPrinting() || self.isPaused())) return;
-            if (self.objectsActive() <= 1 && !o.skipped) {
-                self.inform("This is the only object left", "Skipping it would leave nothing to print. To stop this print, use Cancel print instead.");
-                return;
-            }
-            self.confirm("Skip " + o.label + "?", "Klipper stops printing this object for the rest of the job. The other objects carry on. This can't be undone.", "Skip object", true, function () {
-                self.gcode("EXCLUDE_OBJECT NAME=" + o.name);
-            });
-        };
+        // objects (exclude_object): the dropdown, click-to-cancel in the 2D/3D views (kobra_objects.js, installed at the end)
 
         /* ====================== printer view text =================== */
         self.printerFinding = ko.pureComputed(function () {
             if (!self.isConnected()) return "Not connected to the printer. Check that Klipper is running.";
             if (!self.klipperReady()) return "Klipper is " + esc(self.klipperState()) + ". " + esc(k("webhooks", "state_message", ""));
+            if (self.plotRunning() && self.plotRunText) return self.plotRunText();
             var name = "<b>" + esc(shortName(self.fileName())) + "</b>";
             var layer = self.layerTotal() > 0 ? ", layer " + bnum(self.layerCurrent()) + " of " + num(self.layerTotal()) : "";
+            // the hero's status pill carries the layer: the line keeps to the file and the finish time
+            if (self.hero && self.hero()) return (self.isPaused() ? "Paused " + name : "Printing " + name + ", finishes at " + bnum(self.heroFinish())) + ".";
             if (self.isPaused()) return "Paused " + name + layer + ".";
             if (self.isPrinting()) return "Printing " + name + layer + ", done at " + bnum(self.finishClock());
+            if (self.penMounted()) return "Idle. " + self.PEN_WHY + ": homing, heating and printing are blocked until you take it off in the Plot tab.";
             return "Idle. Nozzle " + bnum(Math.round(self.toolActual())) + "&nbsp;°C, bed " + bnum(Math.round(self.bedActual())) + "&nbsp;°C.";
         });
         self.jobFile = ko.pureComputed(function () {
@@ -515,13 +652,14 @@ $(function () {
         self.confirmVisible = ko.observable(false);
         self.confirmTitle = ko.observable(""); self.confirmText = ko.observable(""); self.confirmButton = ko.observable("OK");
         self.confirmDanger = ko.observable(false);
-        var confirmAction = null;
-        self.confirm = function (title, text, button, danger, action) {
+        var confirmAction = null, confirmBack = null;
+        // onNo (optional): runs when the dialog is dismissed with Back
+        self.confirm = function (title, text, button, danger, action, onNo) {
             self.confirmTitle(title); self.confirmText(text); self.confirmButton(button); self.confirmDanger(!!danger);
-            confirmAction = action; self.confirmVisible(true);
+            confirmAction = action; confirmBack = onNo || null; self.confirmVisible(true);
         };
-        self.confirmYes = function () { self.confirmVisible(false); var a = confirmAction; confirmAction = null; if (a) a(); };
-        self.confirmNo = function () { self.confirmVisible(false); confirmAction = null; };
+        self.confirmYes = function () { self.confirmVisible(false); var a = confirmAction; confirmAction = null; confirmBack = null; if (a) a(); };
+        self.confirmNo = function () { self.confirmVisible(false); var n = confirmBack; confirmAction = null; confirmBack = null; if (n) n(); };
         // a message with one OK button (no action to confirm)
         self.confirmInfo = ko.observable(false);
         self.inform = function (title, text) { self.confirm(title, text, "", false, null); self.confirmInfo(true); };
@@ -598,10 +736,11 @@ $(function () {
         function armToast(t) {
             clearTimeout(t.timer);
             if (t.kind() === "busy" || t.hold) return;
-            t.timer = setTimeout(function () { self.toastClose(t); }, t.kind() === "bad" ? 9000 : 4500);
+            t.timer = setTimeout(function () { self.toastClose(t); }, t.action ? 6000 : (t.kind() === "bad" ? 9000 : 4500));
         }
-        self.toast = function (text, kind, detail) {
-            var t = { id: ++toastSeq, text: ko.observable(text), detail: ko.observable(detail || ""), kind: ko.observable(kind || "info"), leaving: ko.observable(false), timer: null, hold: false };
+        // action: optional { label, fn } button on the toast (Undo)
+        self.toast = function (text, kind, detail, action) {
+            var t = { id: ++toastSeq, text: ko.observable(text), detail: ko.observable(detail || ""), kind: ko.observable(kind || "info"), leaving: ko.observable(false), timer: null, hold: false, action: action || null };
             self.toasts.push(t);
             var live = self.toasts().filter(function (x) { return !x.leaving(); });
             if (live.length > 4) self.toastClose(live[0]);
@@ -609,6 +748,7 @@ $(function () {
             return t;
         };
         self.toastSet = function (t, text, kind, detail) { t.text(text); t.kind(kind || "info"); t.detail(detail || ""); armToast(t); };
+        self.toastAct = function (t) { var a = t.action; self.toastClose(t); if (a && a.fn) a.fn(); };
         self.toastClose = function (t) {
             if (t.leaving()) return;
             t.leaving(true); clearTimeout(t.timer);
@@ -616,7 +756,7 @@ $(function () {
         };
         self.toastHold = function (t) { t.hold = true; clearTimeout(t.timer); };
         self.toastRelease = function (t) { t.hold = false; armToast(t); };
-        self.toastIcon = function (t) { return { good: "fa-circle-check", bad: "fa-circle-exclamation" }[t.kind()] || "fa-circle-info"; };
+        self.toastIcon = function (t) { return { good: "fa-circle-check im-pop", bad: "fa-circle-exclamation" }[t.kind()] || "fa-circle-info"; };
         self.toastText = ko.pureComputed(function () { var l = self.toasts(); return l.length ? l[l.length - 1].text() : ""; });
         // losing the OctoPrint server (restart, Wi-Fi) is worth saying out loud
         var serverToast = null;
@@ -647,29 +787,41 @@ $(function () {
             if (self.settings && self.settings.show) self.settings.show(); else $("#navbar_show_settings").trigger("click");
         };
         self.logout = function () { self.openMenu(null); if (self.loginState && self.loginState.logout) self.loginState.logout(); };
+        // the viewport meta (device-width layout on phones) is there while the Kobra UI is on, never in OctoPrint's classic UI
+        function syncViewport() {
+            var on = $("html").hasClass("kui-on"), m = document.getElementById("kui-viewport");
+            if (on && !m) {
+                m = document.createElement("meta"); m.id = "kui-viewport"; m.name = "viewport"; m.content = "width=device-width, initial-scale=1";
+                document.head.appendChild(m);
+            } else if (!on && m) m.parentNode.removeChild(m);
+        }
         self.classicUi = function () {
             self.openMenu(null);
             store("classic", "1");
-            $("html").removeClass("kui-on");
+            $("html").removeClass("kui-on"); syncViewport();
             $("#kui-back").show();
         };
 
         /* ====================== routing ============================= */
         self.route = ko.observable("printer");
         // OctoPrint owns location.hash for its tabs, so the app routes on ?kui=<view>[&cfg=<file>]
-        var ROUTES = ["printer", "files", "mesh", "klipper", "editor"];
+        // (the Plot tab adds &design=<id>&rev=<n> for the workbench, kobra_plot.js)
+        var ROUTES = ["printer", "macros", "tune", "plot", "insight", "files", "mesh", "klipper", "editor"];
         function readUrl() {
             var q = new URLSearchParams(window.location.search);
             var r = q.get("kui");
-            return { route: ROUTES.indexOf(r) >= 0 ? r : "printer", cfg: q.get("cfg") || "printer.cfg" };
+            return { route: ROUTES.indexOf(r) >= 0 ? r : "printer", cfg: q.get("cfg") || "printer.cfg", q: q };
         }
         function urlFor(route, cfg) { return "?kui=" + route + (route === "editor" ? "&cfg=" + encodeURIComponent(cfg) : ""); }
+        function plotUrl(u) { if (self.plotApplyUrl) self.plotApplyUrl(u.route === "plot" ? u.q : new URLSearchParams()); }
         self.go = function (route, cfg, replace) {
             var cur = { route: self.route(), cfg: self.edName() };
-            if (route === cur.route && (route !== "editor" || cfg === cur.cfg)) return;
+            var plotSub = route === "plot" && self.plotSub && self.plotSub().design;   // the rail's Plot link leaves the workbench for the Library
+            if (route === cur.route && !plotSub && (route !== "editor" || cfg === cur.cfg)) return;
             if (cur.route === "editor" && !self.leaveEditorOk(function () { self.go(route, cfg, replace); })) return;
             if (route === "editor") self.loadEditor(cfg);
             history[replace ? "replaceState" : "pushState"]({ kui: route, cfg: cfg }, "", urlFor(route, cfg));
+            plotUrl({ route: route, q: new URLSearchParams() });
             self.route(route);
         };
         self.nav = function (d, e) {
@@ -678,6 +830,32 @@ $(function () {
             self.go(q.get("kui") || "printer", q.get("cfg") || "printer.cfg");
             return false;
         };
+        // phones: the bottom bar holds Printer, Macros, Files, Insight and More; More opens a sheet with the other pages
+        var MORE = ["tune", "plot", "mesh", "klipper", "editor"];
+        self.moreOpen = ko.observable(false);
+        self.moreRoute = ko.pureComputed(function () { return MORE.indexOf(self.route()) >= 0; });
+        self.toggleMore = function () { if (self.moreOpen()) self.closeMore(); else { self.moreOpen(true); setTimeout(function () { $("#kui-more a").first().trigger("focus"); }, 0); } };
+        self.closeMore = function () { if (!self.moreOpen()) return; self.moreOpen(false); $("#kui-more-btn").trigger("focus"); };
+        self.navMore = function (d, e) { self.moreOpen(false); return self.nav(d, e); };
+        self.settingsMore = function () { self.moreOpen(false); self.openSettings(); };
+        self.moreKey = function (d, e) {
+            if (e.key === "Escape") { self.closeMore(); return false; }
+            if (e.key === "Tab") {   // focus stays in the sheet while it is open
+                var f = $("#kui-more a"), first = f[0], last = f[f.length - 1];
+                if (e.shiftKey && document.activeElement === first) { last.focus(); return false; }
+                if (!e.shiftKey && document.activeElement === last) { first.focus(); return false; }
+            }
+            return true;
+        };
+        self.route.subscribe(function () { self.moreOpen(false); });
+        // tabs (Live view, Mesh view, Insight): arrow keys, Home and End move between the enabled tabs and select them
+        $(document).on("keydown", "#kui [role='tablist'] [role='tab']", function (e) {
+            var tabs = $(this).closest("[role='tablist']").find("[role='tab']:not([disabled])"), i = tabs.index(this), n = tabs.length;
+            var to = { ArrowRight: i + 1, ArrowDown: i + 1, ArrowLeft: i - 1, ArrowUp: i - 1, Home: 0, End: n - 1 }[e.key];
+            if (to === undefined || !n) return;
+            e.preventDefault();
+            var t = tabs[(to + n) % n]; t.focus(); t.click();
+        });
         $(window).on("popstate", function () {
             var u = readUrl();
             if (self.route() === "editor" && self.edDirty() && !(u.route === "editor" && u.cfg === self.edName())) {
@@ -686,11 +864,13 @@ $(function () {
                 return;
             }
             if (u.route === "editor" && (u.cfg !== self.edName() || !self.edLoaded())) self.loadEditor(u.cfg);
+            plotUrl(u);
             self.route(u.route);
         });
         function applyUrl() {
             var u = readUrl();
             if (u.route === "editor") self.loadEditor(u.cfg);
+            plotUrl(u);
             self.route(u.route);
         }
         self.route.subscribe(function (r) {
@@ -700,7 +880,9 @@ $(function () {
             self.showTop(false);
             if (r === "mesh") setTimeout(function () { self.drawMesh3d(true); }, 50);
             if (r === "klipper" || r === "editor") self.refreshExtras();
-            document.title = { printer: "Kobra 2 Neo", files: "Files", mesh: "Bed mesh", klipper: "Klipper", editor: self.edName() }[r] + " · OctoPrint";
+            if (r === "plot" && self.plotEnter) self.plotEnter();
+            if (r === "insight" && self.insightEnter) self.insightEnter();
+            document.title = { printer: "Kobra 2 Neo", macros: "Macros", tune: "Tune", plot: "Plot", insight: "Insight", files: "Files", mesh: "Bed mesh", klipper: "Klipper", editor: self.edName() }[r] + " · OctoPrint";
         });
 
         /* ====================== files =============================== */
@@ -733,6 +915,9 @@ $(function () {
         }
         self.loadFiles = function () {
             return OctoPrint.files.list(true).done(function (r) {
+                // OctoPrint 2.0 groups the list by storage ({ local: { files, usage: { free, total } }, printer, ... });
+                // before 2.0 it was flat ({ files, free, total })
+                if (!r.files && r.local) r = { files: r.local.files, free: (r.local.usage || {}).free, total: (r.local.usage || {}).total };
                 var out = [];
                 (function walk(items) {
                     (items || []).forEach(function (f) {
@@ -751,7 +936,11 @@ $(function () {
         self.onEventFileRemoved = function () { self.loadFiles(); };
 
         self.recentFiles = ko.pureComputed(function () {
-            return self.allFiles().slice().sort(function (a, b) { return b.date - a.date; }).slice(0, 4);
+            // the loaded file always leads, so a file previewed from the Files tab can be deselected from here
+            var p = self.filePath(), list = self.allFiles().slice().sort(function (a, b) { return b.date - a.date; });
+            var loaded = p ? list.filter(function (f) { return f.path === p; })[0] : null;
+            if (loaded) list = [loaded].concat(list.filter(function (f) { return f !== loaded; }));
+            return list.slice(0, 4);
         });
         var FORTNIGHT = 14 * 24 * 3600;
         self.recentCount = ko.pureComputed(function () { var t = self.now() / 1000; return self.allFiles().filter(function (f) { return f.last && t - f.last.date < FORTNIGHT; }).length; });
@@ -813,6 +1002,7 @@ $(function () {
         };
         self.printFile = function (f) {
             self.openMenu(null);
+            if (self.penMounted() && self.canMachine()) { self.toast(self.PEN_WHY + ".", "bad", "Printing homes and heats. Take the pen off in the Plot tab (step 3), then print."); return; }
             if (!self.canStartAny()) { self.toast("The printer is busy. Wait for the current print to finish.", "bad"); return; }
             self.confirm("Print " + f.short + "?", "Selects the file and starts the print right away" + (f.printTime ? " (about " + self.fmtDur(f.printTime) + ")" : "") + ". Make sure the bed is clear.", "Start print", false, function () {
                 OctoPrint.files.select(f.origin, f.path, true).fail(function (x) { self.toast("Couldn't start the print: " + (x.responseJSON && x.responseJSON.error || x.statusText), "bad"); });
@@ -821,7 +1011,7 @@ $(function () {
         self.previewFile = function (f) {
             self.openMenu(null);
             if (!f || f.type === "folder") return;
-            if (!self.canStartAny()) { self.toast("A print is running. Files can be previewed once it has finished.", "bad"); return; }
+            if (!self.canMachine()) { self.toast("A print is running. Files can be previewed once it has finished.", "bad"); return; }
             OctoPrint.files.select(f.origin, f.path, false).done(function () {
                 self.go("printer");
                 if (self.viewMode() === "webcam") self.setViewMode("3d"); else self.syncViewer();
@@ -829,6 +1019,18 @@ $(function () {
                 setTimeout(function () { var m = document.getElementById("kui-main"); if (m) m.scrollTo({ top: 0 }); }, 50);
             }).fail(function (x) { self.toast("Couldn't load the file: " + (x.responseJSON && x.responseJSON.error || x.statusText), "bad"); });
         };
+        // the file OctoPrint has selected (loaded in the preview); clicking it again unloads it
+        self.isLoaded = function (f) { return !!f && f.type !== "folder" && !!self.filePath() && self.filePath() === f.path; };
+        self.canUnload = ko.pureComputed(function () { return !!self.filePath() && !self.isPrinting() && !self.isPaused(); });
+        self.unloadFile = function () {
+            self.openMenu(null);
+            if (!self.canUnload()) { if (self.filePath()) self.toast("The file can't be deselected while it's printing.", "bad"); return; }
+            var name = shortName(self.fileName());
+            OctoPrint.files.issueEntryCommand(self.fileOrigin() || "local", self.filePath(), "unselect").done(function () {
+                self.toast("Deselected " + name + ".", "good");
+            }).fail(function (x) { self.toast("Couldn't deselect the file: " + (x.responseJSON && x.responseJSON.error || x.statusText), "bad"); });
+        };
+        self.togglePreview = function (f) { if (self.isLoaded(f)) self.unloadFile(); else self.previewFile(f); };
         function folderOf(p) { return p.indexOf("/") >= 0 ? p.slice(0, p.lastIndexOf("/")) : ""; }
         self.renameFile = function (f) {
             self.openMenu(null);
@@ -1154,7 +1356,8 @@ $(function () {
             { title: "Anywhere", keys: [
                 { k: ["`"], d: "Open or close the console" }, { k: ["?"], d: "Show these shortcuts" },
                 { k: ["1"], d: "Printer" }, { k: ["2"], d: "Files" }, { k: ["3"], d: "Mesh" }, { k: ["4"], d: "Klipper" },
-                { k: ["/"], d: "Search files" }, { k: ["Esc"], d: "Close a dialog, menu or the console" },
+                { k: ["Ctrl", "K"], d: "Search and run anything" }, { k: ["/"], d: "Search and run anything" },
+                { k: ["Esc"], d: "Close a dialog, menu or the console" },
                 { k: ["Ctrl", "Shift", "E"], d: "Emergency stop" } ] },
             { title: "Printing", keys: [
                 { k: ["Shift", "P"], d: "Pause or resume" }, { k: ["Shift", "M"], d: "Change filament now (M600)" },
@@ -1171,16 +1374,23 @@ $(function () {
                 { k: ["Enter"], d: "Preview the selected file" }, { k: ["Ctrl", "A"], d: "Select all (in Select mode)" },
                 { k: ["Delete"], d: "Delete the selected files…" } ] }
         ];
-        function anyDialog() { return self.confirmVisible() || self.promptVisible() || self.diffVisible() || self.offsetVisible() || self.keysVisible() || self.popupVisible(); }
+        function anyDialog() { return self.confirmVisible() || self.promptVisible() || self.diffVisible() || self.offsetVisible() || self.keysVisible() || self.popupVisible() || !!(self.plotResVisible && self.plotResVisible()); }
         $(document).on("keydown.kui", function (ev) {
             if (!$("html").hasClass("kui-on") || $(".modal.in:visible").length) return;
             var e = ev.originalEvent || ev, key = e.key, tag = (e.target.tagName || "").toLowerCase();
             var typing = tag === "input" || tag === "textarea" || tag === "select" || e.target.isContentEditable;
+            if (self.paletteOpen && self.paletteOpen()) {
+                // the palette owns the keyboard while it is open
+                if (key === "Escape") { self.closePalette(); return false; }
+                if ((e.ctrlKey || e.metaKey) && key.toLowerCase() === "k") { self.openPalette(); return false; }
+                return true;
+            }
             if (key === "Escape") {
                 if (self.keysVisible()) { self.keysVisible(false); return false; }
                 return self.onKeyDown(null, e);
             }
             if ((e.ctrlKey || e.metaKey) && e.shiftKey && key.toLowerCase() === "e") { self.emergencyStop(); return false; }
+            if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && key.toLowerCase() === "k" && self.openPalette) { self.openPalette(); return false; }
             if (self.route() === "editor" && (e.ctrlKey || e.metaKey) && e.shiftKey && key.toLowerCase() === "s") { self.saveConfig(true); return false; }
             if (typing || e.ctrlKey && key.toLowerCase() !== "a" || e.metaKey || e.altKey) {
                 if (key === "`" && e.target.id === "kui-cmd" && !self.cmdText()) { self.dockOpen(false); $(e.target).trigger("blur"); return false; }
@@ -1195,13 +1405,13 @@ $(function () {
                 case "2": self.go("files"); return false;
                 case "3": self.go("mesh"); return false;
                 case "4": self.go("klipper"); return false;
-                case "/": self.go("files"); setTimeout(function () { $("#kui .search input").trigger("focus"); }, 30); return false;
+                case "/": if (self.openPalette) { self.openPalette(); return false; } return true;
                 case "v": var modes = ["webcam", "3d", "2d"]; self.setViewMode(modes[(modes.indexOf(self.viewMode()) + 1) % 3]); return false;
-                case "S-p": if (self.isPaused()) self.resumePrint(); else if (self.isPrinting()) self.pausePrint(); return false;
-                case "S-m": if (self.isPrinting()) self.gcode("M600"); return false;
+                case "S-p": if (self.plotRunning()) { if (self.plotPauseClick) self.plotPauseClick(); } else if (self.isPaused()) self.resumePrint(); else if (self.isPrinting()) self.pausePrint(); return false;
+                case "S-m": if (self.isPrinting() && !self.plotRunning()) self.gcode("M600"); return false;
                 case "S-n": if (self.isOperational()) self.setPauseNextLayer(); return false;
-                case "S-c": if (self.isPrinting() || self.isPaused()) self.cancelPrint(); return false;
-                case "S-h": if (self.canMachine()) self.gcode("G28"); return false;
+                case "S-c": if (self.plotRunning()) { if (self.plotStopClick) self.plotStopClick(); } else if (self.isPrinting() || self.isPaused()) self.cancelPrint(); return false;
+                case "S-h": if (self.canHomeHeat()) self.gcode("G28"); return false;
                 case "S-l": if (self.canFilament()) self.gcode("LOAD_FILAMENT"); return false;
                 case "S-u": if (self.canFilament()) self.gcode("UNLOAD_FILAMENT"); return false;
                 case "S-o": if (self.isOperational()) self.offsetVisible(true); return false;
@@ -1218,6 +1428,8 @@ $(function () {
                 if (self.promptVisible()) { self.promptNo(); return false; }
                 if (self.diffVisible()) { self.diffVisible(false); return false; }
                 if (self.offsetVisible()) { self.offsetVisible(false); return false; }
+                if (self.plotUp && self.plotUp()) { self.plotUpCancel(); return false; }
+                if (self.plotDrawerOpen && self.plotDrawerOpen()) { self.plotDrawerOpen(false); return false; }
                 if (self.openMenu()) { self.openMenu(null); return false; }
             }
             if (e.key === "Escape" && self.dockOpen()) { self.dockOpen(false); $("#kui-cmd").trigger("blur"); return false; }
@@ -1327,11 +1539,26 @@ $(function () {
             self.edName(name); self.edLoaded(false); self.edError("");
             OctoPrint.get("plugin/" + PLUGIN + "/config/" + encodeURIComponent(name)).done(function (r) {
                 self.edOrig(r.content); self.edText(r.content); self.edLoaded(true);
-                setTimeout(function () { var t = document.getElementById("kui-ed"); if (t) { t.scrollTop = 0; self.edScroll(null, { target: t }); } }, 0);
+                setTimeout(function () { var t = document.getElementById("kui-ed"); if (t) { t.scrollTop = 0; self.edScroll(null, { target: t }); } applyGoto(); }, 0);
             }).fail(function () { self.toast("Couldn't open " + name + ".", "bad"); });
             self.loadHistory(name);
         };
         self.openEditor = function (name) { self.go("editor", name); };
+        // open a config file with the caret on a line (palette and deck "Open in macros.cfg")
+        var gotoLine = 0;
+        function applyGoto() {
+            var t = document.getElementById("kui-ed"); if (!t || !gotoLine) return;
+            var lines = self.edText().split("\n"), pos = 0;
+            for (var i = 0; i < gotoLine - 1 && i < lines.length; i++) pos += lines[i].length + 1;
+            t.focus(); t.setSelectionRange(pos, pos); t.scrollTop = Math.max(0, (gotoLine - 4) * 21);
+            self.edScroll(null, { target: t }); self.edCaret(null, { target: t });
+            gotoLine = 0;
+        }
+        self.editorGoto = function (file, line) {
+            gotoLine = line || 1;
+            if (self.route() === "editor" && self.edName() === file && self.edLoaded()) { setTimeout(applyGoto, 0); return; }
+            self.openEditor(file);
+        };
         self.loadHistory = function (name) {
             OctoPrint.get("plugin/" + PLUGIN + "/config/" + encodeURIComponent(name) + "/history").done(function (r) { self.edHistory(r.versions || []); });
         };
@@ -1421,6 +1648,20 @@ $(function () {
             return out.length && rows.some(function (r) { return r.c; }) ? out : [{ t: "No differences.", c: "gap" }];
         }
 
+        /* ====================== diagnostics ========================== */
+        // small event log sent to the plugin (diag.log) so problems seen only in one browser can be traced
+        var diagQueue = [], diagT0 = Date.now();
+        self.diag = function (kind, data) {
+            diagQueue.push($.extend({ t: new Date().toISOString().slice(11, 23), ms: Date.now() - diagT0, kind: kind }, data || {}));
+            if (diagQueue.length > 300) diagQueue.splice(0, diagQueue.length - 300);
+        };
+        setInterval(function () {
+            if (!diagQueue.length || !self.loginState || !self.loginState.isUser || !self.loginState.isUser()) return;
+            var batch = diagQueue.splice(0, diagQueue.length);
+            OctoPrint.postJson("plugin/" + PLUGIN + "/diag", { events: batch }).fail(function () { diagQueue = batch.concat(diagQueue).slice(-300); });
+        }, 3000);
+        self.diag("page", { ua: navigator.userAgent, href: location.href, w: innerWidth, h: innerHeight, dpr: devicePixelRatio });
+
         /* ====================== live view ========================== */
         self.has3d = ko.observable(false);
         self.has2d = ko.observable(false);
@@ -1439,7 +1680,33 @@ $(function () {
         var cam = (function () {
             var url = "", ctrl = null, timer = null, tick = null, fails = 0, lastFrame = 0, frames = 0, fpsAt = 0, shown = null, gen = 0;
             var STALL = 5000, img = function () { return document.getElementById("kui-webcam"); };
-            function clear() { clearTimeout(timer); clearInterval(tick); timer = tick = null; if (ctrl) { try { ctrl.abort(); } catch (e) {} ctrl = null; } }
+            // "stream" reads the endless MJPEG response; "snapshot" fetches one complete JPEG after another. Some
+            // security software and proxies hold a response back until it is complete, so the stream never arrives:
+            // when its headers haven't come within HEADERS_WAIT, this browser switches to snapshots and remembers it.
+            var camMode = store("camMode") === "snapshot" ? "snapshot" : "stream", HEADERS_WAIT = 2500, hdrTimer = null, SNAP_MIN_MS = 100;
+            function clear() { clearTimeout(timer); clearTimeout(hdrTimer); clearInterval(tick); timer = tick = hdrTimer = null; if (ctrl) { try { ctrl.abort(); } catch (e) {} ctrl = null; } }
+            function snapUrl() { return url.replace(/\/stream(\?|$)/, "/snapshot$1"); }
+            function gotFrame() {
+                lastFrame = Date.now(); frames++; fails = 0;
+                if (self.camState() !== "live") { self.camState("live"); self.diag("cam", { ev: "live", mode: camMode }); }
+            }
+            function snapLoop(my) {
+                (function next() {
+                    if (my !== gen || !ctrl) return;
+                    var t0 = Date.now();
+                    fetch(snapUrl() + (snapUrl().indexOf("?") >= 0 ? "&" : "?") + "_kui=" + t0, { signal: ctrl.signal, cache: "no-store" }).then(function (res) {
+                        if (!res.ok) throw new Error("HTTP " + res.status);
+                        return res.blob();
+                    }).then(function (blob) {
+                        if (my !== gen) return;
+                        show(blob); gotFrame();
+                        setTimeout(next, Math.max(0, SNAP_MIN_MS - (Date.now() - t0)));
+                    }).catch(function (err) {
+                        self.diag("cam", { ev: "error", mode: "snapshot", err: String(err && (err.name + ": " + err.message) || err) });
+                        if (my === gen && ctrl && !ctrl.signal.aborted) retry("error");
+                    });
+                })();
+            }
             function stop() { clear(); gen++; self.camState("off"); self.camFps(0); }
             function show(blob) {
                 var el = img(); if (!el) return;
@@ -1448,6 +1715,7 @@ $(function () {
                 el.src = u;
             }
             function retry(why) {
+                self.diag("cam", { ev: "retry", why: why, fails: fails + 1, frames: frames });
                 clear();
                 if (!url || document.hidden) { self.camState("off"); return; }
                 fails++;
@@ -1466,6 +1734,7 @@ $(function () {
                 clear();
                 if (!url || document.hidden) { self.camState("off"); return; }
                 var my = ++gen;
+                self.diag("cam", { ev: "connect", url: url, hidden: document.hidden, gen: my });
                 if (!window.fetch || !window.ReadableStream || !window.AbortController) {   // very old browser: plain img, retried on error
                     var el = img(); self.camState("live");
                     el.onerror = function () { if (my === gen) retry("error"); };
@@ -1481,7 +1750,17 @@ $(function () {
                     if (now - lastFrame > STALL) { retry("stall"); return; }
                     if (now - fpsAt >= 2000) { self.camFps(Math.round(frames * 1000 / (now - fpsAt))); frames = 0; fpsAt = now; }
                 }, 500);
+                if (camMode === "snapshot") { snapLoop(my); return; }
+                var gotHeaders = false;
+                hdrTimer = setTimeout(function () {
+                    if (my !== gen || gotHeaders) return;
+                    self.diag("cam", { ev: "fallback", to: "snapshot", waitedMs: HEADERS_WAIT });
+                    camMode = "snapshot"; store("camMode", "snapshot");
+                    connect();
+                }, HEADERS_WAIT);
                 fetch(url + (url.indexOf("?") >= 0 ? "&" : "?") + "_kui=" + Date.now(), { signal: ctrl.signal, cache: "no-store" }).then(function (res) {
+                    gotHeaders = true; clearTimeout(hdrTimer);
+                    self.diag("cam", { ev: "response", status: res.status, type: res.type, ct: res.headers.get("content-type"), body: !!res.body });
                     if (!res.ok || !res.body) throw new Error("HTTP " + res.status);
                     var reader = res.body.getReader(), buf = new Uint8Array(1 << 18), len = 0;
                     function pump() {
@@ -1498,30 +1777,33 @@ $(function () {
                                 var a = indexOf(buf, len, SOI, 0); if (a < 0) { if (len) { buf[0] = buf[len - 1]; len = 1; } break; }
                                 var b = indexOf(buf, len, EOI, a + 2); if (b < 0) { if (a > 0) { buf.copyWithin(0, a, len); len -= a; } break; }
                                 show(new Blob([buf.slice(a, b + 2)], { type: "image/jpeg" }));
-                                lastFrame = Date.now(); frames++; fails = 0;
-                                if (self.camState() !== "live") self.camState("live");
+                                gotFrame();
                                 buf.copyWithin(0, b + 2, len); len -= b + 2;
                             }
                             return pump();
                         });
                     }
                     return pump();
-                }).catch(function () { if (my === gen && ctrl && !ctrl.signal.aborted) retry("error"); });
+                }).catch(function (err) {
+                    self.diag("cam", { ev: "error", err: String(err && (err.name + ": " + err.message) || err), aborted: !!(ctrl && ctrl.signal.aborted), current: my === gen });
+                    if (my === gen && ctrl && !ctrl.signal.aborted) retry("error");
+                });
             }
             document.addEventListener("visibilitychange", function () {
                 if (!url) return;
                 if (document.hidden) { clear(); gen++; self.camState("off"); } else { fails = 0; connect(); }
             });
             return {
-                want: function (u) { if (u === url) { if (u && self.camState() === "off") connect(); return; } url = u; fails = 0; if (u) connect(); else stop(); },
-                now: function () { fails = 0; connect(); }
+                want: function (u) { if (u !== url) self.diag("cam", { ev: "want", url: u, was: url, state: self.camState() }); if (u === url) { if (u && self.camState() === "off") connect(); return; } url = u; fails = 0; if (u) connect(); else stop(); },
+                now: function () { fails = 0; camMode = "stream"; connect(); }   // Retry now tries the live stream again
             };
         })();
         self.camRetryNow = function () { cam.now(); };
         self.setViewMode = function (m) { self.viewMode(m); store("viewMode", m); self.syncViewer(); };
         self.syncViewer = function () {
             var live = $("html").hasClass("kui-on") && self.route() === "printer", mode = self.viewMode();
-            cam.want(live && mode === "webcam" ? self.webcamUrl() : "");
+            // read the camera through OctoPrint's own address (/plugin/kobra_ui/stream): same origin as this page
+            cam.want(live && mode === "webcam" && self.webcamUrl() ? BASEURL + "plugin/" + PLUGIN + "/stream" : "");
             try {
                 if (self.prettyVM && self.prettyVM.onTabChange) self.prettyVM.onTabChange(live && mode === "3d" ? "#tab_plugin_prettygcode" : "#kui", live && mode === "3d" ? "#kui" : "#tab_plugin_prettygcode");
                 if (self.gcodeVM && self.gcodeVM.onTabChange) self.gcodeVM.onTabChange(live && mode === "2d" ? "#gcode" : "#kui", "#kui");
@@ -1564,7 +1846,7 @@ $(function () {
         self.pack = function () {
             var g = document.getElementById("kui-canvas");
             if (!g || self.route() !== "printer") return;
-            var cols = getComputedStyle(g).gridTemplateColumns.split(" ").filter(Boolean).length, row = 4, gap = 24;
+            var cols = getComputedStyle(g).gridTemplateColumns.split(" ").filter(Boolean).length, row = 1, gap = 24;   // 1 px rows: every gap is the 24 px column gap (4 px rows rounded it up to 27)
             // cards are align-self:start, so their height is their content height whatever their span:
             // measure in place and only touch spans that change (resetting them collapsed the page and
             // threw the scroll position back to the top while printing)
@@ -1575,12 +1857,22 @@ $(function () {
                 else if ($(c).hasClass("wide")) {
                     var span = cols >= 6 ? "span 3" : (cols >= 2 ? "span 2" : "auto");
                     if (c.style.gridColumn !== span) c.style.gridColumn = span;
-                }
+                } else if (c.style.gridColumn) c.style.gridColumn = "";   // Temperatures is wide only while printing
                 var want = "span " + Math.ceil((c.getBoundingClientRect().height + gap) / row);
                 if (c.style.gridRowEnd !== want) c.style.gridRowEnd = want;
             });
             if (main && main.scrollTop !== keep) main.scrollTop = keep;
+            denseTrack();
         };
+        // under 3 px a layer, the 1 px gaps would eat the track (240 layers in the Print job card left ~0.1 px bars that
+        // smeared into blocks): drop the gaps so every layer is an exact slice and the marks sit on their layer
+        function denseTrack() {
+            var el = document.getElementById("kui-layers");
+            if (el && el.classList.contains("dense") !== (el.clientWidth / Math.max(1, el.children.length) < 3)) {
+                el.classList.toggle("dense"); barLefts = null;   // the gap changed: the lens re-measures
+            }
+        }
+        self.layerCells.subscribe(function () { setTimeout(denseTrack, 0); });
         // Live view: as many card columns as the screen height can feed at the camera's 4:3, keeping two
         // columns for the other cards; the pane height follows the width and stops where the card would
         // leave the viewport (big screens get a big view, small ones keep the plain 2-column card)
@@ -1591,14 +1883,15 @@ $(function () {
             var top = $("#kui-main > section:visible > .top").outerHeight() || 76;
             var dock = parseFloat(getComputedStyle(document.getElementById("kui")).getPropertyValue("--dock")) || 44;
             var chrome = card.getBoundingClientRect().height - pane.getBoundingClientRect().height;
-            var availH = Math.floor(window.innerHeight - top - dock - chrome - 10 - 24);
+            var con = self.dockOpen() ? self.conH() : 0;   // an open console takes its height off the screen
+            var availH = Math.floor(window.innerHeight - top - dock - con - chrome - 10 - 24);
             if (cols >= 4) {
                 var cardW = Math.max(300, availH) * 4 / 3 + 40;   // 40 = card side padding
                 span = Math.max(2, Math.min(cols - 2, Math.round((cardW + 24) / 324)));
             }
             var want = cols >= 2 ? "span " + span : "auto";
             if (card.style.gridColumn !== want) card.style.gridColumn = want;
-            var h = small ? 0 : Math.round(Math.max(320, Math.min(pane.clientWidth * 3 / 4, availH)));
+            var h = small ? 0 : Math.round(Math.max(con ? 240 : 320, Math.min(pane.clientWidth * 3 / 4, availH)));
             var hs = h ? h + "px" : "";
             if (pane.style.height !== hs) pane.style.height = hs;
         }
@@ -1616,7 +1909,9 @@ $(function () {
         /* ====================== data in ============================ */
         self.fromCurrentData = function (data) {
             if (data.state) self.flags(data.state.flags || {});
-            if (data.temps && data.temps.length) {
+            // OctoPrint's readings come every 4-5 s and lag; Klipper's arrive every 0.5 s (applyKlipper): OctoPrint's are
+            // only the fallback while the plugin has no Klipper connection
+            if (data.temps && data.temps.length && !self.kconnected()) {
                 var t = data.temps[data.temps.length - 1];
                 if (t.tool0) { self.toolActual(t.tool0.actual || 0); self.toolTarget(t.tool0.target || 0); }
                 if (t.bed) { self.bedActual(t.bed.actual || 0); self.bedTarget(t.bed.target || 0); }
@@ -1624,19 +1919,26 @@ $(function () {
             if (data.progress) { self.progress(data.progress.completion || 0); self.printTime(data.progress.printTime); self.timeLeft(data.progress.printTimeLeft); }
             if (data.job && data.job.file) {
                 var changed = self.filePath() !== (data.job.file.path || "");
-                self.fileName(data.job.file.display || data.job.file.name || ""); self.filePath(data.job.file.path || ""); self.fileOrigin(data.job.file.origin || "local");
+                self.fileOrigin(data.job.file.origin || "local"); self.fileName(data.job.file.display || data.job.file.name || ""); self.filePath(data.job.file.path || "");
                 if (changed) schedulePack();
             }
         };
         self.fromHistoryData = self.fromCurrentData;
         self.loadFileLayers = function (path) {
-            if (!path) { self.fileLayers({ path: "", total: 0, z: [], tracking: false }); return; }
+            // no layers for Klipper's virtual SD files (the plot files): the plugin only reads OctoPrint's uploads
+            if (!path || self.fileOrigin() === "sdcard") { self.fileLayers({ path: "", total: 0, z: [], tracking: false }); return; }
             if (self.fileLayers().path === path) return;
             OctoPrint.get("plugin/" + PLUGIN + "/layers?path=" + encodeURIComponent(path)).done(function (r) {
                 if (self.filePath() === path) self.fileLayers({ path: path, total: r.total || 0, z: r.z || [], tracking: !!r.tracking });
             }).fail(function () { self.fileLayers({ path: path, total: 0, z: [], tracking: false }); });
         };
         self.filePath.subscribe(self.loadFileLayers);
+        // nozzle and bed straight from Klipper's push (every 0.5 s)
+        function liveTemps() {
+            var e = self.kstat().extruder, b = self.kstat().heater_bed;
+            if (e && typeof e.temperature === "number") { self.toolActual(e.temperature); if (typeof e.target === "number") self.toolTarget(e.target); }
+            if (b && typeof b.temperature === "number") { self.bedActual(b.temperature); if (typeof b.target === "number") self.bedTarget(b.target); }
+        }
         self.applyKlipper = function (p) {
             if (!p) return;
             if (p.connected !== undefined) self.kconnected(!!p.connected);
@@ -1645,27 +1947,36 @@ $(function () {
             if (p.commands) self.kcommandsObs(p.commands);
             if (p.status) self.kstat(p.status);
             if (p.delta) { var s = self.kstat(); merge(s, p.delta); self.kstat.valueHasMutated(); }
+            if (self.kconnected()) liveTemps();
             if (self.route() === "mesh") self.drawMesh3d(false);
         };
         self.onDataUpdaterPluginMessage = function (plugin, data) {
             if (plugin !== PLUGIN) return;
             if (data.klipper) self.applyKlipper(data.klipper);
+            if (data.rules_last && self.rulesLast) self.rulesLast(data.rules_last);
+            if (data.rules_test && self.rulesTestDone) self.rulesTestDone(data.rules_test);
             if (data.console) self.addConsole(data.console);
             if (data.run) finishRun(data.run);
+            if (data.temps && self.tempsPush) self.tempsPush(data.temps);
+            if (data.notice) self.toast(String(data.notice.title || ""), data.notice.kind || "bad", String(data.notice.text || ""));
         };
         self.layerTotal.subscribe(schedulePack);
+        self.dockOpen.subscribe(schedulePack);
+        self.conH.subscribe(schedulePack);
         self.armed.subscribe(schedulePack);
         self.isPrinting.subscribe(schedulePack);
         self.isPaused.subscribe(schedulePack);
 
         /* ====================== start ============================== */
         self.onStartupComplete = function () {
+            try { flattenRootHas(); } catch (e) { /* styling still works, only slower */ }
             // the viewers live inside the Live view card from now on
             var pg = $("#pg-container"); if (pg.length) { pg.appendTo("#kui-v-3d"); self.has3d(true); }
             var cc = $("#canvas_container"); if (cc.length) { cc.appendTo("#kui-v-2d"); self.has2d(true); self.theme2d(); setTimeout(self.theme2d, 2000); }
             $("body").append('<button id="kui-back" type="button" style="display:none;position:fixed;right:16px;bottom:16px;z-index:2000;height:40px;padding:0 18px;border-radius:999px;border:0;background:#e8792f;color:#1a0d04;font:600 14px system-ui">Back to Kobra UI</button>');
-            $("#kui-back").on("click", function () { store("classic", "0"); $("html").addClass("kui-on"); $(this).hide(); self.syncViewer(); schedulePack(); });
+            $("#kui-back").on("click", function () { store("classic", "0"); $("html").addClass("kui-on"); syncViewport(); $(this).hide(); self.syncViewer(); schedulePack(); });
             if (store("classic") === "1") $("#kui-back").show(); else $("html").addClass("kui-on");
+            syncViewport();
             OctoPrint.simpleApiGet(PLUGIN).done(function (r) {
                 self.applyKlipper(r.klipper); self.addConsole(r.console || []); self.configFiles(r.configs || []); self.hostLoad(r.load);
             });
@@ -1682,13 +1993,30 @@ $(function () {
             setTimeout(function () { self.pack(); self.measureBars(); }, 300);
             if (document.fonts && document.fonts.ready) document.fonts.ready.then(self.pack);
         };
+        // macro deck, quick macros and the Ctrl+K palette live in kobra_deck.js
+        if (window.KobraDeck) window.KobraDeck(self, { PLUGIN: PLUGIN, store: store, esc: esc, num: num, k: k, schedulePack: schedulePack });
+        // live tuning sliders live in kobra_tune.js
+        if (window.KobraTune) window.KobraTune(self, { PLUGIN: PLUGIN, store: store, esc: esc, num: num, k: k, schedulePack: schedulePack });
+        // calibration wizards (frame and Z offset paper test) live in kobra_wizards.js
+        if (window.KobraWizards) window.KobraWizards(self, { PLUGIN: PLUGIN, store: store, esc: esc, num: num, k: k, schedulePack: schedulePack });
+        // PCB pen plotter (Library, workbench) lives in kobra_plot.js
+        if (window.KobraPlot) window.KobraPlot(self, { PLUGIN: PLUGIN, store: store, esc: esc, num: num, k: k, schedulePack: schedulePack });
+        // its workbench (placement, touch-off, frame, settings drawer, calibration) lives in kobra_plot_bench.js
+        if (window.KobraPlotBench) window.KobraPlotBench(self, { PLUGIN: PLUGIN, store: store, esc: esc, num: num, k: k, schedulePack: schedulePack });
+        // drawing: Draw, progress, Pause / Stop, the result and the history (kobra_plot_draw.js)
+        if (window.KobraPlotDraw) window.KobraPlotDraw(self, { PLUGIN: PLUGIN, store: store, esc: esc, num: num, k: k, schedulePack: schedulePack });
+        if (window.KobraRules) window.KobraRules(self, { PLUGIN: PLUGIN, store: store, esc: esc });
+        // objects: Objects dropdown and click-to-cancel in the 2D/3D views (kobra_objects.js)
+        if (window.KobraObjects) window.KobraObjects(self, { PLUGIN: PLUGIN, k: k });
+        // the printing hero and the loading skeletons (kobra_hero.js): last, it wraps loaders defined above
+        if (window.KobraHero) window.KobraHero(self, { PLUGIN: PLUGIN, store: store, esc: esc, num: num, k: k, schedulePack: schedulePack });
     }
 
     OCTOPRINT_VIEWMODELS.push({
         construct: KobraUiViewModel,
         dependencies: ["settingsViewModel", "loginStateViewModel", "connectionViewModel",
-                       "prettyGCodeViewModel", "gcodeViewModel", "klipperViewModel"],
-        optional: ["prettyGCodeViewModel", "gcodeViewModel", "klipperViewModel"],
+                       "prettyGCodeViewModel", "gcodeViewModel", "klipperViewModel", "printerStateViewModel"],
+        optional: ["prettyGCodeViewModel", "gcodeViewModel", "klipperViewModel", "printerStateViewModel"],
         elements: ["#kui"]
     });
 });

@@ -1,0 +1,517 @@
+<title>Kobra Rules Screen</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Public+Sans:wght@400;500;600&display=swap">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/js/all.min.js"></script>
+<style>
+/* Layout: one screen on desktop. Insight tab = rail + header + (ntfy strip) + two columns: rule list (left), sentence editor (right,
+   footer pinned). Tablet: list then editor stacked. Phone: list full width, editor slides over it with Back. Dark-only, as the app. */
+:root {
+  color-scheme: dark;
+  --ground: #171719; --surface: #131217; --raised: #1b1a1f; --sunk: #0e0d11; --border: #222224; --rule: #1f1e23; --control: #3a3a3e;
+  --text: #fff; --soft: #c9cad0; --muted: #8a8c92; --faint: #5d5c64; --accent: #e8792f; --accent-ink: #f0955a; --accent-wash: #2a1d14;
+  --positive: #44a282; --positive-ink: #6fcaa4; --positive-wash: #15281f; --warning: #d9a441; --warning-ink: #e8c37a; --warning-wash: #221d12;
+  --negative: #d93f55; --negative-ink: #ef7a8e; --negative-wash: #2a1419; --white: #fff; --ink-dark: #111;
+  --font: "Public Sans", system-ui, sans-serif; --mono: "JetBrains Mono", ui-monospace, monospace;
+  --ease: cubic-bezier(.2,.8,.2,1); --editor: 460px;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; }
+body { background: var(--ground); color: var(--text); font: 13px/1.45 var(--font); }
+.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+[hidden] { display: none !important; }
+
+.app { display: grid; grid-template-columns: 76px minmax(0, 1fr); height: 100%; }
+.rail { border-right: 1px solid var(--border); padding: 14px 8px; display: flex; flex-direction: column; gap: 4px; }
+.mark { width: 36px; height: 36px; margin: 0 auto 18px; border-radius: 8px; background: var(--accent); color: #1a0d04; display: grid; place-items: center; font-weight: 600; flex: none; }
+.rail a { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0 7px; color: var(--muted); font-size: 11px; border-radius: 6px; text-decoration: none; position: relative; }
+.rail a svg { font-size: 16px; }
+.rail a.on { color: var(--text); }
+.rail a.on::before { content: ""; position: absolute; right: -9px; top: 8px; bottom: 8px; width: 1px; background: var(--accent); }
+
+main { display: grid; grid-template-rows: auto auto auto minmax(0, 1fr); min-width: 0; min-height: 0; height: 100%; }
+.gut { padding-left: max(24px, env(safe-area-inset-left, 0px)); padding-right: max(24px, env(safe-area-inset-right, 0px)); }
+.top { display: flex; align-items: center; gap: 14px; padding-block: 14px 10px; flex-wrap: wrap; }
+.top h1 { font: 600 24px/30px var(--font); letter-spacing: -.02em; }
+.top .finding { color: var(--muted); font-size: 13.5px; }
+.top .finding b { color: var(--text); font-weight: 500; }
+.top .right { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.pill { display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 10px; border-radius: 999px; background: #1b2828; color: #5fc39c; font-size: 12px; }
+.pill svg { font-size: 11px; }
+.estop { height: 40px; padding: 0 18px 0 14px; border-radius: 999px; border: 0; background: var(--negative); color: var(--white); font-weight: 600; font-size: 14px; display: inline-flex; gap: 9px; align-items: center; box-shadow: 0 0 0 3px #3a1720; }
+.tabs { display: flex; gap: 18px; padding-block: 0 10px; align-items: center; flex-wrap: wrap; }
+.tabs button { background: none; border: 0; color: var(--muted); font-size: 13px; padding: 4px 0; display: inline-flex; gap: 7px; align-items: center; }
+.tabs button.on { color: var(--text); box-shadow: inset 0 -1px 0 var(--accent); }
+.tabs button[disabled] { color: var(--faint); cursor: default; }
+.tabs .later { font-size: 10.5px; border: 1px solid var(--control); border-radius: 999px; padding: 0 6px; color: var(--faint); }
+.switchdemo { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
+.switchdemo button { height: 26px; padding: 0 11px; border-radius: 999px; border: 1px dashed #4a4a50; background: none; color: var(--muted); font-size: 11.5px; }
+.switchdemo button.on { border-style: solid; border-color: var(--accent); color: var(--text); }
+
+.kb { height: 32px; padding: 0 13px; border-radius: 999px; border: 1px solid var(--control); background: none; display: inline-flex; align-items: center; gap: 8px; font-size: 13px; white-space: nowrap; }
+.kb svg { color: var(--muted); font-size: 12px; }
+.kb.sm { height: 28px; padding: 0 11px; font-size: 12px; }
+.kb.icon { width: 32px; padding: 0; justify-content: center; }
+.kb.sm.icon { width: 28px; }
+.kb.primary { background: var(--white); color: var(--ink-dark); border-color: var(--white); font-weight: 500; }
+.kb.primary svg { color: var(--ink-dark); }
+.kb.accent { border-color: var(--accent); color: var(--accent-ink); }
+.kb.accent svg { color: var(--accent-ink); }
+.kb.danger { border-color: var(--negative); color: var(--negative-ink); }
+.kb.danger svg { color: var(--negative-ink); }
+.kb[disabled] { opacity: .4; cursor: default; }
+
+/* ntfy strip */
+.ntfy { background: var(--surface); border-radius: 6px; margin-bottom: 12px; }
+.nhead { display: flex; gap: 10px; align-items: center; padding: 10px 14px; flex-wrap: wrap; }
+.nhead h2 { font: 600 14px/20px var(--font); display: flex; gap: 8px; align-items: center; }
+.nhead h2 svg { color: var(--accent-ink); }
+.nhead .sum { color: var(--muted); font-size: 12.5px; min-width: 0; overflow-wrap: anywhere; }
+.nhead .sum b { color: var(--text); font: 500 12.5px var(--mono); }
+.nhead .tools { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+.nbody { display: grid; grid-template-columns: 104px minmax(0, 1fr) minmax(0, 1fr); gap: 14px; padding: 0 14px 14px; align-items: start; }
+.qr { width: 104px; height: 104px; background: var(--white); border-radius: 6px; padding: 6px; }
+.qr canvas { width: 100%; height: 100%; image-rendering: pixelated; display: block; }
+.f { display: grid; gap: 4px; min-width: 0; }
+.f + .f { margin-top: 10px; }
+.f label { font-size: 11.5px; color: var(--soft); }
+.f .h { font-size: 10.5px; color: var(--muted); }
+.in { height: 32px; border-radius: 6px; border: 1px solid var(--control); background: var(--sunk); padding: 0 10px; min-width: 0; width: 100%; }
+.in.mono { font: 12px var(--mono); }
+.inrow { display: flex; gap: 6px; }
+.inrow .in { flex: 1; }
+.result { display: inline-flex; gap: 7px; align-items: center; font-size: 12px; }
+.result.good { color: var(--positive-ink); }
+.result.bad { color: var(--negative-ink); }
+
+/* work area */
+.work { display: grid; grid-template-columns: minmax(0, 1fr) var(--editor); gap: 16px; min-height: 0; padding-bottom: max(16px, env(safe-area-inset-bottom, 0px)); }
+.listcard { background: var(--surface); border-radius: 6px; display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; overflow: hidden; }
+.lhead { display: flex; gap: 10px; align-items: center; padding: 12px 14px 10px; flex-wrap: wrap; }
+.lhead h2 { font: 600 15px/20px var(--font); }
+.lhead .count { color: var(--muted); font-size: 12px; }
+.lhead .tools { margin-left: auto; display: flex; gap: 8px; }
+.list { overflow: auto; padding: 0 14px 14px; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; align-content: start; overscroll-behavior: contain; }
+.newtile { border: 1px dashed #4a4a50; border-radius: 6px; background: none; min-height: 96px; display: grid; place-items: center; color: var(--muted); gap: 6px; padding: 14px; text-align: center; }
+.newtile span { display: inline-flex; gap: 8px; align-items: center; font-size: 13px; color: var(--text); }
+.newtile small { font-size: 11.5px; }
+.card { border-radius: 6px; background: var(--raised); border: 1px solid transparent; padding: 11px 12px; display: grid; gap: 7px; text-align: left; min-width: 0; }
+.card.sel { border-color: var(--accent); }
+.card .r1 { display: flex; gap: 10px; align-items: center; min-width: 0; }
+.card .name { font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card .summary { color: var(--soft); font-size: 12px; line-height: 1.5; }
+.card .summary em { font-style: normal; color: var(--accent-ink); }
+.card .r3 { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 11.5px; color: var(--muted); }
+.tag { height: 20px; padding: 0 7px; border-radius: 999px; font-size: 10.5px; display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--control); color: var(--muted); }
+.tag.warn { border-color: #3a3020; background: var(--warning-wash); color: var(--warning-ink); }
+.tag.bad { border-color: #4a1f28; background: var(--negative-wash); color: var(--negative-ink); }
+.tag.good { border-color: #1f3a2e; background: var(--positive-wash); color: var(--positive-ink); }
+.tog { margin-left: auto; width: 34px; height: 20px; border-radius: 999px; border: 1px solid var(--control); background: var(--sunk); position: relative; flex: none; }
+.tog::after { content: ""; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--muted); transition: transform .18s var(--ease), background .18s; }
+.tog[aria-checked="true"] { background: var(--accent-wash); border-color: var(--accent); }
+.tog[aria-checked="true"]::after { transform: translateX(14px); background: var(--accent); }
+.tog[disabled] { opacity: .4; cursor: default; }
+
+/* editor */
+.editor { background: var(--surface); border-radius: 6px; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-height: 0; overflow: hidden; }
+.ehead { display: flex; gap: 10px; align-items: center; padding: 12px 14px 8px; }
+.ehead .back { display: none; }
+.ehead input.title { background: none; border: 0; font: 600 15px/20px var(--font); min-width: 0; flex: 1; border-bottom: 1px dashed transparent; }
+.ehead input.title:hover, .ehead input.title:focus { border-bottom-color: var(--control); outline: none; }
+.ehead .tools { display: flex; gap: 6px; }
+.ebody { overflow: auto; padding: 2px 14px 14px; min-height: 0; overscroll-behavior: contain; display: grid; gap: 14px; align-content: start; }
+.clause { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 10px; align-items: start; }
+.word { font: 500 12px var(--mono); color: var(--accent-ink); padding-top: 8px; text-transform: lowercase; letter-spacing: .02em; }
+.stack { display: grid; gap: 8px; min-width: 0; }
+.block { background: var(--raised); border-radius: 6px; padding: 10px; display: grid; gap: 8px; min-width: 0; }
+.block .bh { display: flex; gap: 8px; align-items: center; }
+.block .bh svg.lead { color: var(--accent-ink); }
+.block .bh .x { margin-left: auto; }
+.sel { height: 30px; border-radius: 6px; border: 1px solid var(--control); background: var(--sunk); padding: 0 8px; min-width: 0; }
+.inline { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 12.5px; color: var(--soft); }
+.inline .in { width: 72px; height: 30px; }
+.inline .in.wide { width: 140px; }
+.add { height: 30px; border-radius: 6px; border: 1px dashed #4a4a50; background: none; color: var(--muted); font-size: 12px; display: inline-flex; gap: 7px; align-items: center; padding: 0 10px; justify-self: start; }
+textarea.in { height: auto; min-height: 58px; padding: 7px 10px; resize: vertical; line-height: 1.45; }
+.ph { display: flex; gap: 5px; flex-wrap: wrap; }
+.ph button { height: 22px; padding: 0 7px; border-radius: 4px; border: 1px solid var(--control); background: var(--sunk); font: 11px var(--mono); color: var(--soft); }
+.seg { display: inline-flex; border: 1px solid var(--control); border-radius: 999px; overflow: hidden; }
+.seg button { border: 0; background: none; padding: 0 10px; height: 26px; font-size: 12px; color: var(--muted); }
+.seg button.on { background: var(--accent-wash); color: var(--accent-ink); }
+.check { display: inline-flex; gap: 8px; align-items: center; font-size: 12.5px; color: var(--soft); cursor: pointer; }
+.check input { accent-color: var(--accent); }
+.confirm { border: 1px solid #3a3020; background: var(--warning-wash); color: var(--warning-ink); border-radius: 6px; padding: 9px 10px; font-size: 12px; display: grid; gap: 7px; }
+.confirm .check { color: var(--warning-ink); }
+.blocked { color: var(--muted); font-size: 11.5px; display: flex; gap: 7px; align-items: flex-start; }
+.blocked svg { margin-top: 2px; color: var(--faint); }
+.preview { border-top: 1px solid var(--rule); padding-top: 12px; display: grid; gap: 8px; }
+.preview h3 { font: 500 12px var(--font); color: var(--muted); display: flex; gap: 8px; align-items: center; }
+.phone { background: var(--sunk); border-radius: 8px; padding: 10px 12px; display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 10px; }
+.phone .app-i { width: 28px; height: 28px; border-radius: 7px; background: #2b8a6e; display: grid; place-items: center; color: var(--white); font-size: 13px; }
+.phone b { font-size: 12.5px; }
+.phone p { color: var(--soft); font-size: 12px; }
+.phone .snap { margin-top: 6px; height: 64px; border-radius: 5px; background: linear-gradient(135deg, #2a2620, #14110e); display: grid; place-items: center; color: var(--faint); font-size: 11px; gap: 4px; }
+.efoot { border-top: 1px solid var(--rule); padding: 10px 14px; display: grid; gap: 8px; }
+.efoot .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.efoot .row .grow { flex: 1; justify-content: center; height: 38px; }
+.efoot .status { font-size: 12px; color: var(--muted); display: flex; gap: 7px; align-items: center; min-height: 18px; }
+
+/* motion (roles as in the app) */
+@keyframes kui-ring { 0% { transform: scale(1); opacity: 1; } 70% { transform: scale(1.35); opacity: .55; } 100% { transform: scale(1); opacity: 1; } }
+@keyframes kui-pop { 0% { transform: scale(.6); opacity: 0; } 60% { transform: scale(1.15); opacity: 1; } 100% { transform: scale(1); } }
+@keyframes kui-fade { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+@keyframes kui-nudge { 0%, 100% { transform: none; } 50% { transform: translateY(-2px); } }
+.im-live { display: inline-block; animation: kui-ring 1.6s var(--ease) infinite; }
+.im-warn { display: inline-block; animation: kui-fade 2.4s ease-in-out infinite; }
+.im-pop { display: inline-block; animation: kui-pop .5s var(--ease) both; }
+@media (hover: hover) { .rail a:hover svg, .kb:not([disabled]):hover svg { animation: kui-nudge .45s var(--ease); } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .08s !important; animation-iteration-count: 1 !important; transition-duration: .08s !important; } }
+
+/* dialog */
+.scrim { position: fixed; inset: 0; background: rgba(8,8,10,.6); display: grid; place-items: center; z-index: 20; padding: 16px; }
+.dlg { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; width: min(420px, 100%); padding: 16px; display: grid; gap: 12px; }
+.dlg h3 { font: 600 15px var(--font); }
+.dlg p { color: var(--soft); font-size: 13px; }
+.dlg .row { display: flex; gap: 8px; justify-content: flex-end; }
+
+/* tablet */
+@media (max-width: 1100px) {
+  .work { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; overflow: auto; }
+  main { grid-template-rows: auto auto auto minmax(0, 1fr); }
+  .list { max-height: none; }
+  .editor { min-height: 520px; }
+  .efoot { position: sticky; bottom: 0; background: var(--surface); }
+  .nbody { grid-template-columns: 104px minmax(0, 1fr); }
+  .nbody .col3 { grid-column: 1 / -1; }
+}
+/* phone */
+@media (max-width: 640px) {
+  .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+  .rail { grid-row: 2; flex-direction: row; justify-content: space-around; border-right: 0; border-top: 1px solid var(--border); padding: 6px 4px calc(6px + env(safe-area-inset-bottom, 0px)); }
+  .rail .mark { display: none; }
+  .rail a { flex: 1; }
+  .rail a.on::before { right: 20%; left: 20%; top: -7px; bottom: auto; width: auto; height: 1px; }
+  .gut { padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+  .top h1 { font-size: 20px; }
+  .top .finding { display: none; }
+  .estop .lbl { display: none; }
+  .estop { padding: 0 12px; }
+  .switchdemo { display: none; }
+  main { overflow: auto; display: block; }
+  .work { display: block; position: relative; }
+  .list { grid-template-columns: minmax(0, 1fr); }
+  .editor { position: fixed; inset: 0 0 0 0; z-index: 15; border-radius: 0; transform: translateX(102%); transition: transform .26s var(--ease); padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); }
+  .editor.open { transform: none; }
+  .ehead .back { display: inline-flex; }
+  .nbody { grid-template-columns: minmax(0, 1fr); }
+  .qr { width: 96px; height: 96px; }
+  .clause { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .word { padding-top: 0; }
+}
+</style>
+
+<div class="app">
+  <nav class="rail" aria-label="Sections">
+    <div class="mark">K2</div>
+    <a href="#"><i class="fa-solid fa-print"></i>Printer</a>
+    <a href="#"><i class="fa-solid fa-layer-group"></i>Macros</a>
+    <a href="#"><i class="fa-solid fa-sliders"></i>Tune</a>
+    <a href="#"><i class="fa-solid fa-pen-nib"></i>Plot</a>
+    <a href="#" class="on" aria-current="page"><i class="fa-solid fa-chart-line"></i>Insight</a>
+    <a href="#"><i class="fa-solid fa-folder"></i>Files</a>
+  </nav>
+  <main>
+    <header class="top gut">
+      <h1>Insight</h1>
+      <span class="finding"><b>3 rules on</b> · last sent 2 h ago</span>
+      <div class="right">
+        <span class="pill"><i class="fa-solid fa-circle-check"></i>Klipper ready</span>
+        <button class="estop"><i class="fa-solid fa-hand"></i><span class="lbl">Emergency stop</span></button>
+      </div>
+    </header>
+    <div class="tabs gut">
+      <button class="on"><i class="fa-solid fa-bolt"></i>Rules</button>
+      <button disabled><i class="fa-solid fa-chart-area"></i>Charts <span class="later">later</span></button>
+      <button disabled><i class="fa-solid fa-clock-rotate-left"></i>History <span class="later">later</span></button>
+      <div class="switchdemo" role="group" aria-label="Mockup states">
+        <button data-demo="setup">First run</button>
+        <button data-demo="ready" class="on">Set up</button>
+      </div>
+    </div>
+
+    <div class="gut">
+      <section class="ntfy" id="ntfy" aria-label="Phone notifications">
+        <div class="nhead">
+          <h2><i class="fa-solid fa-mobile-screen-button"></i>Phone notifications</h2>
+          <span class="sum" id="ntfySum">Sending to <b id="topicSum">ntfy.sh/kobra-q7m2xk9f4tz8w1hc0pvd</b> · test sent 2 h ago</span>
+          <div class="tools">
+            <span class="result good" id="testRes" hidden><i class="fa-solid fa-circle-check im-pop"></i>Sent. Check your phone.</span>
+            <button class="kb sm" id="ntfyTest"><i class="fa-solid fa-paper-plane"></i>Send test</button>
+            <button class="kb sm icon" id="ntfyFold" aria-expanded="false" aria-label="Show notification settings"><i class="fa-solid fa-chevron-down"></i></button>
+          </div>
+        </div>
+        <div class="nbody" id="ntfyBody" hidden>
+          <div class="qr" aria-label="QR code for the topic"><canvas id="qr" width="29" height="29"></canvas></div>
+          <div>
+            <div class="f"><label for="topic">Topic</label>
+              <div class="inrow"><input class="in mono" id="topic" value="kobra-q7m2xk9f4tz8w1hc0pvd" spellcheck="false">
+                <button class="kb sm icon" id="copyTopic" aria-label="Copy topic address"><i class="fa-regular fa-copy"></i></button>
+                <button class="kb sm icon" id="newTopic" aria-label="New topic"><i class="fa-solid fa-rotate"></i></button></div>
+              <span class="h">Open the ntfy app, tap +, and scan the code or paste this topic. Anyone who knows it can read your notifications.</span></div>
+            <div class="f"><label for="server">Server</label><input class="in mono" id="server" value="https://ntfy.sh"></div>
+          </div>
+          <div class="col3">
+            <div class="f"><label for="token">Access token <span class="h">(optional)</span></label><input class="in mono" id="token" type="password" placeholder="tk_… for a reserved topic"></div>
+            <div class="f"><label for="click">Tapping a notification opens</label><input class="in mono" id="click" value="http://octoprint-kobra:5000/?kui=printer"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <div class="work gut">
+      <section class="listcard" aria-label="Rules">
+        <div class="lhead">
+          <h2>Rules</h2><span class="count" id="count">5 rules · 3 on</span>
+          <div class="tools"><button class="kb sm" id="newRule2"><i class="fa-solid fa-plus"></i>New rule</button></div>
+        </div>
+        <div class="list" id="list"></div>
+      </section>
+
+      <section class="editor" id="editor" aria-label="Rule editor">
+        <div class="ehead">
+          <button class="kb sm icon back" id="back" aria-label="Back to rules"><i class="fa-solid fa-arrow-left"></i></button>
+          <input class="title" id="rname" value="" aria-label="Rule name">
+          <div class="tools">
+            <button class="kb sm icon" id="dup" aria-label="Duplicate"><i class="fa-regular fa-clone"></i></button>
+            <button class="kb sm icon danger" id="del" aria-label="Delete"><i class="fa-regular fa-trash-can"></i></button>
+          </div>
+        </div>
+        <div class="ebody" id="ebody"></div>
+        <div class="efoot">
+          <div class="status" id="estatus"></div>
+          <div class="row">
+            <button class="kb grow" id="test"><i class="fa-solid fa-flask"></i>Test now</button>
+            <button class="kb primary grow" id="save"><i class="fa-solid fa-check"></i>Save</button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<div class="scrim" id="dlg" hidden>
+  <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgT">
+    <h3 id="dlgT">Delete this rule?</h3>
+    <p id="dlgP">"Layer 2 snapshot" stops running. This can't be undone.</p>
+    <div class="row"><button class="kb" id="dlgNo">Keep it</button><button class="kb danger" id="dlgYes"><i class="fa-regular fa-trash-can"></i>Delete</button></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var TRIG = {
+    print_done: { label: "a print finishes", icon: "fa-flag-checkered" },
+    print_started: { label: "a print starts", icon: "fa-play" },
+    paused: { label: "the printer pauses", icon: "fa-pause" },
+    layer: { label: "layer N starts", icon: "fa-layer-group" },
+    klipper_down: { label: "Klipper shuts down", icon: "fa-triangle-exclamation" },
+    idle: { label: "it's idle for N minutes", icon: "fa-hourglass-half" },
+    temp: { label: "a temperature crosses a value", icon: "fa-temperature-half" }
+  };
+  var MACROS = [
+    { n: "COOLDOWN", d: "Heaters and part fan off" },
+    { n: "SET_PRESSURE_ADVANCE", d: "Klipper command", params: "ADVANCE=" },
+    { n: "PREHEAT", d: "Heat without waiting", heats: true, params: "MATERIAL=PLA" },
+    { n: "DRY_FILAMENT", d: "Hold the bed hot", heats: true, params: "TEMP=60 HOURS=3" },
+    { n: "M106", d: "Part fan", params: "S=0" }
+  ];
+  var BLOCKED = "PARK, CLEAN_NOZZLE, LOAD_FILAMENT, MESH_CALIBRATE, PID_HOTEND and 14 more";
+  var rules = [
+    { id: 1, name: "Print finished", on: true, starter: true, trig: { t: "print_done", result: "complete", kind: "print" }, cond: [],
+      act: [{ t: "macro", n: "COOLDOWN", p: "" }, { t: "notify", title: "Print finished", msg: "{file} took {duration}.", pri: "normal", snap: true }],
+      last: { when: "2 h ago", res: "good", text: "sent, ran COOLDOWN" } },
+    { id: 2, name: "Cool down when idle", on: true, starter: true, trig: { t: "idle", minutes: 10 }, cond: [{ t: "temp", h: "Nozzle", dir: "above", v: 50 }],
+      act: [{ t: "macro", n: "COOLDOWN", p: "" }], last: { when: "yesterday", res: "good", text: "ran COOLDOWN" } },
+    { id: 3, name: "Layer 2 snapshot", on: true, starter: true, trig: { t: "layer", layer: 2 }, cond: [],
+      act: [{ t: "notify", title: "First layer done", msg: "{file}: layer {layer}, {progress} done.", pri: "normal", snap: true }],
+      last: { when: "3 h ago", res: "bad", text: "failed: snapshot timed out, text sent" }, live: true },
+    { id: 4, name: "Klipper shut down", on: false, starter: true, trig: { t: "klipper_down" }, cond: [],
+      act: [{ t: "notify", title: "Klipper {reason}", msg: "Nozzle {nozzle} °C, bed {bed} °C.", pri: "high", snap: false }], last: null },
+    { id: 5, name: "PETG pressure advance", on: false, starter: true, trig: { t: "print_started", kind: "print" }, cond: [{ t: "file", text: "petg" }],
+      act: [{ t: "macro", n: "SET_PRESSURE_ADVANCE", p: "ADVANCE=" }], last: null, needs: "Fill in ADVANCE first" }
+  ];
+  var sel = 3;
+  var $ = function (id) { return document.getElementById(id); };
+  var esc = function (s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); };
+  var phone = window.matchMedia("(max-width: 640px)");
+
+  function summary(r) {
+    var t = r.trig, w;
+    if (t.t === "layer") w = "layer " + t.layer + " starts";
+    else if (t.t === "idle") w = "it's idle for " + t.minutes + " min";
+    else if (t.t === "print_done") w = "a print finishes";
+    else w = TRIG[t.t].label;
+    var c = r.cond.map(function (c) { return c.t === "file" ? "the file name has “" + c.text + "”" : c.h.toLowerCase() + " is " + c.dir + " " + c.v + " °C"; });
+    var a = r.act.map(function (a) { return a.t === "notify" ? (a.snap ? "notify me with a snapshot" : "notify me") : a.t === "macro" ? a.n : "heaters off"; });
+    return "When " + esc(w) + (c.length ? " and " + esc(c.join(" and ")) : "") + " → <em>" + esc(a.join(", ")) + "</em>";
+  }
+  function renderList() {
+    var on = rules.filter(function (r) { return r.on; }).length;
+    $("count").textContent = rules.length + " rules · " + on + " on";
+    var h = '<button class="newtile" id="newRule"><span><i class="fa-solid fa-plus"></i>New rule</span><small>When something happens, notify me, cool down or run a macro</small></button>';
+    rules.forEach(function (r) {
+      var last = r.last ? '<span>' + (r.live ? '<i class="fa-solid fa-circle im-live" style="color:var(--accent);font-size:7px"></i> ' : '') + esc(r.last.when) + '</span>' +
+        (r.last.res === "bad" ? '<span class="tag bad"><i class="fa-solid fa-triangle-exclamation im-warn"></i>' + esc(r.last.text) + '</span>' : '<span>· ' + esc(r.last.text) + '</span>') : '<span>Never fired</span>';
+      h += '<div class="card' + (r.id === sel ? ' sel' : '') + '" data-id="' + r.id + '" role="button" tabindex="0">' +
+        '<div class="r1"><span class="name">' + esc(r.name) + '</span>' + (r.starter ? '<span class="tag">Starter</span>' : '') +
+        '<button class="tog" role="switch" aria-checked="' + r.on + '" aria-label="Rule on" data-tog="' + r.id + '"' + (r.needs ? ' disabled title="' + esc(r.needs) + '"' : '') + '></button></div>' +
+        '<div class="summary">' + summary(r) + '</div>' +
+        '<div class="r3">' + last + (r.needs ? '<span class="tag warn"><i class="fa-solid fa-pen"></i>' + esc(r.needs) + '</span>' : '') + '</div></div>';
+    });
+    $("list").innerHTML = h;
+  }
+  function trigFields(t) {
+    if (t.t === "layer") return '<div class="inline">Layer <input class="in num" id="tLayer" value="' + t.layer + '"></div>';
+    if (t.t === "idle") return '<div class="inline">For <input class="in num" id="tMin" value="' + t.minutes + '"> minutes, not printing</div>';
+    if (t.t === "print_done") return '<div class="inline">Ending as <select class="sel"><option' + (t.result === "complete" ? " selected" : "") + '>finished</option><option>failed</option><option>cancelled</option><option>any</option></select>' +
+      ' for <select class="sel"><option selected>3D prints</option><option>plots</option><option>both</option></select></div>';
+    if (t.t === "print_started") return '<div class="inline">For <select class="sel"><option selected>3D prints</option><option>plots</option><option>both</option></select></div>';
+    if (t.t === "temp") return '<div class="inline"><select class="sel"><option>Nozzle</option><option>Bed</option></select><select class="sel"><option>rises above</option><option>falls below</option></select><input class="in num" value="60"> °C</div>';
+    if (t.t === "klipper_down") return '<div class="inline" style="color:var(--muted)">Shutdown or error. {reason} carries Klipper’s message.</div>';
+    return '<div class="inline" style="color:var(--muted)">Runout, M600 or you. {reason} says which.</div>';
+  }
+  function condBlock(c, i) {
+    var body = c.t === "file"
+      ? '<div class="inline">The file name contains <input class="in wide" value="' + esc(c.text) + '"></div>'
+      : '<div class="inline"><select class="sel"><option>' + esc(c.h) + '</option><option>Bed</option></select> is <select class="sel"><option>' + esc(c.dir) + '</option><option>below</option></select><input class="in num" value="' + c.v + '"> °C</div>';
+    return '<div class="block"><div class="bh"><i class="fa-solid fa-filter lead"></i><span>Condition</span><button class="kb sm icon x" data-rmc="' + i + '" aria-label="Remove condition"><i class="fa-solid fa-xmark"></i></button></div>' + body + '</div>';
+  }
+  function actBlock(a, i) {
+    var head = '<div class="bh"><i class="fa-solid ' + (a.t === "notify" ? "fa-bell" : a.t === "macro" ? "fa-terminal" : "fa-fire-flame-simple") + ' lead"></i><span>' +
+      (a.t === "notify" ? "Notify me" : a.t === "macro" ? "Run a macro" : "Turn off heaters") + '</span><button class="kb sm icon x" data-rma="' + i + '" aria-label="Remove action"><i class="fa-solid fa-xmark"></i></button></div>';
+    if (a.t === "notify") {
+      return '<div class="block">' + head +
+        '<input class="in" id="nTitle' + i + '" value="' + esc(a.title) + '" aria-label="Title">' +
+        '<textarea class="in" id="nMsg' + i + '" aria-label="Message">' + esc(a.msg) + '</textarea>' +
+        '<div class="ph" data-ph="' + i + '">' + ["{file}", "{progress}", "{layer}", "{duration}", "{reason}", "{nozzle}", "{bed}"].map(function (p) { return '<button>' + p + '</button>'; }).join("") + '</div>' +
+        '<div class="inline"><span class="seg" role="group" aria-label="Priority">' + ["low", "normal", "high"].map(function (p) { return '<button data-pri="' + i + ':' + p + '" class="' + (a.pri === p ? "on" : "") + '">' + p[0].toUpperCase() + p.slice(1) + '</button>'; }).join("") + '</span>' +
+        '<label class="check"><input type="checkbox" data-snap="' + i + '"' + (a.snap ? " checked" : "") + '><i class="fa-solid fa-camera"></i>Attach a snapshot</label></div></div>';
+    }
+    if (a.t === "macro") {
+      var m = MACROS.filter(function (x) { return x.n === a.n; })[0] || MACROS[0];
+      return '<div class="block">' + head +
+        '<div class="inline"><select class="sel" data-mac="' + i + '" aria-label="Macro">' + MACROS.map(function (x) { return '<option' + (x.n === a.n ? " selected" : "") + '>' + x.n + '</option>'; }).join("") + '</select>' +
+        '<input class="in mono wide" data-par="' + i + '" value="' + esc(a.p || m.params || "") + '" placeholder="KEY=VALUE" aria-label="Parameters" style="flex:1;min-width:120px"></div>' +
+        '<span class="h" style="color:var(--muted);font-size:11.5px">' + esc(m.d) + '</span>' +
+        (m.heats ? '<div class="confirm"><span><i class="fa-solid fa-fire-flame-curved"></i> ' + esc(m.n) + ' heats the printer. This rule could switch heaters on while nobody is watching.</span><label class="check"><input type="checkbox" id="heatOk">Allow this rule to heat</label></div>' : '') +
+        '<div class="blocked"><i class="fa-solid fa-lock"></i><span>Macros that move, home, probe or start a print aren’t listed: ' + BLOCKED + '.</span></div></div>';
+    }
+    return '<div class="block">' + head + '<div class="inline" style="color:var(--muted)">Sends TURN_OFF_HEATERS. Always allowed, even during a plot.</div></div>';
+  }
+  function renderEditor() {
+    var r = rules.filter(function (x) { return x.id === sel; })[0];
+    $("rname").value = r.name;
+    var h = '<div class="clause"><span class="word">when</span><div class="stack"><div class="block"><div class="bh"><i class="fa-solid ' + TRIG[r.trig.t].icon + ' lead"></i>' +
+      '<select class="sel" id="trig" aria-label="Trigger" style="flex:1">' + Object.keys(TRIG).map(function (k) { return '<option value="' + k + '"' + (k === r.trig.t ? " selected" : "") + '>' + TRIG[k].label + '</option>'; }).join("") + '</select></div>' + trigFields(r.trig) + '</div></div></div>';
+    h += '<div class="clause"><span class="word">and</span><div class="stack">' + r.cond.map(condBlock).join("") +
+      (r.cond.length < 3 ? '<button class="add" id="addC"><i class="fa-solid fa-plus"></i>Add condition</button>' : '') + '</div></div>';
+    h += '<div class="clause"><span class="word">do</span><div class="stack">' + r.act.map(actBlock).join("") +
+      (r.act.length < 3 ? '<div class="inline"><button class="add" data-adda="notify"><i class="fa-solid fa-bell"></i>Notify me</button><button class="add" data-adda="macro"><i class="fa-solid fa-terminal"></i>Run a macro</button><button class="add" data-adda="heaters"><i class="fa-solid fa-fire-flame-simple"></i>Heaters off</button></div>' : '') + '</div></div>';
+    h += '<div class="clause"><span class="word">limit</span><div class="stack"><div class="inline">Not again within <input class="in num" value="0" aria-label="Cooldown minutes"> minutes <span style="color:var(--muted)">· 0 = once per print or until it clears</span></div></div></div>';
+    var n = r.act.filter(function (a) { return a.t === "notify"; })[0];
+    if (n) {
+      var fill = function (s) { return esc(s).replace(/\{file\}/g, "bracket_v3.gcode").replace(/\{layer\}/g, "2").replace(/\{progress\}/g, "4 %").replace(/\{duration\}/g, "2 h 14 min").replace(/\{reason\}/g, "shut down: MCU timer too close").replace(/\{nozzle\}/g, "212").replace(/\{bed\}/g, "60"); };
+      h += '<div class="preview"><h3><i class="fa-solid fa-eye"></i>On your phone</h3><div class="phone"><span class="app-i"><i class="fa-solid fa-bell"></i></span><div><b>' + fill(n.title) +
+        (n.pri === "high" ? ' <i class="fa-solid fa-angles-up" style="color:var(--negative-ink);font-size:11px"></i>' : '') + '</b><p>' + fill(n.msg) + '</p>' +
+        (n.snap ? '<div class="snap"><i class="fa-solid fa-camera"></i><span>webcam snapshot</span></div>' : '') + '</div></div></div>';
+    }
+    $("ebody").innerHTML = h;
+    var st = $("estatus");
+    st.innerHTML = r.needs ? '<i class="fa-solid fa-pen" style="color:var(--warning-ink)"></i><span>' + esc(r.needs) + ', then switch the rule on.</span>'
+      : r.last && r.last.res === "bad" ? '<i class="fa-solid fa-triangle-exclamation im-warn" style="color:var(--negative-ink)"></i><span>Last run ' + esc(r.last.when) + ': ' + esc(r.last.text) + '. Check the webcam stream.</span>'
+      : '<span>Test sends the notification now with sample values. Macros run only if you tick it below.</span>';
+  }
+  function render() { renderList(); renderEditor(); }
+
+  document.addEventListener("click", function (e) {
+    var t = e.target.closest("button, .card, label");
+    if (!t) return;
+    var r = rules.filter(function (x) { return x.id === sel; })[0];
+    if (t.dataset.tog) { var rr = rules.filter(function (x) { return x.id === +t.dataset.tog; })[0]; rr.on = !rr.on; renderList(); e.stopPropagation(); return; }
+    if (t.classList.contains("card")) { sel = +t.dataset.id; render(); if (phone.matches) $("editor").classList.add("open"); return; }
+    if (t.id === "newRule" || t.id === "newRule2") {
+      var id = Math.max.apply(null, rules.map(function (x) { return x.id; })) + 1;
+      rules.push({ id: id, name: "New rule", on: false, trig: { t: "print_done", result: "complete", kind: "print" }, cond: [], act: [{ t: "notify", title: "Print finished", msg: "{file} took {duration}.", pri: "normal", snap: false }], last: null });
+      sel = id; render(); if (phone.matches) $("editor").classList.add("open"); $("rname").focus(); $("rname").select(); return;
+    }
+    if (t.id === "back") { $("editor").classList.remove("open"); return; }
+    if (t.id === "addC" && r.cond.length < 3) { r.cond.push({ t: "file", text: "" }); renderEditor(); return; }
+    if (t.dataset.rmc) { r.cond.splice(+t.dataset.rmc, 1); render(); return; }
+    if (t.dataset.rma) { if (r.act.length > 1) { r.act.splice(+t.dataset.rma, 1); render(); } return; }
+    if (t.dataset.adda && r.act.length < 3) {
+      r.act.push(t.dataset.adda === "notify" ? { t: "notify", title: "Printer", msg: "", pri: "normal", snap: false } : t.dataset.adda === "macro" ? { t: "macro", n: "COOLDOWN", p: "" } : { t: "heaters" });
+      render(); return;
+    }
+    if (t.dataset.pri) { var p = t.dataset.pri.split(":"); r.act[+p[0]].pri = p[1]; renderEditor(); return; }
+    if (t.parentElement && t.parentElement.dataset.ph) {
+      var ta = $("nMsg" + t.parentElement.dataset.ph); var s = ta.selectionStart || ta.value.length;
+      ta.value = ta.value.slice(0, s) + t.textContent + ta.value.slice(s); r.act[+t.parentElement.dataset.ph].msg = ta.value; ta.focus(); return;
+    }
+    if (t.id === "save") {
+      var heat = r.act.some(function (a) { return a.t === "macro" && (MACROS.filter(function (m) { return m.n === a.n; })[0] || {}).heats; });
+      if (heat && !($("heatOk") && $("heatOk").checked)) { $("estatus").innerHTML = '<i class="fa-solid fa-fire-flame-curved" style="color:var(--warning-ink)"></i><span>Tick “Allow this rule to heat” to save it, or pick a macro that doesn’t heat.</span>'; return; }
+      r.name = $("rname").value || "Untitled rule"; renderList();
+      $("estatus").innerHTML = '<i class="fa-solid fa-circle-check im-pop" style="color:var(--positive-ink)"></i><span>Saved.</span>'; return;
+    }
+    if (t.id === "test") {
+      $("estatus").innerHTML = '<i class="fa-solid fa-paper-plane im-pop" style="color:var(--positive-ink)"></i><span>Sent a test to kobra-q7m2… with sample values. COOLDOWN not run.</span>'; return;
+    }
+    if (t.id === "dup") { var c = JSON.parse(JSON.stringify(r)); c.id = Math.max.apply(null, rules.map(function (x) { return x.id; })) + 1; c.name = r.name + " copy"; c.on = false; c.starter = false; c.last = null; rules.push(c); sel = c.id; render(); return; }
+    if (t.id === "del") { $("dlgP").textContent = "“" + r.name + "” stops running. This can’t be undone."; $("dlg").hidden = false; $("dlgNo").focus(); return; }
+    if (t.id === "dlgNo") { $("dlg").hidden = true; return; }
+    if (t.id === "dlgYes") { rules = rules.filter(function (x) { return x.id !== sel; }); sel = rules[0].id; $("dlg").hidden = true; $("editor").classList.remove("open"); render(); return; }
+    if (t.id === "ntfyFold") { var o = $("ntfyBody").hidden; $("ntfyBody").hidden = !o; t.setAttribute("aria-expanded", String(o)); return; }
+    if (t.id === "ntfyTest") { $("testRes").hidden = false; $("testRes").innerHTML = '<i class="fa-solid fa-circle-check im-pop"></i>Sent. Check your phone.'; return; }
+    if (t.id === "newTopic") { var a = "abcdefghijklmnopqrstuvwxyz0123456789", v = "kobra-"; for (var i = 0; i < 20; i++) v += a[Math.floor(Math.random() * a.length)]; $("topic").value = v; $("topicSum").textContent = "ntfy.sh/" + v; drawQR(v); return; }
+    if (t.id === "copyTopic") { var txt = $("server").value + "/" + $("topic").value; try { navigator.clipboard.writeText(txt).catch(function () { $("topic").select(); }); } catch (er) { $("topic").select(); } return; }
+    if (t.dataset.demo) {
+      document.querySelectorAll("[data-demo]").forEach(function (b) { b.classList.toggle("on", b === t); });
+      var first = t.dataset.demo === "setup";
+      $("ntfyBody").hidden = !first; $("ntfyFold").setAttribute("aria-expanded", String(first));
+      $("ntfySum").innerHTML = first ? "Not set up yet. Scan the code with the ntfy app, then send a test." : 'Sending to <b id="topicSum">ntfy.sh/' + esc($("topic").value) + '</b> · test sent 2 h ago';
+      rules.forEach(function (x) { if (first) { x.on = false; x.last = null; x.live = false; } });
+      if (!first) { rules[0].on = rules[1].on = rules[2].on = true; }
+      render(); return;
+    }
+  });
+  document.addEventListener("change", function (e) {
+    var r = rules.filter(function (x) { return x.id === sel; })[0], t = e.target;
+    if (t.id === "trig") { var k = t.value; r.trig = k === "layer" ? { t: k, layer: 2 } : k === "idle" ? { t: k, minutes: 10 } : k === "print_done" ? { t: k, result: "complete" } : { t: k }; render(); }
+    else if (t.dataset.mac) { var m = MACROS.filter(function (x) { return x.n === t.value; })[0]; r.act[+t.dataset.mac] = { t: "macro", n: t.value, p: m.params || "" }; render(); }
+    else if (t.dataset.snap) { r.act[+t.dataset.snap].snap = t.checked; renderEditor(); }
+    else if (t.dataset.par !== undefined) { r.act[+t.dataset.par].p = t.value; if (r.needs && /ADVANCE=\d/.test(t.value)) { delete r.needs; render(); } }
+  });
+  document.addEventListener("input", function (e) {
+    var t = e.target, r = rules.filter(function (x) { return x.id === sel; })[0];
+    if (t.id && t.id.indexOf("nTitle") === 0) r.act[+t.id.slice(6)].title = t.value;
+    if (t.id && t.id.indexOf("nMsg") === 0) r.act[+t.id.slice(4)].msg = t.value;
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && !$("dlg").hidden) $("dlg").hidden = true;
+    if ((e.key === "Enter" || e.key === " ") && e.target.classList && e.target.classList.contains("card")) { e.preventDefault(); e.target.click(); }
+  });
+
+  // Placeholder QR pattern (finder squares + seeded modules); the product renders a real QR code.
+  function drawQR(seed) {
+    var c = $("qr"), x = c.getContext("2d"), n = 29, h = 0;
+    for (var i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) >>> 0;
+    x.fillStyle = "#fff"; x.fillRect(0, 0, n, n); x.fillStyle = "#111";
+    for (var yy = 0; yy < n; yy++) for (var xx = 0; xx < n; xx++) { h = (h * 1103515245 + 12345) >>> 0; if ((h >>> 16) & 1) x.fillRect(xx, yy, 1, 1); }
+    [[0, 0], [n - 7, 0], [0, n - 7]].forEach(function (p) { x.fillStyle = "#fff"; x.fillRect(p[0] - 1 < 0 ? 0 : p[0] - 1, p[1] - 1 < 0 ? 0 : p[1] - 1, 9, 9); x.fillStyle = "#111"; x.fillRect(p[0], p[1], 7, 7); x.fillStyle = "#fff"; x.fillRect(p[0] + 1, p[1] + 1, 5, 5); x.fillStyle = "#111"; x.fillRect(p[0] + 2, p[1] + 2, 3, 3); });
+  }
+  drawQR($("topic").value);
+  render();
+})();
+</script>
