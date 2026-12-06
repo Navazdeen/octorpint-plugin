@@ -5,7 +5,7 @@
 const { chromium } = require("playwright"); const fs = require("fs");
 const R = [], BLOCKED = [], TEMPS = [];
 function ok(n, p, d) { R.push((p ? "PASS " : "FAIL ") + n + (d !== undefined ? " - " + (typeof d === "string" ? d : JSON.stringify(d)).slice(0, 300) : "")); }
-const SHOT = "/home/navaz/kobra-printer/shots/hero-";
+const SHOT = require("os").homedir() + "/kobra-printer/shots/hero-";
 const DELAY = {};   // url regexp source -> ms to hold a GET (skeleton checks)
 
 async function open(b, w, h, route, opts) {

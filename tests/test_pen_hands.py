@@ -219,3 +219,7 @@ def test_settings_token_is_a_restricted_path():
 
 def test_pengpt_accepts_user_hand():
     assert plot_api.pengpt_validate({"mode": "write", "hand": "user:my-hand-1a2b"})["hand"] == "user:my-hand-1a2b"
+    # the hand's name, so a note whose hand was deleted can say which one it was
+    assert plot_api.pengpt_validate({"mode": "write", "hand": "user:my-hand-1a2b", "handName": "My hand"})["handName"] == "My hand"
+    with pytest.raises(plot_api.Refused):
+        plot_api.pengpt_validate({"mode": "write", "handName": "x" * 201})

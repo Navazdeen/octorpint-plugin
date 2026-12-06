@@ -4,7 +4,7 @@ const { chromium } = require("playwright"); const fs = require("fs");
 const R = []; const ONLY = process.argv[2] || "all"; const BLOCKED = []; let FORCE_RUN_FAIL = false; let FORCE_403 = false; let FORCE_RUN_500 = false; let FORCE_UNCHANGED = false;
 function ok(n, p, d) { R.push((p ? "PASS " : "FAIL ") + n + (d !== undefined ? " - " + (typeof d === "string" ? d : JSON.stringify(d)).slice(0, +process.env.DET || 220) : "")); }
 const VM = "ko.dataFor(document.getElementById('kui'))";
-const SHOTS = "/home/navaz/kobra-printer/shots/";
+const SHOTS = require("os").homedir() + "/kobra-printer/shots/";
 async function open(b, w, h, route, opts) {
   const ctx = await b.newContext(Object.assign({ viewport: { width: w, height: h } }, opts || {}));
   await ctx.addCookies(JSON.parse(fs.readFileSync(__dirname + "/.session.json", "utf8")).cookies);

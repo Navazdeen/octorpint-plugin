@@ -16,8 +16,8 @@ const { chromium } = require("playwright"); const fs = require("fs"); const path
 const R = []; const MODE = process.argv[2] || "all"; const BLOCKED = []; const PLOT_CALLS = [];
 function ok(n, p, d) { R.push((p ? "PASS " : "FAIL ") + n + (d !== undefined ? " - " + (typeof d === "string" ? d : JSON.stringify(d)).slice(0, +process.env.DET || 260) : "")); }
 const VM = "ko.dataFor(document.getElementById('kui'))";
-const SHOTS = "/home/navaz/kobra-printer/shots/";
-const REPO = process.env.KUI_REPO || "/home/navaz/kobra-printer/octorpint-plugin-plot";
+const SHOTS = require("os").homedir() + "/kobra-printer/shots/";
+const REPO = process.env.KUI_REPO || require("os").homedir() + "/kobra-printer/octorpint-plugin-plot";
 const REF = REPO + "/docs/superpowers/specs/assets/2026-10-21-plot-reference.html";
 const FIXTURE = REPO + "/tests/plot/fixtures/Gerber_PCB_555 timer_2026-10-21.zip";
 require(REPO + "/kobra_ui/static/vendor/plotlibs.js");   // JSZip, to take the fixture's top copper apart for the compare check
@@ -583,7 +583,7 @@ async function bench(b) {
   const escClosed = await p.evaluate(() => !document.getElementById("kui-plot-drawer").classList.contains("open"));
   ok("W settings drawer (opens over the panel, all fields, out-of-range refused inline, Defaults, closes)", dr.open && dr.over && dr.vis === "visible"
     && dr.vals.join() === "tip=0.40,overlap=25,offx=+28.0,offy=\u22124.5,drawSpeed=20,travelSpeed=120,press=0.5,lift=2.0,dwellMs=80,zSpeed=8,passes=2,holeMin=0.6,plateW=186,plateH=200"
-    && dr.fill.join() === "hatch:true,rings:false" && dr.mirror === true && /41 m drawn of about 100 m/.test(dr.life || "") && dr.meter === "scaleX(0.41)" && dr.groups.join() === "Pen,Motion,Fill,This pen"
+    && dr.fill.join() === "hatch:true,rings:false" && dr.mirror === true && /41 m drawn of about 100 m/.test(dr.life || "") && dr.meter === "scaleX(0.41)" && dr.groups.join() === "Pen,Motion,Fill,Hand service,This pen"
     && /0\.1.*2/.test(bad.err) && bad.calls.length === 0 && good.length === 1 && good[0] === 'POST /settings {"settings":{"tip":0.5}}' && chg
     && pass.length === 1 && /^POST \/designs\/motor-driver-a1b2 \{"settings":\{.*"passes":1/.test(pass[0])
     && defs.some(c => /^POST \/settings \{"settings":\{.*"tip":0.4/.test(c) && !/penOffset/.test(c)) && defs.some(c => /^POST \/designs\/motor-driver-a1b2 \{"settings":\{/.test(c) && !/passes/.test(c)) && tipAfter === "0.40"
@@ -1003,7 +1003,7 @@ async function shots(b) {
   }
   // the product: six designs like the reference's, thumbnails from real boards (samples, served from here only)
   await seedLibrary();
-  const S = "/home/navaz/kobra-printer/samples/boards/", sample = (dir, names) => Object.fromEntries(names.map(n => [n, fs.readFileSync(S + dir + "/" + n)]));
+  const S = require("os").homedir() + "/kobra-printer/samples/boards/", sample = (dir, names) => Object.fromEntries(names.map(n => [n, fs.readFileSync(S + dir + "/" + n)]));
   const zipBuf = fs.readFileSync(FIXTURE), h = (id, rv, layer, secs, passes, pen, result, ago) => ({ id, revision: rv, layer, seconds: secs, passes, pen_mm: pen, result, note: "", created: NOW - ago * DAY });
   FAKE = {}; FILES = {};
   design("motor-driver-a1b2", "Motor driver", "motor-driver-v3.zip", [[sample("usbvil", ["pic18f14k50.gtl", "pic18f14k50.gbl", "pic18f14k50.txt", "pic18f14k50.gko"]), [52, 38], ["top", "bottom", "drill", "outline"], 30],
@@ -1049,7 +1049,7 @@ async function shots(b) {
 async function drawShots(b) {
   const SIZES = [[1600, 900], [1366, 768], [900, 1100], [390, 844]];
   await seedLibrary();
-  const S = "/home/navaz/kobra-printer/samples/boards/", sample = (dir, names) => Object.fromEntries(names.map(n => [n, fs.readFileSync(S + dir + "/" + n)]));
+  const S = require("os").homedir() + "/kobra-printer/samples/boards/", sample = (dir, names) => Object.fromEntries(names.map(n => [n, fs.readFileSync(S + dir + "/" + n)]));
   const files = sample("usbvil", ["pic18f14k50.gtl", "pic18f14k50.gbl", "pic18f14k50.txt", "pic18f14k50.gko"]);
   design("motor-driver-a1b2", "Motor driver", "motor-driver-v3.zip", [[files, [52, 38], ["top", "bottom", "drill", "outline"], 30], [files, [52, 38], ["top", "bottom", "drill", "outline"], 9]], [], { created: NOW - 60 * DAY });
   for (const [w, hh] of SIZES) {

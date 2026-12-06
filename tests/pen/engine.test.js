@@ -100,3 +100,14 @@ test("cancel stops writing and drawing, not a model that is loading", async () =
     w.emit({ id: w.sent[0].id, ready: true, writers: ["sam"], fast: true });
     assert.deepEqual(await loading, { writers: ["sam"], fast: true });
 });
+
+test("write passes a vector writer and topK", async () => {
+    const { e } = make((m, w) => { if (m.text !== undefined) w.emit({ id: m.id, done: true, ms: 1 }); });
+    const v = new Float32Array(208).fill(0.25);
+    await e.write("hello", { writer: v, neat: 0.6, seed: 3, topK: 5 }, () => {});
+    const m = FakeWorker.last.sent[0];
+    assert.ok(m.writer instanceof Float32Array && m.writer.length === 208);
+    assert.equal(m.topK, 5); assert.equal(m.temperature, 0.6); assert.equal(m.seed, 3);
+    await e.write("hello", { writer: "sam", neat: 0.3 }, () => {});
+    assert.equal(FakeWorker.last.sent[1].topK, null);                // stock hands: the worker's default sampling
+});

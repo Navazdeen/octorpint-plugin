@@ -32,6 +32,13 @@ editor, and keeps every OctoPrint dialog working on top of it.
   (Apache-2.0). The models (82 MB) are downloaded once to the printer from PenGPT's release and checked by SHA-256.
   A note is saved as a design of `sheet-NN.svg` files drawn 1:1, one sheet after another, with a "Next sheet" card
   between them; a drawing is one `drawing.svg`. "Edit in the studio" reopens either with its settings.
+- **My hand (pen studio, 3.8.0):** **Add a hand** fits your own handwriting. Plot the template (or download it to
+  print), write the 16 words in their boxes, and upload a photo. The `pen-hand` service on a home-lab board
+  (`services/pen_hand`) traces each word and fits a style in a few minutes; the studio shows each word as it's
+  traced and writes a test line in the new hand. Saved hands come first in the hand chips (rename and delete under
+  **More hands**). A note written in a deleted hand falls back to `sam` and says so. Set the service's address
+  (`http://<board>:8765`) and token (`~/pen-hand/token` on the board) under Plot settings → Hand service; the token
+  stays on the printer and is never sent to the browser.
 - A large **Emergency stop** on every screen, sent straight to Klipper's API socket as well as over
   serial (M112).
 

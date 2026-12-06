@@ -2,7 +2,8 @@
  *
  * create({url, workerUrl, Worker}) -> engine          url: the weights route; workerUrl: static/vendor/pengpt/pen_worker.js
  *   engine.load(mode: "write"|"draw", onProgress(got, total, file: "hand"|"sketch"|"words")) -> Promise<{writers, fast}>
- *   engine.write(text, {writer, neat, seed}, onPoints(points: Float32Array)) -> Promise<{ms}>
+ *   engine.write(text, {writer, neat, seed, topK}, onPoints(points: Float32Array)) -> Promise<{ms}>
+ *     writer: a stock hand's name, or a fitted style (Float32Array, the user's own hand); topK: sample from the k likeliest
  *   engine.draw(prompt, {n, seed, literal, dense}, onPoints(k, points)) -> Promise<{ms}>
  *   engine.pause(on), engine.cancel()                  cancel rejects running writes and draws with {cancelled: true}; loads run on
  * cleanText(s) -> {text, dropped}                       what the hand model can write; the rest is dropped and counted
@@ -60,7 +61,7 @@
         return {
             load: function (mode, onProgress) { progress = onProgress || null; return call(files(mode)); },
             write: function (text, w, onPoints) {
-                return call(Object.assign(files("write"), { text: text, writer: w.writer, temperature: w.neat, seed: w.seed || 0 }),
+                return call(Object.assign(files("write"), { text: text, writer: w.writer, temperature: w.neat, seed: w.seed || 0, topK: w.topK || null }),
                     function (k, p) { onPoints(p); });
             },
             draw: function (prompt, d, onPoints) {

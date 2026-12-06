@@ -12,7 +12,7 @@ function ok(n, p, d) { R.push((p ? "PASS " : "FAIL ") + n + (d !== undefined ? "
     return { cls: t.className, display: getComputedStyle(t).display, cols: getComputedStyle(t).gridTemplateColumns, w: Math.round(r.width), imgW: Math.round(ir.width), imgH: Math.round(ir.height), html: t.innerHTML.slice(0, 160) }; });
   ok("file tile thumbnail fills the tile width", m && m.imgW >= m.w * 0.8, m);
   ok("file tile isn't styled as a deck tile", m && m.cols.split(" ").length < 3, m);
-  await p.screenshot({ path: "/home/navaz/kobra-printer/shots/files-check.png", clip: { x: 0, y: 0, width: 1200, height: 500 } });
+  await p.screenshot({ path: require("os").homedir() + "/kobra-printer/shots/files-check.png", clip: { x: 0, y: 0, width: 1200, height: 500 } });
   // clicking a file selects it (the deck must not replace the Files view's click handler)
   await p.click('#kui section[aria-labelledby="kui-h1-files"] .tiles > .tile:nth-child(2)'); await p.waitForTimeout(300);
   const sel = await p.evaluate(() => ko.dataFor(document.getElementById("kui")).selectedPath());

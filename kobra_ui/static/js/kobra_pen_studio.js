@@ -6,12 +6,15 @@
  * self.penStudio()            null | "write" | "draw"
  * self.penOpen(mode, id?)     opens a studio (?kui=plot&studio=<mode>[&design=<id>]); with id, its latest settings
  * self.penSave()              uploads (a new design, or a revision of the one being edited), then self.plotOpen(id, rev)
+ *
+ * The user's own hands (spec 2026-12-06-pen-hand §5): fitted on the Rock 5C from a photo of the template sheet, kept by the
+ * plugin (/pen/hands). A hand is "user:<id>" in penHand and in a note's meta; its style (Float32Array) goes to the engine.
  */
 window.KobraPenStudio = function (self, h) {
     "use strict";
     var PLUGIN = h.PLUGIN, E = window.KobraPenEngine, T = window.KobraPenPdf, L = window.KobraPenLayout, S = window.KobraPenSvg;
     if (!E || !T || !L || !S) return;
-    var SHEET = [180, 190], MAX_SHEETS = 20, TEXT_MAX = 65536, CAPTION_XH = 4;
+    var SHEET = [180, 190], MAX_SHEETS = 20, TEXT_MAX = 65536, CAPTION_XH = 4, TPL = window.KobraPenTemplate;
     // PenGPT's own ideas (web/index.html, IDEAS), for "Surprise me" and the Ideas chips
     var IDEAS = ("a cat|a rabbit|a castle|a bicycle|a sunflower|a tennis racket|a teapot with a face|a snail on wheels|an elephant with wings|" +
         "a mushroom house|a pumpkin with cat ears|an owl wearing glasses|a whale on wheels|a lighthouse|a sailboat|a pickup truck|a cactus with legs|" +
@@ -144,7 +147,10 @@ window.KobraPenStudio = function (self, h) {
         var g = (rev && rev.pengpt) || {};
         if (mode === "write") {
             if (typeof g.text === "string") self.penText(g.text);
-            if (g.hand) { self.penHand(g.hand); extraHand(g.hand); }
+            if (g.hand && userId(g.hand) && !userHand(userId(g.hand))) {
+                self.penHand("sam");
+                self.penHandGone("The hand '" + (g.handName || "your hand") + "' was deleted; this note now uses 'sam'");
+            } else if (g.hand) { self.penHand(g.hand); extraHand(g.hand); }
             if (isFinite(g.neat)) self.penNeat(g.neat);
             if (isFinite(g.xHeightMm)) self.penXh(g.xHeightMm);
             if (isFinite(g.lineMm)) self.penLineMm(g.lineMm);
@@ -162,7 +168,7 @@ window.KobraPenStudio = function (self, h) {
         if (g.pen) self.penPen(g.pen);
     }
     function reset(mode) {
-        self.penErr(""); dirty(false); editing(null);
+        self.penErr(""); dirty(false); editing(null); self.penHandGone(""); self.penAddClose();
         if (engine) engine.cancel();
         if (mode === "write") {
             self.penText(""); self.penSource(null); words([]); self.penView("ink"); self.penCur(0); writtenKey = null; self.penDropped(0);
@@ -177,8 +183,10 @@ window.KobraPenStudio = function (self, h) {
         self.penStudio(mode);
         if (self.route && self.route() !== "plot") self.route("plot");
         self.penModel({ state: "idle" });
+        var hands = mode === "write" ? loadUserHands() : Promise.resolve();
         if (id) {
-            jq(OctoPrint.get(url("/plot/designs/" + encodeURIComponent(id)))).then(function (d) {
+            Promise.all([jq(OctoPrint.get(url("/plot/designs/" + encodeURIComponent(id)))), hands]).then(function (got) {
+                var d = got[0];
                 if (self.penStudio() !== mode) return;
                 var r = (d.revisions || [])[d.revisions.length - 1];
                 editing({ id: d.id, name: d.name });
@@ -225,16 +233,24 @@ window.KobraPenStudio = function (self, h) {
     self.penHands = ko.observableArray([]);
     self.penHand = ko.observable("sam");
     var handChips = ko.observableArray([]);
-    self.penHandChips = ko.pureComputed(function () { return handChips(); });
     function gotHands(list) {
         self.penHands(list || []);
         var first = (list || []).slice(0, 3), cur = self.penHand();
-        if (list && list.length && list.indexOf(cur) < 0) { cur = list.indexOf("sam") >= 0 ? "sam" : list[0]; self.penHand(cur); }
-        if (cur && first.indexOf(cur) < 0) first.push(cur);
+        if (list && list.length && !userId(cur) && list.indexOf(cur) < 0) { cur = list.indexOf("sam") >= 0 ? "sam" : list[0]; self.penHand(cur); }
+        if (cur && !userId(cur) && first.indexOf(cur) < 0) first.push(cur);
         handChips(first);
     }
-    function extraHand(name) { if (handChips().indexOf(name) < 0) handChips.push(name); }
-    self.penHandPick = function (name) { self.penHand(name); };
+    function extraHand(name) { if (!userId(name) && handChips().indexOf(name) < 0) handChips.push(name); }
+    // chips: the user's hands first (marked fa-user-pen), then the stock hands
+    self.penHandChips = ko.pureComputed(function () {
+        return self.penUserHands().map(function (h) { return { key: "user:" + h.id, label: h.name, user: true }; })
+            .concat(handChips().map(function (n) { return { key: n, label: n, user: false }; }));
+    });
+    self.penHandPick = function (row) {
+        var key = typeof row === "string" ? row : row.key, id = userId(key);
+        self.penHandGone(""); self.penHand(key);
+        if (id) styleOf(id).then(function (st) { if (self.penHand() === key) self.penNeat(Math.max(0, Math.min(1, st.temperature))); }, function () {});
+    };
     self.penAnotherHand = function () {
         var list = self.penHands(); if (!list.length) return;
         var pick = list[Math.floor(Math.random() * list.length)];
@@ -307,12 +323,12 @@ window.KobraPenStudio = function (self, h) {
         if (!blocks.length) { writing(null); return; }
         writing({ done: 0, total: total, my: my });
         dirty(true);
-        var chain = Promise.resolve();
+        var wr = null, chain = writerFor(self.penHand()).then(function (w) { wr = w; });
         blocks.forEach(function (b, bi) {
             chain = chain.then(function () {
                 if (!writing() || writing().my !== my) throw { cancelled: true };
                 var ws = b.text.split(" "), j = 0;
-                return eng().write(b.text, { writer: self.penHand(), neat: Number(self.penNeat()), seed: 0 }, function (points) {
+                return eng().write(b.text, { writer: wr.writer, topK: wr.topK, neat: Number(self.penNeat()), seed: 0 }, function (points) {
                     out.push(L.toWord(ws[j] || "", points, bi, b.type)); j++;
                     if (writing() && writing().my === my) { writing({ done: out.length, total: total, my: my }); words(out.slice()); }
                 });
@@ -502,6 +518,8 @@ window.KobraPenStudio = function (self, h) {
             var files = sheets.map(function (s, i) { return { name: "sheet-" + (i < 9 ? "0" : "") + (i + 1) + ".svg", text: S.sheetSvg(s.strokes, { sheetMm: sz, color: pen.color }) }; });
             var meta = { kind: "pen-note", size_mm: sz, pengpt: { mode: "write", text: text, hand: self.penHand(), neat: Number(self.penNeat()), xHeightMm: Number(self.penXh()),
                 lineMm: Number(self.penLineMm()), marginMm: Number(self.penMarginMm()), sheetMm: sz, pen: pen.id } };
+            var uh = userHand(userId(self.penHand()));
+            if (uh) meta.pengpt.handName = uh.name;
             if (self.penSource()) meta.pengpt.source = String(self.penSource().name).slice(0, 200);
             var src = self.penSource() ? self.penSource().name.replace(/\.pdf$/i, "") : (T.textToBlocks(text)[0] || {}).text;
             job = Promise.resolve().then(function () { return upload(files, meta, nameFrom(src, "Handwritten note")); });
@@ -528,8 +546,200 @@ window.KobraPenStudio = function (self, h) {
         });
     };
 
+    /* ====================== the user's own hands (spec 2026-12-06-pen-hand §5) ====================== */
+    var TEST_LINE = "The quick brown fox jumps over the lazy dog", OFFLINE = "The hand service on the Rock 5C isn't answering";
+    var TEMPLATE_SOURCE = "pen-hand template v1", FIT_EVERY = 2000, FIT_MISSES = 5, USER_TOPK = 5;
+    self.penUserHands = ko.observableArray([]);           // [{id, name, made, words_used}]
+    self.penHandGone = ko.observable("");                 // "The hand 'X' was deleted; this note now uses 'sam'"
+    var styles = {};                                      // id -> Promise<{style: Float32Array, temperature}>, loaded once
+    function userId(h) { var m = /^user:(.+)$/.exec(h || ""); return m ? m[1] : null; }
+    function userHand(id) { return id ? self.penUserHands().filter(function (x) { return x.id === id; })[0] || null : null; }
+    function loadUserHands() {
+        return jq(OctoPrint.get(url("/pen/hands"))).then(function (r) { self.penUserHands((r && r.hands) || []); }, function () {});
+    }
+    function styleOf(id) {
+        if (!styles[id]) styles[id] = jq(OctoPrint.get(url("/pen/hands/" + encodeURIComponent(id)))).then(function (h) {
+            return { style: Float32Array.from(h.style), temperature: Number(h.temperature) };
+        }, function (x) { delete styles[id]; throw x; });
+        return styles[id];
+    }
+    // what the engine is given for a hand: a stock hand's name, or the user's style with top-k sampling
+    function writerFor(hand) {
+        var id = userId(hand);
+        if (!id) return Promise.resolve({ writer: hand, topK: null });
+        return styleOf(id).then(function (st) { return { writer: st.style, topK: USER_TOPK }; },
+            function (x) { throw new Error("the hand '" + ((userHand(id) || {}).name || id) + "' couldn't be read: " + errText(x, "OctoPrint didn't answer")); });
+    }
+    function oneLine(words) {                             // written words laid on one line, in model units
+        var x = 0, out = [];
+        words.forEach(function (w) { w.strokes.forEach(function (st) { out.push(st.map(function (q) { return [x + q[0], q[1]]; })); }); x += w.width + 0.16; });
+        return out;
+    }
+
+    /* ---- Add a hand: 1 the template, 2 a photo and a name, 3 the fit ---- */
+    self.penAdd = ko.observable(false);
+    self.penSvc = ko.observable({ state: "checking" });   // checking | up | down (reason)
+    self.penFit = ko.observable({ state: "idle" });       // idle | uploading | running | done | failed; {job, step, words, result, error}
+    self.penHandName = ko.observable("My hand");
+    self.penTest = ko.observable(null);                   // {d, vb}: the test line in the new hand
+    var fitTimer = null, fitMisses = 0, fitRun = 0;
+    function stopFit() { clearTimeout(fitTimer); fitTimer = null; fitRun++; }
+    function checkSvc() {
+        self.penSvc({ state: "checking" });
+        jq(OctoPrint.get(url("/pen/hands/status"))).then(function (st) {
+            self.penSvc(st && st.up ? { state: "up" } : { state: "down", reason: (st && st.reason) || OFFLINE });
+        }, function () { self.penSvc({ state: "down", reason: OFFLINE }); });
+    }
+    self.penAddHand = function () { stopFit(); self.penFit({ state: "idle" }); self.penTest(null); self.penHandName("My hand"); self.penAdd(true); checkSvc(); };
+    self.penAddClose = function () { stopFit(); self.penAdd(false); };
+    self.penFitAgain = function () { stopFit(); self.penFit({ state: "idle" }); self.penTest(null); checkSvc(); };
+    self.penHandPhotoPick = function () { var i = document.getElementById("kui-pen-handphoto"); if (i) { i.value = ""; i.click(); } };
+    self.penHandPhoto = function (d, e) {
+        var f = e.target.files && e.target.files[0]; if (!f) return;
+        if (f.size > 15 * 1024 * 1024) { self.penFit({ state: "failed", error: "The photo is too big (15 MB at most)." }); return; }
+        stopFit();
+        var run = fitRun, fd = new FormData();
+        fd.append("photo", f, f.name || "photo.jpg");
+        self.penTest(null);
+        self.penFit({ state: "uploading" });
+        jq(OctoPrint.ajax("POST", url("/pen/hands/fit"), { data: fd, processData: false, contentType: false })).then(function (r) {
+            if (run !== fitRun) return;
+            fitMisses = 0;
+            self.penFit({ state: "running", job: r.job, step: "queued", words: [] });
+            pollFit(run, r.job);
+        }, function (x) {
+            if (run !== fitRun) return;
+            if (x && x.status === 503) self.penSvc({ state: "down", reason: OFFLINE });
+            self.penFit({ state: "failed", error: errText(x, OFFLINE) });
+        });
+    };
+    function pollFit(run, job) {
+        fitTimer = setTimeout(function () {
+            if (run !== fitRun || !self.penAdd()) return;
+            jq(OctoPrint.get(url("/pen/hands/fit/" + encodeURIComponent(job)))).then(function (j) {
+                if (run !== fitRun) return;
+                fitMisses = 0;
+                var st = { state: j.state === "done" ? "done" : j.state === "failed" ? "failed" : "running", job: job, step: j.step || "", words: j.words || [] };
+                if (j.state === "failed") st.error = j.reason || "The fit didn't work. Try another photo.";
+                if (j.state === "done") st.result = j.result;
+                self.penFit(st);
+                if (j.state === "done") writeTest(run, j.result);
+                else if (j.state !== "failed") pollFit(run, job);
+            }, function (x) {
+                if (run !== fitRun) return;
+                if (x && x.status === 404) { self.penFit({ state: "failed", error: "That fit expired. Try the photo again." }); return; }
+                if (++fitMisses < FIT_MISSES) return pollFit(run, job);
+                self.penSvc({ state: "down", reason: OFFLINE });
+                self.penFit({ state: "failed", error: OFFLINE });
+            });
+        }, FIT_EVERY);
+    }
+    function writeTest(run, result) {                     // the new hand writes the test line, live
+        var style = Float32Array.from(result.style), words = [], parts = TEST_LINE.split(" ");
+        var draw = function () {
+            var st = oneLine(words); if (!st.length) return;
+            var b = bbox(st), w = Math.max(b[2] - b[0], 1e-3), hh = Math.max(b[3] - b[1], 1e-3), pad = hh * 0.25;
+            self.penTest({ d: pathD(st), vb: [b[0] - pad, b[1] - pad, w + 2 * pad, hh + 2 * pad].map(function (v) { return v.toFixed(3); }).join(" "), sw: (hh / 40).toFixed(4) });
+        };
+        loadModel("write").then(function () {
+            if (run !== fitRun) return null;
+            return eng().write(TEST_LINE, { writer: style, neat: Number(result.temperature), topK: USER_TOPK, seed: 0 }, function (points) {
+                if (run !== fitRun) return;
+                words.push(L.toWord(parts[words.length] || "", points, 0, "p")); draw();
+            });
+        }).then(null, function (x) { if (!(x && x.cancelled) && run === fitRun) self.penErr("The new hand couldn't write: " + dot(errText(x, "the engine stopped"))); });
+    }
+    self.penFitWords = ko.pureComputed(function () {
+        var f = self.penFit(), words = f.words && f.words.length ? f.words : (TPL ? TPL.V1.boxes : []).map(function (b) { return { word: b.word, state: "pending" }; });
+        return words.map(function (w) {
+            var st = w.state === "ok" ? "ok" : w.state || "pending";
+            return { word: w.word, state: st, read: w.read || "", icon: { ok: "fa-circle-check", empty: "fa-circle-minus", rejected: "fa-circle-xmark", pending: "fa-circle" }[st] || "fa-circle",
+                     title: st === "rejected" ? "Read as “" + (w.read || "?") + "”, so it was left out" : st === "empty" ? "Left empty" : st === "ok" ? "Traced" : "Waiting" };
+        });
+    });
+    self.penFitLine = ko.pureComputed(function () {
+        var f = self.penFit(), ws = f.words || [];
+        var done = ws.filter(function (w) { return w.state !== "pending"; }).length, ok = ws.filter(function (w) { return w.state === "ok"; }).length;
+        if (f.state === "uploading") return "Sending the photo to the Rock 5C…";
+        if (f.state === "running") return f.step === "fitting" ? "Fitting your style from " + Math.min(ok, 8) + " words…" : f.step === "tracing" ? "Tracing word " + Math.min(done + 1, ws.length) + " of " + ws.length + " · on the Rock 5C" : "Finding the sheet…";
+        if (f.state === "done") return "Fitted from " + ((f.result || {}).words_used || ok) + " words. This is how it writes:";
+        if (f.state === "failed") return f.error || "The fit didn't work.";
+        return "";
+    });
+    self.penHandSave = function () {
+        var f = self.penFit(); if (f.state !== "done") return;
+        var name = String(self.penHandName() || "").replace(/\s+/g, " ").trim() || "My hand";
+        jq(OctoPrint.postJson(url("/pen/hands"), { job: f.job, name: name })).then(function (h) {
+            styles[h.id] = Promise.resolve({ style: Float32Array.from(f.result.style), temperature: Number(f.result.temperature) });
+            return loadUserHands().then(function () {
+                self.penAddClose();
+                self.penHandPick({ key: "user:" + h.id });
+                self.toast("Saved your hand", "good", "“" + h.name + "” is first in the hand chips.");
+            });
+        }, function (x) { self.penFit(Object.assign({}, f, { saveError: "Couldn't save the hand: " + dot(errText(x, "OctoPrint didn't answer")) })); });
+    };
+
+    /* ---- the template: plot it on the workbench, or download it to print ---- */
+    self.penTplPlot = function () {
+        if (!TPL) return;
+        var t = TPL.V1, fd = new FormData(), svg = TPL.sheet(t);
+        fd.append("file0", new File([svg], "drawing.svg", { type: "image/svg+xml" }), "drawing.svg");
+        fd.append("as", "new"); fd.append("name", "Handwriting template");
+        fd.append("meta", JSON.stringify({ kind: "pen-drawing", size_mm: t.sheetMm.slice(), pengpt: { mode: "draw", source: TEMPLATE_SOURCE } }));
+        jq(OctoPrint.ajax("POST", url("/plot/upload"), { data: fd, processData: false, contentType: false })).then(function (r) {
+            self.penAddClose(); dirty(false);
+            if (engine) engine.cancel();
+            self.penStudio(null);
+            var opened = function () { self.plotOpen(r.design, r.revision); };
+            if (self.plotLoad) { var l = self.plotLoad(); if (l && l.always) l.always(opened); else opened(); } else opened();
+            self.toast("The template is on the workbench", "good", "Put a " + t.sheetMm[0] + " × " + t.sheetMm[1] + " mm sheet on, touch off, frame and draw as usual.");
+        }, function (x) { self.penErr("Couldn't save the template: " + dot(errText(x, "OctoPrint didn't answer"))); });
+    };
+    self.penTplDownload = function () {
+        if (!TPL) return;
+        var a = document.createElement("a"), u = URL.createObjectURL(new Blob([TPL.sheet(TPL.V1)], { type: "image/svg+xml" }));
+        a.href = u; a.download = "handwriting-template.svg"; document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(function () { URL.revokeObjectURL(u); }, 5000);
+    };
+
+    /* ---- More hands: the user's hands (rename, delete) first, then the stock hands ---- */
+    self.penMore = ko.observable(false);
+    self.penMoreToggle = function () { self.penMore(!self.penMore()); if (self.penMore()) loadUserHands(); };
+    self.penHandRename = function (h) {
+        self.prompt({ title: "Rename the hand", label: "Name", button: "Rename", icon: "fa-pen", value: h.name, action: function (v) {
+            if (!v) return;
+            jq(OctoPrint.ajax("PATCH", url("/pen/hands/" + encodeURIComponent(h.id)), { data: JSON.stringify({ name: v }), contentType: "application/json; charset=UTF-8", dataType: "json" }))
+                .then(loadUserHands, function (x) { self.penErr("Couldn't rename the hand: " + dot(errText(x, "OctoPrint didn't answer"))); });
+        } });
+    };
+    self.penHandDelete = function (h) {
+        self.confirm("Delete the hand “" + h.name + "”?", "Notes written in it keep their sheets. Editing one later uses 'sam'.", "Delete", true, function () {
+            jq(OctoPrint.ajax("DELETE", url("/pen/hands/" + encodeURIComponent(h.id)))).then(function () {
+                delete styles[h.id];
+                if (self.penHand() === "user:" + h.id) self.penHand("sam");
+                return loadUserHands();
+            }, function (x) { self.penErr("Couldn't delete the hand: " + dot(errText(x, "OctoPrint didn't answer"))); });
+        });
+    };
+    self.penStockMore = ko.pureComputed(function () { return self.penHands().slice(0, 12); });
+
+    /* ---- Plot settings (admins): where the hand service is, and its token (never shown back) ---- */
+    self.penSvcSettings = ko.observable(null);             // {url, has_token} for an admin, else null
+    self.penSvcUrl = ko.observable(""); self.penSvcToken = ko.observable(""); self.penSvcMsg = ko.observable("");
+    self.penSvcLoad = function () {
+        jq(OctoPrint.get(url("/pen/hands/settings"))).then(function (r) { self.penSvcSettings(r); self.penSvcUrl(r.url || ""); self.penSvcToken(""); }, function () { self.penSvcSettings(null); });
+    };
+    self.penSvcSave = function () {
+        var body = { url: String(self.penSvcUrl() || "").trim() };
+        if (String(self.penSvcToken() || "").trim()) body.token = String(self.penSvcToken()).trim();
+        jq(OctoPrint.postJson(url("/pen/hands/settings"), body)).then(function (r) {
+            self.penSvcSettings(r); self.penSvcToken(""); self.penSvcMsg("Saved.");
+        }, function (x) { self.penSvcMsg(dot(errText(x, "OctoPrint didn't answer"))); });
+    };
+    if (self.route) { self.route.subscribe(function (r) { if (r === "plot" && !self.penSvcSettings()) self.penSvcLoad(); }); if (self.route() === "plot") self.penSvcLoad(); }
+
     /* ---- the Library's "Edit in the studio" ---- */
-    self.penEditable = ko.pureComputed(function () { var r = self.plotSelLatest && self.plotSelLatest(); return !!(r && /^pen-/.test(r.kind || "") && r.pengpt); });
+    self.penEditable = ko.pureComputed(function () { var r = self.plotSelLatest && self.plotSelLatest(); return !!(r && /^pen-/.test(r.kind || "") && r.pengpt && r.pengpt.source !== TEMPLATE_SOURCE); });
     self.penEditSel = function () {
         var d = self.plotSel(), r = self.plotSelLatest && self.plotSelLatest(); if (!d || !r) return;
         self.penOpen(r.kind === "pen-drawing" ? "draw" : "write", d.id);

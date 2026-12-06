@@ -84,7 +84,7 @@ function summary(d) { return { id: d.id, name: d.name, original: d.original, siz
   ok("A line SVG: tag 'Drawn as is', Trace skipped, Match is the key step", L.tag === "Drawn as is" && /skip/.test(L.skip[1]) && /key/.test(L.skip[2]), L);
   ok("A line SVG: colours to pens (red, teal -> green flagged far, #222 -> black), one coloured path per pen", L.rows === 3 && L.far === 1 && L.paths === L.pens.length && L.pens.length === 3, L);
   ok("A line SVG: Lines step offers the fills choice, no line style; no Top/Bottom layer switch", L.fills && !L.style && !L.layerSeg, L);
-  await p.screenshot({ path: "/home/navaz/kobra-printer/shots/art-lines.png" });
+  await p.screenshot({ path: require("os").homedir() + "/kobra-printer/shots/art-lines.png" });
 
   /* ---- pen art: no corner step, the whole bed is paper ---- */
   const P2 = await p.evaluate(VM_ => { const v = eval(VM_); return { shown: document.querySelector('[data-step="2"]').offsetParent !== null, origin: v.plotOrigin(), st: v.plotStepState(2) }; }, VM);
@@ -153,7 +153,7 @@ function summary(d) { return { id: d.id, name: d.name, original: d.original, siz
   const S = await p.evaluate(() => { const s = document.getElementById("kui-plot-swap"); return s && s.offsetParent ? { h: s.querySelector("h3").innerText, go: document.getElementById("kui-plot-swapgo").innerText.trim(),
     seq: [...s.querySelectorAll(".kp-srow")].map(r => r.className.replace("kp-srow", "").trim()), skip: document.getElementById("kui-plot-swapskip").offsetParent !== null } : null; });
   ok("D after pen 1: the swap card (swap to pen 2, sequence done/now, Skip and Stop)", !!S && /^Swap to /.test(S.h) && S.seq[0] === "done" && S.seq[1] === "now" && S.skip, S);
-  await p.screenshot({ path: "/home/navaz/kobra-printer/shots/art-swap.png" });
+  await p.screenshot({ path: require("os").homedir() + "/kobra-printer/shots/art-swap.png" });
   await ak({ toolhead: { homed_axes: "xyz", position: [60, 60, 5.1, 0] }, gcode_move: { gcode_position: [60, 60, 5.1, 0] }, print_stats: { state: "standby", filename: "" } });
   await p.evaluate(s => document.querySelector(s).click(), "#kui-plot-swapgo"); await p.waitForTimeout(800);
   const g2 = POSTS.filter(x => /\/gcode$/.test(x.path)).map(x => JSON.parse(x.body))[1];
@@ -182,7 +182,7 @@ function summary(d) { return { id: d.id, name: d.name, original: d.original, siz
   await p.evaluate(s => document.querySelector(s).click(), "#kui-plot-artstyle button:nth-child(3)"); await p.waitForTimeout(1500);
   const post = POSTS.filter(x => /\/designs\/sunset-c3d4$/.test(x.path)).map(x => x.body).pop() || "";
   ok("A picture: Outline saves the design's artStyle", /"artStyle":"outline"/.test(post), post.slice(0, 120));
-  await p.screenshot({ path: "/home/navaz/kobra-printer/shots/art-picture.png" });
+  await p.screenshot({ path: require("os").homedir() + "/kobra-printer/shots/art-picture.png" });
 
   /* ---- exit the setup half-way ---- */
   await p.evaluate(VM_ => { const v = eval(VM_); v.plotTouchZ(5.2); v.plotFramed(true); }, VM);
@@ -198,7 +198,7 @@ function summary(d) { return { id: d.id, name: d.name, original: d.original, siz
   await p.evaluate(s => document.querySelector(s).click(), "#kui-plot-gear"); await p.waitForTimeout(500);
   const PB = await p.evaluate(() => ({ rows: document.querySelectorAll("#kui-plot-penbox .kp-prow").length }));
   ok("Pen box: one row per pen in the settings drawer", PB.rows === PENS.length, PB);
-  await p.screenshot({ path: "/home/navaz/kobra-printer/shots/art-penbox.png" });
+  await p.screenshot({ path: require("os").homedir() + "/kobra-printer/shots/art-penbox.png" });
 
   /* ---- phone ---- */
   await p.setViewportSize({ width: 390, height: 844 }); await p.waitForTimeout(800);

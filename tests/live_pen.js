@@ -30,7 +30,7 @@ self.onmessage = async ({ data: m }) => {
     return postMessage({ id: m.id, ready: true, writers: ["sam", "print 0214", "cursive 0871", "ada", "kim"], fast: true });
   }
   if (m.draw) { tell.postMessage({ draw: m.text }); for (let k = 0; k < m.draw; k++) postMessage({ id: m.id, k, points: sketch(k) }); return postMessage({ id: m.id, done: true, ms: 5 }); }
-  tell.postMessage({ write: m.text, writer: m.writer, temperature: m.temperature });
+  tell.postMessage({ write: m.text, writer: m.writer instanceof Float32Array ? "vector:" + m.writer.length : m.writer, temperature: m.temperature, topK: m.topK });
   for (const w of m.text.split(/\\s+/).filter(Boolean)) postMessage({ id: m.id, k: 0, points: word(w.length) });
   postMessage({ id: m.id, done: true, ms: 5 });
 };`;
@@ -51,6 +51,34 @@ function multipart(req) {
   return out;
 }
 const DESIGNS = { "water-e5f6": NOTE }, FILES = {};
+// the user's own hands (spec 2026-12-06-pen-hand §4, §5): /pen/hands/* faked here; a fit job takes three polls
+const HANDS = {}, HAND_CALLS = []; let HANDS_UP = true, JOB_POLLS = 0;
+const STYLE = Array.from({ length: 208 }, (_, i) => Math.round(Math.sin(i) * 1000) / 1000);
+const TWORDS = "the quick brown foxes jumping over lazy dogs station window mother and should every little garden".split(" ");
+const OFFLINE = "The hand service on the Rock 5C isn't answering";
+async function fakeHands(route, req, m, path, json) {
+  const hp = path.split("?")[0]; let g;
+  if (m === "GET" && hp === "/pen/hands/status") return json(HANDS_UP ? { configured: true, up: true, health: { version: "0.1.1", models: "ready", busy: false } } : { configured: true, up: false, reason: OFFLINE });
+  if (m === "POST" && hp === "/pen/hands/fit") { HAND_CALLS.push({ m, hp }); if (!HANDS_UP) return json({ error: OFFLINE }, 503); JOB_POLLS = 0; return json({ job: "abc123" }, 202); }
+  if (m === "GET" && hp === "/pen/hands/fit/abc123") {
+    const k = Math.min(16, ++JOB_POLLS * 6);
+    const words = TWORDS.map((w, i) => ({ word: w, state: i >= k ? "pending" : w === "lazy" ? "rejected" : w === "and" ? "empty" : "ok", read: i < k && w !== "and" ? (w === "lazy" ? "lucy" : w) : "" }));
+    return json(k < 16 ? { state: "running", step: "tracing", words } : { state: "done", step: "done", words, result: { style: STYLE, temperature: 0.6, words_used: 8, template: 1 } });
+  }
+  if (m === "GET" && hp === "/pen/hands") return json({ hands: Object.values(HANDS).map(h => ({ id: h.id, name: h.name, made: h.made, words_used: 8 })) });
+  if (m === "POST" && hp === "/pen/hands") {
+    const b = JSON.parse(req.postData() || "{}"), id = "my-hand-1a2b"; HAND_CALLS.push({ m, hp, body: b });
+    HANDS[id] = { id, name: b.name, made: "2026-12-07T10:00:00Z", words_used: 8, style: STYLE, temperature: 0.6, template: 1, service_version: "0.1.1" };
+    return json({ id, name: b.name, made: HANDS[id].made, words_used: 8 });
+  }
+  if ((g = /^\/pen\/hands\/([a-z0-9-]+)$/.exec(hp))) {
+    const h = HANDS[g[1]]; if (!h) return json({ error: "No such hand." }, 404);
+    if (m === "GET") return json(h);
+    if (m === "PATCH") { const b = JSON.parse(req.postData() || "{}"); HAND_CALLS.push({ m, hp, body: b }); h.name = b.name; return json(h); }
+    if (m === "DELETE") { HAND_CALLS.push({ m, hp }); delete HANDS[g[1]]; return json({ deleted: g[1] }); }
+  }
+  return json({ error: "not faked: " + m + " " + hp }, 500);
+}
 const summary = (d) => ({ id: d.id, name: d.name, original: d.original, size_mm: [180, 190], layers: ["art"], kind: (d.revisions[d.revisions.length - 1] || {}).kind, last_drawn: null, drawn_count: 0,
   last_result: null, created: d.created, revision: 1, revisions: 1 });
 
@@ -66,6 +94,7 @@ const summary = (d) => ({ id: d.id, name: d.name, original: d.original, size_mm:
     const json = (o, s) => route.fulfill({ status: s || 200, contentType: "application/json", body: JSON.stringify(o) });
     let g;
     if (m === "GET" && /\/static\/js\/pen\/worker_boot\.js/.test(path)) return route.fulfill({ status: 200, contentType: "text/javascript", body: FAKE_WORKER });
+    if (/^\/pen\/hands/.test(path)) return /[?&]real=1/.test(path) && m === "GET" ? route.continue() : fakeHands(route, req, m, path, json);
     if (m === "GET" && /^\/pengpt\/status/.test(path) && STATUS_MODE === "dead") return route.fulfill({ status: 503, body: "" });
     if (m === "GET" && /^\/pengpt\/status/.test(path) && STATUS_MODE === "failed") return json({ state: "failed", got: 0, total: 81528834, sha256: PIN, error: "The download stopped (timed out). Try again." });
     if (m === "GET" && /^\/pengpt\/status/.test(path)) return json({ state: WEIGHTS, got: WEIGHTS === "ready" ? 81528834 : 0, total: 81528834, sha256: PIN, error: null });
@@ -152,7 +181,7 @@ const summary = (d) => ({ id: d.id, name: d.name, original: d.original, size_mm:
     !!C1 && C1.h === "Next sheet" && /fa-arrows-rotate/.test(C1.icon) && /im-swap/.test(C1.icon) && /^Sheet 1 drawn · .+ · pen parked at the front$/.test(C1.steps[0]) &&
     C1.steps[1] === "Take sheet 1 off, put sheet 2 on." && C1.steps[2] === "Touch off again (paper thickness can change)" && C1.steps[3] === "Draw sheet 2" &&
     C1.go === "Sheet is on, touch off" && C1.skip === "Skip sheet 2", C1);
-  await p.screenshot({ path: "/home/navaz/kobra-printer/shots/pen-nextsheet.png" });
+  await p.screenshot({ path: require("os").homedir() + "/kobra-printer/shots/pen-nextsheet.png" });
 
   /* ---- reload: back to the same card ---- */
   await open();
@@ -217,7 +246,7 @@ const summary = (d) => ({ id: d.id, name: d.name, original: d.original, size_mm:
   ok("L the library shows Write by hand and Draw a picture (PenGPT), before the drop zone",
     !!TILES.write && !!TILES.draw && /Write by hand/.test(TILES.write.text) && /Choose a PDF/.test(TILES.write.text) && /PenGPT/.test(TILES.write.text) && /fa-signature/.test(TILES.write.icons) && /fa-file-pdf/.test(TILES.write.icons) &&
     /Draw a picture/.test(TILES.draw.text) && /Surprise me/.test(TILES.draw.text) && /fa-pencil/.test(TILES.draw.icons) && /fa-wand-magic-sparkles/.test(TILES.draw.icons) && TILES.beforeDrop, TILES);
-  await p.screenshot({ path: "/home/navaz/kobra-printer/shots/pen-library.png" });
+  await p.screenshot({ path: require("os").homedir() + "/kobra-printer/shots/pen-library.png" });
 
   /* ---- Write ---- */
   await p.evaluate(() => document.querySelector("#kui-pen-write").click()); await p.waitForTimeout(600);
@@ -254,7 +283,7 @@ const summary = (d) => ({ id: d.id, name: d.name, original: d.original, size_mm:
   await p.waitForFunction(VM_ => { const v = eval(VM_); return v.penSheets().length && !v.penBusy(); }, VM, { timeout: 30000 }).catch(() => {});
   const WR = await p.evaluate(VM_ => { const v = eval(VM_); return { sheets: v.penSheets().length, src: (document.getElementById("kui-pen-src") || {}).innerText || "", hand: v.penHand(), writes: window._W.filter(x => x.write).length }; }, VM);
   ok("W a 2-page PDF becomes 3 sheets at the defaults, written in the hand 'sam'", WR.sheets === 3 && /notes\.pdf/.test(WR.src) && /2 pages/.test(WR.src) && WR.hand === "sam" && WR.writes > 0, WR);
-  await p.screenshot({ path: "/home/navaz/kobra-printer/shots/pen-write.png" });
+  await p.screenshot({ path: require("os").homedir() + "/kobra-printer/shots/pen-write.png" });
   const w0 = WR.writes;
   await p.evaluate(VM_ => { const v = eval(VM_); v.penLineMm(7); }, VM); await p.waitForTimeout(800);
   const RL = await p.evaluate(VM_ => { const v = eval(VM_); return { sheets: v.penSheets().length, writes: window._W.filter(x => x.write).length }; }, VM);
@@ -297,7 +326,7 @@ const summary = (d) => ({ id: d.id, name: d.name, original: d.original, size_mm:
   ok("D a caption character the hand can't write is counted", /^1 character can.t be written by hand and was left out\.$/.test(CD || ""), CD);
   await p.fill("#kui-pen-caption", "For you");
   await p.evaluate(() => document.querySelector('#kui-pen-sizes button[data-size="170"]').click());
-  await p.screenshot({ path: "/home/navaz/kobra-printer/shots/pen-draw.png" });
+  await p.screenshot({ path: require("os").homedir() + "/kobra-printer/shots/pen-draw.png" });
   await p.evaluate(() => document.getElementById("kui-pen-save").click());
   await p.waitForFunction(() => !document.getElementById("kui-pen-studio") || !document.getElementById("kui-pen-studio").offsetParent, null, { timeout: 20000 }).catch(() => {});
   const U2 = UPLOADS[1] || { files: {}, meta: {} };
@@ -313,6 +342,95 @@ const summary = (d) => ({ id: d.id, name: d.name, original: d.original, size_mm:
   await p.evaluate(() => { const b = document.getElementById("kui-plot-pen-edit"); if (b) b.click(); }); await p.waitForTimeout(1000);
   const RS = await p.evaluate(VM_ => { const v = eval(VM_); return { studio: v.penStudio(), prompt: (document.getElementById("kui-pen-prompt") || {}).value, size: v.penSize(), caption: v.penCaption(), url: location.search }; }, VM);
   ok("E 'Edit in the studio' reopens the Draw studio with the prompt, size and caption", ED === "Edit in the studio" && RS.studio === "draw" && RS.prompt === "a cat" && RS.size === 170 && RS.caption === "For you" && /studio=draw&design=pen-2/.test(RS.url), { ED, RS });
+
+  /* ================= the user's own hands (spec 2026-12-06-pen-hand §5) ================= */
+  const lastWrite = () => p.evaluate(() => window._W.filter(x => x.write).slice(-1)[0] || null);
+  await p.evaluate(VM_ => eval(VM_).penOpen("write"), VM); await p.waitForTimeout(1200);
+  await p.evaluate(() => document.getElementById("kui-pen-addhand").click()); await p.waitForTimeout(600);
+  const A1 = await p.evaluate(() => { const panel = document.getElementById("kui-pen-handpanel"), vis = (id) => { const e = document.getElementById(id); return !!(e && e.offsetParent); };
+    return { open: vis("kui-pen-handpanel"), plot: vis("kui-pen-tplplot"), dl: vis("kui-pen-tpldl"), photo: vis("kui-pen-handphoto-btn"), cam: !!document.querySelector("#kui-pen-handphoto-btn .fa-camera"),
+      name: (document.getElementById("kui-pen-handname") || {}).value, steps: panel ? [...panel.querySelectorAll(".kp-hstep h4")].map(h => h.innerText.replace(/\s+/g, " ").trim()) : [] }; });
+  ok("H Add a hand opens three steps: Get the template (Plot it, Download to print), Upload (fa-camera, name 'My hand'), Fitting",
+    A1.open && A1.plot && A1.dl && A1.photo && A1.cam && A1.name === "My hand" && /Get the template/.test(A1.steps[0]) && /Upload/.test(A1.steps[1]) && /Fitting/.test(A1.steps[2]), A1);
+  await p.setInputFiles("#kui-pen-handphoto", { name: "sheet.jpg", mimeType: "image/jpeg", buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9]) });
+  await p.waitForFunction(VM_ => eval(VM_).penFit().state === "done", VM, { timeout: 30000 }).catch(() => {});
+  await p.waitForFunction(() => { const e = document.querySelector("#kui-pen-handtest path"); return e && (e.getAttribute("d") || "").length > 10; }, null, { timeout: 15000 }).catch(() => {});
+  const F1 = await p.evaluate(() => ({ chips: [...document.querySelectorAll("#kui-pen-handwords .kp-hw")].map(c => c.innerText.trim() + ":" + c.getAttribute("data-state")),
+    line: (document.getElementById("kui-pen-handline") || {}).innerText || "", test: !!document.querySelector("#kui-pen-handtest path"), save: !!(document.getElementById("kui-pen-handsave") || {}).offsetParent,
+    again: !!(document.getElementById("kui-pen-handagain") || {}).offsetParent }));
+  const TW = await lastWrite();
+  ok("H fitting shows the 16 words as chips (traced, empty, rejected), then the hand writes the test line with its own style",
+    F1.chips.length === 16 && F1.chips.includes("lazy:rejected") && F1.chips.includes("and:empty") && F1.chips.includes("the:ok") && F1.test && F1.save && F1.again &&
+    !!TW && TW.write === "The quick brown fox jumps over the lazy dog" && TW.writer === "vector:208" && TW.topK === 5 && TW.temperature === 0.6, { F1, TW });
+  await p.screenshot({ path: require("os").homedir() + "/kobra-printer/shots/pen-hand-fit.png" });
+  await p.evaluate(() => document.getElementById("kui-pen-handsave").click()); await p.waitForTimeout(1200);
+  const SV = HAND_CALLS.filter(c => c.m === "POST" && c.hp === "/pen/hands")[0];
+  const H1 = await p.evaluate(VM_ => { const v = eval(VM_), b = document.querySelector("#kui-pen-handchips button");
+    return { hand: v.penHand(), panel: !!(document.getElementById("kui-pen-handpanel") || {}).offsetParent, first: b ? b.innerText.trim() : null, icon: b ? [...b.querySelectorAll("i,svg")].map(i => i.getAttribute("class")).join(" ") : "" }; }, VM);
+  ok("H Save hand saves the finished job under its name and picks it", !!SV && SV.body.job === "abc123" && SV.body.name === "My hand" && H1.hand === "user:my-hand-1a2b" && !H1.panel, { SV, H1 });
+  ok("H the user's hand is listed first, marked fa-user-pen", H1.first === "My hand" && /fa-user-pen/.test(H1.icon), H1);
+
+  await p.evaluate(VM_ => eval(VM_).penText("Dear friend"), VM);
+  await p.waitForFunction(VM_ => { const v = eval(VM_); return v.penSheets().length && !v.penBusy(); }, VM, { timeout: 20000 }).catch(() => {});
+  const UW = await lastWrite(), NEAT = await p.evaluate(VM_ => Number(eval(VM_).penNeat()), VM);
+  ok("H a note in the user's hand is written with its style (208 numbers), top-k 5, and neat starting at the fitted 0.6",
+    !!UW && UW.write === "Dear friend" && UW.writer === "vector:208" && UW.topK === 5 && UW.temperature === 0.6 && NEAT === 0.6, { UW, NEAT });
+  const nUp = UPLOADS.length;
+  await p.evaluate(() => document.getElementById("kui-pen-save").click());
+  await p.waitForFunction(VM_ => !eval(VM_).penStudio(), VM, { timeout: 20000 }).catch(() => {});
+  const UH = UPLOADS[nUp] || { meta: {} };
+  ok("H the note saves hand 'user:my-hand-1a2b' and its name in meta.pengpt", !!UH.meta.pengpt && UH.meta.pengpt.hand === "user:my-hand-1a2b" && UH.meta.pengpt.handName === "My hand", UH.meta.pengpt);
+  const NOTE_ID = (Object.values(DESIGNS).filter(d => d.revisions.some(r => r.pengpt && r.pengpt.hand === "user:my-hand-1a2b"))[0] || {}).id;
+
+  /* the service offline: the message in place of the upload step; the saved hand still writes */
+  HANDS_UP = false;
+  await p.evaluate(VM_ => eval(VM_).penOpen("write"), VM); await p.waitForTimeout(1000);
+  await p.evaluate(() => document.getElementById("kui-pen-addhand").click()); await p.waitForTimeout(800);
+  const OFF = await p.evaluate(() => ({ msg: ((document.getElementById("kui-pen-handoffline") || {}).innerText || "").trim(), photo: !!(document.getElementById("kui-pen-handphoto-btn") || {}).offsetParent }));
+  await p.evaluate(() => document.getElementById("kui-pen-handclose").click()); await p.waitForTimeout(300);
+  await p.evaluate(() => { const b = [...document.querySelectorAll("#kui-pen-handchips button")].find(x => /My hand/.test(x.innerText)); if (b) b.click(); });
+  await p.evaluate(VM_ => eval(VM_).penText("Still writes"), VM);
+  await p.waitForFunction(VM_ => { const v = eval(VM_); return v.penSheets().length && !v.penBusy(); }, VM, { timeout: 20000 }).catch(() => {});
+  const OW = await lastWrite();
+  ok("H service offline: '" + OFFLINE + "' replaces the upload step, and the saved hand still writes",
+    OFF.msg === OFFLINE && !OFF.photo && !!OW && OW.write === "Still writes" && OW.writer === "vector:208", { OFF, OW });
+  HANDS_UP = true;
+
+  /* the template, plotted: a pen-drawing at 153 x 190 mm named "Handwriting template", opened on the workbench */
+  await p.evaluate(() => document.getElementById("kui-pen-addhand").click()); await p.waitForTimeout(600);
+  const nUp2 = UPLOADS.length;
+  await p.evaluate(() => document.getElementById("kui-pen-tplplot").click());
+  await p.waitForFunction(VM_ => { const v = eval(VM_); return !v.penStudio() && v.plotSub().design; }, VM, { timeout: 20000 }).catch(() => {});
+  const TP = UPLOADS[nUp2] || { files: {}, meta: {}, fields: {} };
+  ok("H 'Plot it' saves the template as a pen-drawing, 153 x 190 mm, 'Handwriting template', and opens it on the workbench",
+    TP.meta.kind === "pen-drawing" && JSON.stringify(TP.meta.size_mm) === "[153,190]" && TP.fields.name === "Handwriting template" && /width="153mm" height="190mm"/.test(TP.files["drawing.svg"] || "") &&
+    await p.evaluate(VM_ => !!eval(VM_).plotSub().design, VM), { meta: TP.meta, name: TP.fields.name, files: Object.keys(TP.files) });
+
+  /* rename, then delete with one confirmation; the note written in it falls back to 'sam' and says so */
+  await p.evaluate(VM_ => eval(VM_).penOpen("write"), VM); await p.waitForTimeout(1000);
+  await p.evaluate(() => document.getElementById("kui-pen-morehands").click()); await p.waitForTimeout(400);
+  await p.evaluate(() => document.querySelector('[data-hand="my-hand-1a2b"] .kp-hren').click()); await p.waitForTimeout(300);
+  await p.evaluate(VM_ => { const v = eval(VM_); v.promptValue("Neat hand"); v.promptYes(); }, VM); await p.waitForTimeout(800);
+  const RN2 = HAND_CALLS.filter(c => c.m === "PATCH")[0];
+  ok("H rename from More hands", !!RN2 && RN2.body.name === "Neat hand" && await p.evaluate(() => /Neat hand/.test((document.getElementById("kui-pen-handchips") || {}).innerText || "")), RN2);
+  await p.evaluate(() => document.querySelector('[data-hand="my-hand-1a2b"] .kp-hdel').click()); await p.waitForTimeout(300);
+  const CF = await p.evaluate(VM_ => { const v = eval(VM_); return { vis: v.confirmVisible(), title: v.confirmTitle(), text: v.confirmText() }; }, VM);
+  await p.evaluate(VM_ => eval(VM_).confirmYes(), VM); await p.waitForTimeout(800);
+  const DL = HAND_CALLS.filter(c => c.m === "DELETE");
+  ok("H delete asks once, then deletes", CF.vis && /Delete/.test(CF.title) && DL.length === 1 && DL[0].hp === "/pen/hands/my-hand-1a2b", { CF, DL });
+  await p.evaluate(([VM_, id]) => eval(VM_).penOpen("write", id), [VM, NOTE_ID]); await p.waitForTimeout(2000);
+  const GONE = await p.evaluate(VM_ => { const v = eval(VM_), e = document.getElementById("kui-pen-handgone"); return { hand: v.penHand(), msg: e && e.offsetParent ? e.innerText.trim() : null }; }, VM);
+  ok("H a note whose hand was deleted falls back to 'sam' and says so", !!NOTE_ID && GONE.hand === "sam" && GONE.msg === "The hand 'My hand' was deleted; this note now uses 'sam'", { NOTE_ID, GONE });
+  await p.evaluate(VM_ => { const v = eval(VM_); v.penText(""); v.penStudio(null); }, VM);
+
+  /* the service token never reaches the page: the real plugin's status and settings answers, and the page itself */
+  const TK = await p.evaluate(async () => { const get = async (u) => { const r = await fetch(u, { credentials: "same-origin" }); return { code: r.status, text: await r.text() }; };
+    return { status: await get("/plugin/kobra_ui/pen/hands/status?real=1"), settings: await get("/plugin/kobra_ui/pen/hands/settings?real=1"), page: (await get("/")).text.length }; });
+  const PAGE = await p.evaluate(async () => (await (await fetch("/", { credentials: "same-origin" })).text()));
+  const TOK = process.env.PEN_HAND_TOKEN || "";
+  ok("H no token in any page response (the real status and settings answers name no token; the page doesn't hold it)",
+    TK.status.code === 200 && !/"token"/.test(TK.status.text) && (TK.settings.code === 200 ? /"has_token"/.test(TK.settings.text) && !/"token"/.test(TK.settings.text) : TK.settings.code === 403) &&
+    (!TOK || (![TK.status.text, TK.settings.text, PAGE].some(t => t.includes(TOK)))), { status: TK.status, settings: TK.settings.text.slice(0, 120), checkedToken: !!TOK });
 
   /* ---- icons: Font Awesome only ---- */
   const EMO = await p.evaluate(() => { const re = /\p{Extended_Pictographic}/u, bad = [];

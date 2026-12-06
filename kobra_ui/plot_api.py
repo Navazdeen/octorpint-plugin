@@ -46,7 +46,7 @@ _SHEET_LAYER = re.compile(r"^s(?:[1-9]|1[0-9]|20)\Z")    # pen-note sheets (pen 
 PEN_KINDS = ("pen-note", "pen-drawing")      # made in the pen studio (spec 2026-12-06 §5)
 _SHEET_NAME = re.compile(r"^sheet-(?:0[1-9]|1[0-9]|20)\.svg\Z")
 PENGPT_TEXT_MAX = 65536
-_PENGPT_STR = ("hand", "pen", "prompt", "caption", "source")
+_PENGPT_STR = ("hand", "handName", "pen", "prompt", "caption", "source")
 _PENGPT_NUM = ("neat", "xHeightMm", "lineMm", "marginMm", "seed", "literal", "dense", "sizeMm")
 
 

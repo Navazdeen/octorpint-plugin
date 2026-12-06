@@ -1396,7 +1396,7 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
         return {"js": ["js/kobra_deck.js", "js/kobra_tune.js", "js/kobra_wizards.js", "js/plot/gerber.js",
                        "js/plot/paths.js", "js/plot/gcode.js", "js/plot/art.js", "js/plot/art_build.js", "js/kobra_plot.js",
                        "js/kobra_plot_bench.js", "js/kobra_plot_draw.js", "js/pen/engine.js", "js/pen/pdftext.js", "js/pen/layout.js",
-                       "js/pen/svg.js", "js/kobra_pen_studio.js", "vendor/qrcode.js", "js/kobra_rules.js", "js/kobra_hero.js", "js/kobra_objects.js", "js/kobra_ui.js"], "css": ["css/kobra_ui.css"]}
+                       "js/pen/svg.js", "js/pen/template.js", "js/kobra_pen_studio.js", "vendor/qrcode.js", "js/kobra_rules.js", "js/kobra_hero.js", "js/kobra_objects.js", "js/kobra_ui.js"], "css": ["css/kobra_ui.css"]}
 
     def get_template_vars(self):
         # plugin_kobra_ui_version in the template: cache-buster for files the page loads itself (vendor/plotlibs.js)

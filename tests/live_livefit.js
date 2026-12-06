@@ -12,6 +12,6 @@ function ok(n, p, d) { R.push((p ? "PASS " : "FAIL ") + n + (d !== undefined ? "
     await p.evaluate(setup); await p.waitForTimeout(700);
     const r = await m(); ok("console " + name + ": Live view ends above the console", r.cardBottom <= r.dockTop, r);
   }
-  await p.screenshot({ path: "/home/navaz/kobra-printer/shots/livefit.png" });
+  await p.screenshot({ path: require("os").homedir() + "/kobra-printer/shots/livefit.png" });
   await p.evaluate(`${vm}.dockOpen(false)`);
   console.log(R.join("\n")); await b.close(); })();

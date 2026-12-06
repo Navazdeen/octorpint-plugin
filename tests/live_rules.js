@@ -9,8 +9,8 @@ let TESTED = false;   // shots: the ntfy card folded, as after a successful test
 const R = []; const MODE = process.argv[2] || "all"; const BLOCKED = []; const CALLS = [];
 function ok(n, p, d) { R.push((p ? "PASS " : "FAIL ") + n + (d !== undefined ? " - " + (typeof d === "string" ? d : JSON.stringify(d)).slice(0, 260) : "")); }
 const VM = "ko.dataFor(document.getElementById('kui'))";
-const SHOTS = "/home/navaz/kobra-printer/shots/";
-const REPO = process.env.KUI_REPO || "/home/navaz/kobra-printer/octorpint-plugin-rules";
+const SHOTS = require("os").homedir() + "/kobra-printer/shots/";
+const REPO = process.env.KUI_REPO || require("os").homedir() + "/kobra-printer/octorpint-plugin-rules";
 const REF = REPO + "/docs/superpowers/specs/assets/2026-10-22-rules-reference.html";
 
 /* ------------------------------ the fake rules API ------------------------------ */

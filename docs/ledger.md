@@ -134,3 +134,18 @@ checksum mismatch; the model-status poll never gives up if OctoPrint stops answe
 `…-sN.gcode` name for a sheet in another tab; after Skip the swap card says the skipped sheet was drawn; `pengpt.npz`
 is cached as immutable under a fixed URL; characters dropped from a caption aren't counted. Ruling: a note is one
 history entry listing its sheets (spec §6 said one per sheet).
+
+## Pen studio phase 2, "My hand" (2026-12-07, branch pen-hand, Kobra UI 3.8.0, pen-hand 0.1.1)
+
+| # | What | State |
+|---|------|-------|
+| H1 | `services/pen_hand`: a photo of the template sheet → InkSight traces each word (tight crops) → PenGPT style fit; one job at a time, bearer token, models unload when idle; install script, systemd unit, ha-lab updater with rollback | deployed on the board (0.1.1), real fit 16/16 words in 294 s |
+| H2 | Home Assistant: start/status/version/latest sensors, `update.lab_pen_hand`, models/last-fit/up; home3d Services card | deployed + verified (Install 0.1.0 → 0.1.1) |
+| H3 | Plugin: `/pen/hands*` relay and store (12 hands, token restricted and never in a response or log) | pytest 845 |
+| H4 | Studio: Add a hand (template Plot it / Download, photo upload, word chips while tracing, test line, Save), user hands first (`fa-user-pen`), More hands with rename/delete, writing with the user's style (top-k 5, neat from the fitted temperature), deleted-hand fallback, Plot settings → Hand service (admins) | deployed + verified (node 155, live_pen 46/0, live_art 23/0, live_plot 76/2: see below) |
+
+Rulings: the hand-service fields live in the Plot settings drawer of the app template (studio JS owns them), not
+`kobra_plot.js`; the drawer's group list in `live_plot.js` now expects "Hand service". The template design
+(`pengpt.source` "pen-hand template v1") is not editable in a studio. live_plot's "L grid" and "L history thumbnails"
+fail between midnight and about 02:30 (fixtures dated a few hours back read "Yesterday"): a pre-existing clock flake,
+unrelated to this change.

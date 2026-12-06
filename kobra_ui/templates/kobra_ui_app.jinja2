@@ -872,6 +872,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
         <!-- the pen studio (?kui=plot&studio=write|draw[&design=<id>]): kobra_pen_studio.js, spec 2026-12-06-pen-studio -->
         <div class="kp-lib kp-studio" id="kui-pen-studio" data-bind="visible: !!penStudio()">
           <input type="file" id="kui-pen-pdf" hidden accept=".pdf,application/pdf" data-bind="event: { change: penPdfChosen }">
+          <input type="file" id="kui-pen-handphoto" hidden accept="image/*,.heic,.heif" data-bind="event: { change: penHandPhoto }">
           <!-- ko if: penStudio() === 'write' -->
           <section class="kp-boardcard" aria-labelledby="kui-pen-sheettitle">
             <div class="kp-bhead">
@@ -884,6 +885,35 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
               </span></div>
             </div>
             <div class="kp-board kp-penboard">
+              <!-- Add a hand (spec 2026-12-06-pen-hand §5): the template, a photo, the fit -->
+              <div class="kp-handpanel" id="kui-pen-handpanel" role="dialog" aria-labelledby="kui-pen-handh" data-bind="visible: penAdd()">
+                <div class="kp-hhead"><h3 id="kui-pen-handh"><i class="fa-solid fa-user-pen" aria-hidden="true"></i>Add your hand</h3>
+                  <button type="button" class="kb sm kp-icon im-nudge" id="kui-pen-handclose" aria-label="Close" data-bind="click: penAddClose"><i class="fa-solid fa-xmark"></i></button></div>
+                <div class="kp-hsteps">
+                  <section class="kp-hstep"><h4><b class="num">1</b>Get the template</h4>
+                    <p>Write each of the 16 words in its box, in your normal hand, with a dark pen.</p>
+                    <div class="kp-row"><button type="button" class="kb sm accent im-draw" id="kui-pen-tplplot" data-bind="click: penTplPlot"><i class="fa-solid fa-pen-nib"></i>Plot it</button>
+                      <button type="button" class="kb sm im-drop" id="kui-pen-tpldl" data-bind="click: penTplDownload"><i class="fa-solid fa-download"></i>Download to print</button></div></section>
+                  <section class="kp-hstep"><h4><b class="num">2</b>Upload</h4>
+                    <!-- ko if: penSvc().state === 'down' --><p class="kp-pinfo warn" id="kui-pen-handoffline"><i class="fa-solid fa-plug-circle-xmark im-warn" aria-hidden="true"></i><span data-bind="text: penSvc().reason"></span></p><!-- /ko -->
+                    <!-- ko if: penSvc().state === 'checking' --><p class="kp-muted"><span class="spin" aria-hidden="true"></span> Asking the Rock 5C…</p><!-- /ko -->
+                    <!-- ko if: penSvc().state === 'up' -->
+                    <p>A photo of the whole filled-in sheet, flat and in good light.</p>
+                    <label class="kp-hname">Name <input type="text" id="kui-pen-handname" maxlength="40" autocomplete="off" data-bind="textInput: penHandName"></label>
+                    <button type="button" class="kb sm primary im-pop" id="kui-pen-handphoto-btn" data-bind="enable: penFit().state !== 'uploading' && penFit().state !== 'running', click: penHandPhotoPick"><i class="fa-solid fa-camera"></i>Choose the photo</button>
+                    <!-- /ko --></section>
+                  <section class="kp-hstep" data-bind="css: { live: penFit().state !== 'idle' }"><h4><b class="num">3</b>Fitting</h4>
+                    <div class="kp-hwords" id="kui-pen-handwords" data-bind="foreach: penFitWords()">
+                      <span class="kp-hw" data-bind="attr: { 'data-state': state, title: title }"><i class="fa-solid" aria-hidden="true" data-bind="css: icon + (state === 'ok' ? ' im-pop' : '')"></i><span data-bind="text: word"></span></span>
+                    </div>
+                    <p class="kp-hline" id="kui-pen-handline" data-bind="visible: penFitLine(), css: { bad: penFit().state === 'failed' }"><!-- ko if: penFit().state === 'running' || penFit().state === 'uploading' --><span class="spin" aria-hidden="true"></span><!-- /ko --><span data-bind="text: penFitLine()"></span></p>
+                    <!-- ko if: penTest() --><svg class="kp-htest" id="kui-pen-handtest" preserveAspectRatio="xMinYMid meet" role="img" aria-label="The quick brown fox jumps over the lazy dog, in the new hand" data-bind="attr: { viewBox: penTest().vb }"><path data-bind="attr: { d: penTest().d, 'stroke-width': penTest().sw }"></path></svg><!-- /ko -->
+                    <p class="kblock" data-bind="visible: penFit().saveError, text: penFit().saveError"></p>
+                    <div class="kp-row" data-bind="visible: penFit().state === 'done' || penFit().state === 'failed'">
+                      <button type="button" class="kb sm im-spin" id="kui-pen-handagain" data-bind="click: penFitAgain"><i class="fa-solid fa-rotate"></i>Try another photo</button>
+                      <button type="button" class="kb sm primary im-jog-right" id="kui-pen-handsave" data-bind="visible: penFit().state === 'done', click: penHandSave"><i class="fa-solid fa-floppy-disk"></i>Save hand</button></div></section>
+                </div>
+              </div>
               <!-- ko if: penView() !== 'text' -->
               <svg class="kp-paper" preserveAspectRatio="xMidYMid meet" role="img" aria-label="The sheet as it will be drawn" data-bind="attr: { viewBox: penVB() }">
                 <rect class="kp-paperbg" x="0" y="0" data-bind="attr: { width: penPaper().w, height: penPaper().h }"></rect>
@@ -923,10 +953,26 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                 <p class="kp-pinfo warn" data-bind="visible: penDropped() > 0"><i class="fa-solid fa-triangle-exclamation im-warn" aria-hidden="true"></i><span data-bind="text: penDropped() + (penDropped() === 1 ? ' character' : ' characters') + ' can’t be written by hand and were left out.'"></span></p>
               </div>
               <div class="kp-asect"><h3><i class="fa-solid fa-signature" aria-hidden="true"></i>Hand</h3>
-                <div class="kp-chips">
-                  <!-- ko foreach: penHandChips() --><button type="button" class="kp-chipb" data-bind="css: { on: $root.penHand() === $data }, attr: { 'aria-pressed': $root.penHand() === $data ? 'true' : 'false' }, click: $root.penHandPick, text: $data"></button><!-- /ko -->
+                <div class="kp-chips" id="kui-pen-handchips">
+                  <!-- ko foreach: penHandChips() --><button type="button" class="kp-chipb" data-bind="css: { on: $root.penHand() === key, mine: user }, attr: { 'aria-pressed': $root.penHand() === key ? 'true' : 'false' }, click: $root.penHandPick"><!-- ko if: user --><i class="fa-solid fa-user-pen" aria-hidden="true"></i><!-- /ko --><span data-bind="text: label"></span></button><!-- /ko -->
                   <button type="button" class="kp-chipb im-spin" data-bind="enable: penHands().length > 0, click: penAnotherHand"><i class="fa-solid fa-shuffle" aria-hidden="true"></i>another hand</button>
-                </div></div>
+                </div>
+                <div class="kp-row kp-handacts">
+                  <button type="button" class="kb sm im-pop" id="kui-pen-addhand" data-bind="click: penAddHand"><i class="fa-solid fa-plus"></i>Add a hand</button>
+                  <button type="button" class="kb sm" id="kui-pen-morehands" data-bind="click: penMoreToggle, attr: { 'aria-expanded': penMore() ? 'true' : 'false' }"><i class="fa-solid" data-bind="css: penMore() ? 'fa-chevron-up' : 'fa-chevron-down'"></i>More hands</button>
+                </div>
+                <div class="kp-morehands" id="kui-pen-morelist" data-bind="visible: penMore()">
+                  <!-- ko foreach: penUserHands() --><div class="kp-mh" data-bind="attr: { 'data-hand': id }">
+                    <button type="button" class="kp-chipb mine" data-bind="css: { on: $root.penHand() === 'user:' + id }, click: function () { $root.penHandPick({ key: 'user:' + id }) }"><i class="fa-solid fa-user-pen" aria-hidden="true"></i><span data-bind="text: name"></span></button>
+                    <span class="kp-muted" data-bind="text: (words_used || 0) + ' words'"></span>
+                    <button type="button" class="kb sm kp-icon kp-hren" data-bind="attr: { 'aria-label': 'Rename ' + name }, click: $root.penHandRename"><i class="fa-solid fa-pen"></i></button>
+                    <button type="button" class="kb sm kp-icon danger kp-hdel" data-bind="attr: { 'aria-label': 'Delete ' + name }, click: $root.penHandDelete"><i class="fa-solid fa-trash-can"></i></button>
+                  </div><!-- /ko -->
+                  <p class="kp-muted" data-bind="visible: !penUserHands().length">No hands of your own yet: <b>Add a hand</b> fits one from a photo.</p>
+                  <div class="kp-chips" data-bind="foreach: penStockMore()"><button type="button" class="kp-chipb" data-bind="css: { on: $root.penHand() === $data }, click: function () { $root.penHandPick($data) }, text: $data"></button></div>
+                </div>
+                <p class="kp-pinfo warn" id="kui-pen-handgone" data-bind="visible: penHandGone()"><i class="fa-solid fa-triangle-exclamation im-warn" aria-hidden="true"></i><span data-bind="text: penHandGone()"></span></p>
+              </div>
               <label class="kp-range"><span>Neat to loose <b class="num" data-bind="text: penNeatText()"></b></span><input type="range" min="0" max="1" step="0.05" data-bind="value: penNeat, valueUpdate: 'change'"></label>
               <label class="kp-range"><span>Letter size (x-height) <b class="num" data-bind="text: penXhText()"></b></span><input type="range" min="1.5" max="8" step="0.5" data-bind="value: penXh, valueUpdate: 'input'"></label>
               <label class="kp-range"><span>Line spacing <b class="num" data-bind="text: penLineText()"></b></span><input type="range" id="kui-pen-line" min="5" max="20" step="1" data-bind="value: penLineMm, valueUpdate: 'input'"></label>
@@ -1397,6 +1443,17 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                   </div>
                   <p class="kp-small">Fill settings are kept with this design; pen and motion settings apply to every design.</p>
                 </div>
+                <!-- ko if: penSvcSettings() -->
+                <div class="kp-grp" id="kui-plot-handsvc">
+                  <h3><i class="fa-solid fa-user-pen" aria-hidden="true"></i>Hand service</h3>
+                  <div class="kp-fields">
+                    <div class="kp-f kp-wide"><label for="kui-plot-handurl">Address</label><span class="kp-inp"><input id="kui-plot-handurl" type="url" autocomplete="off" spellcheck="false" placeholder="http://&lt;rock5c&gt;:8765" data-bind="textInput: penSvcUrl"></span></div>
+                    <div class="kp-f kp-wide"><label for="kui-plot-handtoken">Token</label><span class="kp-inp"><input id="kui-plot-handtoken" type="password" autocomplete="off" spellcheck="false" data-bind="textInput: penSvcToken, attr: { placeholder: penSvcSettings().has_token ? 'saved (leave blank to keep it)' : 'from ~/pen-hand/token on the Rock 5C' }"></span></div>
+                  </div>
+                  <div class="kp-acts"><button type="button" class="kb sm accent" id="kui-plot-handsave" data-bind="click: penSvcSave"><i class="fa-solid fa-check"></i>Save</button><span class="kp-small" data-bind="text: penSvcMsg()"></span></div>
+                  <p class="kp-small">Fits your handwriting for the pen studio. The token stays on the printer.</p>
+                </div>
+                <!-- /ko -->
                 <div class="kp-grp">
                   <h3><i class="fa-solid fa-droplet" aria-hidden="true"></i>This pen</h3>
                   <div class="kp-meter" id="kui-plot-meter"><i data-bind="style: { transform: $root.barX(plotLife().pct) }"></i></div>
