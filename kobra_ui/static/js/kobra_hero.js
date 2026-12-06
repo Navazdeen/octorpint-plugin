@@ -190,6 +190,12 @@
         self.heroSpeed = ko.pureComputed(function () { return Math.round((Number(k("gcode_move", "speed_factor", 1)) || 1) * 100); });
         self.heroLeft = ko.pureComputed(function () { return self.fmtDur(self.timeLeft()); });
         self.heroElapsed = ko.pureComputed(function () { return self.fmtDur(self.printTime()); });
+        // the bar under the views counts in seconds: run on from OctoPrint's last push until the next one (not while paused)
+        var timesAt = Date.now();
+        self.printTime.subscribe(function () { timesAt = Date.now(); });
+        function sinceTimes() { return self.isPrinting() && !self.isPaused() ? Math.max(0, Math.floor((self.now() - timesAt) / 1000)) : 0; }
+        self.heroElapsedS = ko.pureComputed(function () { var t = self.printTime(); return t === null || t === undefined ? "—" : self.fmtDurS(t + sinceTimes()); });
+        self.heroLeftS = ko.pureComputed(function () { var t = self.timeLeft(); return t === null || t === undefined ? "—" : self.fmtDurS(Math.max(0, t - sinceTimes())); });
 
         // webcam tools
         self.camSnapshot = function () {

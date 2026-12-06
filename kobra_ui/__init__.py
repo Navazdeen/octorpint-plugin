@@ -27,6 +27,7 @@ from . import macros as kmacros
 from . import plot_api
 from . import plot_store
 from . import notify
+from . import objects as kobjects
 from . import rules as krules
 from . import rules_api
 from .rule_engine import RuleEngine
@@ -470,6 +471,12 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
     def on_event(self, event, payload):
         if event in ("PrintDone", "PrintFailed", "PrintCancelled"):
             self._rules_run(lambda: self._rule_engine.event(event, payload or {}))
+            # Klipper appends every EXCLUDE_OBJECT_DEFINE and only clears them on a virtual-SD file reset, which never
+            # happens when OctoPrint streams the job: without this a re-started file lists each object twice.
+            # Safe here: exclusion applies as Klipper reads each line, and OctoPrint ends the job only after the last ok.
+            if os.path.exists(KLIPPY_SOCKET):
+                threading.Thread(target=self._klippy_script, args=("EXCLUDE_OBJECT_DEFINE RESET=1", 10),
+                                 daemon=True, name="kobra_ui-objreset").start()
         if event == "PrintStarted" and self._watcher:
             notice = plot_api.refuse_print_with_pen(self._printer, payload, self._watcher.snapshot().get("status") or {})
             if notice:
@@ -507,6 +514,9 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
                 batch, self._console_pending = self._console_pending, []
             if batch:
                 self._plugin_manager.send_plugin_message(self._identifier, {"console": batch})
+
+    def on_script(self, comm, script_type, script_name, *args, **kwargs):
+        return kobjects.script_hook(script_type, script_name)
 
     def on_gcode_sent(self, comm, phase, cmd, cmd_type, gcode, *args, **kwargs):
         tags = kwargs.get("tags") or set()
@@ -1278,7 +1288,7 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
     def get_assets(self):
         return {"js": ["js/kobra_deck.js", "js/kobra_tune.js", "js/kobra_wizards.js", "js/plot/gerber.js",
                        "js/plot/paths.js", "js/plot/gcode.js", "js/plot/art.js", "js/plot/art_build.js", "js/kobra_plot.js",
-                       "js/kobra_plot_bench.js", "js/kobra_plot_draw.js", "vendor/qrcode.js", "js/kobra_rules.js", "js/kobra_hero.js", "js/kobra_ui.js"], "css": ["css/kobra_ui.css"]}
+                       "js/kobra_plot_bench.js", "js/kobra_plot_draw.js", "vendor/qrcode.js", "js/kobra_rules.js", "js/kobra_hero.js", "js/kobra_objects.js", "js/kobra_ui.js"], "css": ["css/kobra_ui.css"]}
 
     def get_template_vars(self):
         # plugin_kobra_ui_version in the template: cache-buster for files the page loads itself (vendor/plotlibs.js)
@@ -1380,11 +1390,12 @@ def _history(name):
 
 
 __plugin_name__ = "Kobra UI"
-__plugin_version__ = "3.6.2"
+__plugin_version__ = "3.6.5"
 __plugin_description__ = "Full-screen console for the Kobra 2 Neo on OctoPrint + Klipper"
 __plugin_pythoncompat__ = ">=3.9,<4"
 __plugin_implementation__ = KobraUiPlugin()
 __plugin_hooks__ = {
+    "octoprint.comm.protocol.scripts": __plugin_implementation__.on_script,
     "octoprint.comm.protocol.gcode.sent": __plugin_implementation__.on_gcode_sent,
     "octoprint.comm.protocol.gcode.received": __plugin_implementation__.on_gcode_received,
     "octoprint.server.http.routes": __plugin_implementation__.http_routes,

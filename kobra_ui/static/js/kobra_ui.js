@@ -611,27 +611,7 @@ $(function () {
             return [1, Math.round(t / 4), Math.round(t / 2), Math.round(3 * t / 4), t];
         });
 
-        /* ====================== objects (exclude_object) ============= */
-        self.objects = ko.pureComputed(function () {
-            var eo = self.kstat().exclude_object || {}, skipped = eo.excluded_objects || [], cur = eo.current_object;
-            return (eo.objects || []).map(function (o) {
-                var poly = (o.polygon || []).map(function (p) { return p[0].toFixed(1) + "," + (220 - p[1]).toFixed(1); }).join(" ");
-                return { name: o.name, label: shortName(o.name.replace(/_id_\d+_copy_\d+$/, "").replace(/\.stl$/i, "").replace(/_/g, " ")),
-                         skipped: skipped.indexOf(o.name) >= 0, current: o.name === cur, points: poly };
-            });
-        });
-        self.objectsActive = ko.pureComputed(function () { return self.objects().filter(function (o) { return !o.skipped; }).length; });
-        self.skipObject = function (o) {
-            self.openMenu(null);
-            if (!(self.isPrinting() || self.isPaused())) return;
-            if (self.objectsActive() <= 1 && !o.skipped) {
-                self.inform("This is the only object left", "Skipping it would leave nothing to print. To stop this print, use Cancel print instead.");
-                return;
-            }
-            self.confirm("Skip " + o.label + "?", "Klipper stops printing this object for the rest of the job. The other objects carry on. This can't be undone.", "Skip object", true, function () {
-                self.gcode("EXCLUDE_OBJECT NAME=" + o.name);
-            });
-        };
+        // objects (exclude_object): the dropdown, click-to-cancel in the 2D/3D views (kobra_objects.js, installed at the end)
 
         /* ====================== printer view text =================== */
         self.printerFinding = ko.pureComputed(function () {
@@ -935,6 +915,9 @@ $(function () {
         }
         self.loadFiles = function () {
             return OctoPrint.files.list(true).done(function (r) {
+                // OctoPrint 2.0 groups the list by storage ({ local: { files, usage: { free, total } }, printer, ... });
+                // before 2.0 it was flat ({ files, free, total })
+                if (!r.files && r.local) r = { files: r.local.files, free: (r.local.usage || {}).free, total: (r.local.usage || {}).total };
                 var out = [];
                 (function walk(items) {
                     (items || []).forEach(function (f) {
@@ -2023,6 +2006,8 @@ $(function () {
         // drawing: Draw, progress, Pause / Stop, the result and the history (kobra_plot_draw.js)
         if (window.KobraPlotDraw) window.KobraPlotDraw(self, { PLUGIN: PLUGIN, store: store, esc: esc, num: num, k: k, schedulePack: schedulePack });
         if (window.KobraRules) window.KobraRules(self, { PLUGIN: PLUGIN, store: store, esc: esc });
+        // objects: Objects dropdown and click-to-cancel in the 2D/3D views (kobra_objects.js)
+        if (window.KobraObjects) window.KobraObjects(self, { PLUGIN: PLUGIN, k: k });
         // the printing hero and the loading skeletons (kobra_hero.js): last, it wraps loaders defined above
         if (window.KobraHero) window.KobraHero(self, { PLUGIN: PLUGIN, store: store, esc: esc, num: num, k: k, schedulePack: schedulePack });
     }

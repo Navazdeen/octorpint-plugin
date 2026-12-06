@@ -239,6 +239,20 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
         <div class="canvas" id="kui-canvas" data-bind="css: { hero: hero() }">
           <section class="card wide kc-live" id="kui-live" aria-labelledby="kui-h-view">
             <h2 id="kui-h-view">Live view
+              <div class="objs pop" data-bind="visible: objectsLive()">
+                <button class="kb sm" aria-haspopup="menu" data-bind="click: function() { toggleMenu('objects') }, attr: { 'aria-expanded': openMenu() === 'objects' ? 'true' : 'false', title: 'Objects: ' + objectsActive() + ' of ' + objects().length + ' still printing' }"><i class="fa-solid fa-shapes"></i><span class="long">Objects&nbsp;</span><span class="num" data-bind="text: objectsActive() + '/' + objects().length"></span><i class="fa-solid fa-chevron-down caretdown" aria-hidden="true"></i></button>
+                <div class="menu objmenu" role="menu" data-bind="visible: openMenu() === 'objects', event: { mouseleave: function() { objHover(null) } }">
+                  <div class="who">Cancel an object to stop printing it. The rest carry on. You can also click an object in the 3D or 2D view.</div>
+                  <!-- ko foreach: objects -->
+                  <div class="objrow" data-bind="css: { skipped: $data.skipped, cur: $data.current }, event: { mouseenter: function() { $root.objHover($data.name) } }">
+                    <i class="fa-solid" data-bind="css: $data.skipped ? 'fa-ban' : ($data.current ? 'fa-print im-running' : 'fa-cube')"></i>
+                    <span class="on" data-bind="text: $data.label, attr: { title: $data.name }"></span>
+                    <button class="kb sm danger" data-bind="visible: !$data.skipped, click: function() { $root.skipObject($data) }"><i class="fa-solid fa-ban"></i>Cancel…</button>
+                    <span class="sub" data-bind="visible: $data.skipped">Cancelled</span>
+                  </div>
+                  <!-- /ko -->
+                </div>
+              </div>
               <span class="seg" style="margin-left:auto" role="tablist" aria-label="View">
                 <button role="tab" id="kui-tab-webcam" aria-controls="kui-v-webcam" data-bind="attr: { 'aria-selected': viewMode() === 'webcam' ? 'true' : 'false', tabindex: viewMode() === 'webcam' ? 0 : -1 }, click: function() { setViewMode('webcam') }"><i class="fa-solid fa-video"></i>Webcam</button>
                 <button role="tab" id="kui-tab-3d" aria-controls="kui-v-3d" data-bind="attr: { 'aria-selected': viewMode() === '3d' ? 'true' : 'false', tabindex: viewMode() === '3d' ? 0 : -1 }, click: function() { setViewMode('3d') }"><i class="fa-solid fa-cube"></i><span>3D<span class="long"> toolpath</span></span></button>
@@ -268,37 +282,33 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
               <div class="v" id="kui-v-2d" role="tabpanel" aria-labelledby="kui-tab-2d" data-bind="visible: viewMode() === '2d'">
                 <div class="v-empty" data-bind="visible: !has2d()"><i class="fa-regular fa-square"></i>OctoPrint’s GCode Viewer is turned off</div>
               </div>
-              <div class="objs pop" data-bind="visible: objects().length">
-                <button class="kb sm" data-bind="click: function() { toggleMenu('objects') }, attr: { 'aria-expanded': openMenu() === 'objects' }"><i class="fa-solid fa-shapes"></i><span data-bind="text: 'Objects ' + objectsActive() + '/' + objects().length"></span></button>
-                <div class="menu objmenu" role="menu" data-bind="visible: openMenu() === 'objects'">
-                  <div class="who">Skip an object to stop printing it. The rest carry on.</div>
-                  <!-- ko foreach: objects -->
-                  <div class="objrow" data-bind="css: { skipped: $data.skipped, cur: $data.current }">
-                    <i class="fa-solid" data-bind="css: $data.skipped ? 'fa-ban' : ($data.current ? 'fa-play' : 'fa-cube')"></i>
-                    <span class="on" data-bind="text: $data.label, attr: { title: $data.name }"></span>
-                    <button class="kb sm danger" data-bind="visible: !$data.skipped, enable: $root.isPrinting() || $root.isPaused(), click: function() { $root.skipObject($data) }"><i class="fa-solid fa-ban"></i>Skip…</button>
-                    <span class="sub" data-bind="visible: $data.skipped">Skipped</span>
-                  </div>
-                  <!-- /ko -->
-                </div>
-              </div>
-              <svg class="objmap" viewBox="0 0 220 220" aria-label="Objects on the bed" data-bind="visible: viewMode() === '2d' && objects().length">
-                <rect x="0" y="0" width="220" height="220" rx="3"></rect>
-                <!-- ko foreach: objects -->
-                <g data-bind="css: { skipped: $data.skipped, cur: $data.current }, click: function() { if (!$data.skipped) $root.skipObject($data) }">
-                  <title data-bind="text: $data.label + ($data.skipped ? ' (skipped)' : ', click to skip')"></title>
-                  <polygon data-bind="attr: { points: $data.points }"></polygon>
-                </g>
+              <svg class="objlay" aria-hidden="true" data-bind="visible: objShapes().length">
+                <defs><pattern id="kui-objhatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="2" height="6"></rect></pattern></defs>
+                <!-- ko foreach: objShapes -->
+                <polygon data-bind="attr: { points: $root.objPoints($data.pts) }, css: { skipped: $data.skipped, hot: $root.objHover() === $data.name || ($root.objPick() && $root.objPick().name === $data.name) }"></polygon>
                 <!-- /ko -->
               </svg>
+              <!-- ko with: objPicked -->
+              <div class="objpick" role="dialog" aria-label="Object" data-bind="style: $root.objPickStyle()">
+                <div class="op-head">
+                  <i class="fa-solid" aria-hidden="true" data-bind="css: skipped ? 'fa-ban' : (current ? 'fa-print im-running' : 'fa-cube')"></i>
+                  <b data-bind="text: label, attr: { title: name }"></b>
+                  <button type="button" class="iconbtn" aria-label="Close" title="Close" data-bind="click: $root.objPickClose"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+                </div>
+                <div class="sub" data-bind="text: skipped ? 'Cancelled. Klipper skips it for the rest of the print.' : (current ? 'Printing now.' : 'Waiting its turn on this layer.')"></div>
+                <button class="kb sm danger" data-bind="visible: !skipped, click: function() { $root.skipObject($data) }"><i class="fa-solid fa-ban"></i>Cancel object…</button>
+              </div>
+              <!-- /ko -->
               <div class="hud" data-bind="visible: !hero() && viewMode() !== 'webcam' && layerTotal() > 0 && (isPrinting() || isPaused())">Following layer <span class="num" data-bind="text: layerCurrent()"></span> · Z <span class="num" data-bind="text: zNow()"></span> mm</div>
             </div>
               <div class="hhud" data-bind="visible: hero(), css: { over: viewMode() === 'webcam' }">
                 <div class="hh-pct"><span>Progress</span><b class="num" data-bind="text: heroPct()"></b></div>
                 <div class="hh-layer" data-bind="visible: layerTotal() > 0"><span>Layer</span><b class="num"><span data-bind="text: layerCurrent()"></span><small data-bind="text: '/' + layerTotal()"></small></b></div>
-                <div class="hh-left"><span>Left</span><b class="num" data-bind="text: heroLeft()"></b></div>
-                <div><span>Nozzle</span><b class="num"><span data-bind="text: toolActual().toFixed(1)"></span><small>&nbsp;°C</small></b></div>
-                <div><span>Bed</span><b class="num"><span data-bind="text: bedActual().toFixed(1)"></span><small>&nbsp;°C</small></b></div>
+                <div class="hh-el"><span>Elapsed</span><b class="num" data-bind="text: heroElapsedS()"></b></div>
+                <div class="hh-left"><span>Left</span><b class="num" data-bind="text: heroLeftS()"></b></div>
+                <div class="hh-eta"><span>ETA</span><b class="num" data-bind="text: heroFinish()"></b></div>
+                <div><span>Nozzle</span><b class="num"><span data-bind="text: toolActual().toFixed(1)"></span><small data-bind="text: ' / ' + Math.round(toolTarget()) + ' °C'"></small></b></div>
+                <div><span>Bed</span><b class="num"><span data-bind="text: bedActual().toFixed(1)"></span><small data-bind="text: ' / ' + Math.round(bedTarget()) + ' °C'"></small></b></div>
                 <div class="hh-bar" role="progressbar" aria-label="Print progress" aria-valuemin="0" aria-valuemax="100" data-bind="attr: { 'aria-valuenow': Math.floor(progress()) }"><i data-bind="style: { transform: barX(progress()) }"></i></div>
               </div>
             </div>

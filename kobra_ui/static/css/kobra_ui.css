@@ -273,22 +273,32 @@ html.kui-on .modal .table-bordered { border-color: var(--rule); }
 #kui #kui-v-2d .slider .slider-selection { background: var(--accent); background-image: none; box-shadow: none; }
 #kui #kui-v-2d .slider .slider-handle { background: var(--white); background-image: none; box-shadow: 0 0 0 3px var(--shade); border: 0; opacity: 1; }
 #kui #kui-v-2d .tooltip-inner { background: var(--raised); color: var(--text); font: var(--fs-small) var(--mono); }
-#kui .objs { position: absolute; right: 44px; bottom: 44px; z-index: 6; }
-#kui .objs .menu { top: auto; bottom: 40px; }
-#kui .objs > .kb { background: var(--overlay-chip); }
+/* objects (exclude_object): the dropdown sits in the Live view header, clear of the viewers' own controls */
+#kui .card h2 .objs { margin-left: auto; font: 400 var(--fs-body) var(--font); }
+#kui .card h2 .objs + .seg { margin-left: 0 !important; }
+#kui .objs > .kb .caretdown { font-size: 10px; color: var(--muted); transition: transform .2s; }
+#kui .objs > .kb[aria-expanded="true"] .caretdown { transform: rotate(180deg); }
+#kui .objs .menu { left: 0; right: auto; }
 #kui .objmenu { min-width: 320px; max-height: 340px; overflow-y: auto; }
 #kui .objrow { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 8px 12px; border-radius: var(--r-inner); }
+#kui .objrow:hover { background: var(--hover); }
 #kui .objrow i { color: var(--muted); }
 #kui .objrow .on { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #kui .objrow.cur i { color: var(--accent); }
 #kui .objrow.skipped .on { color: var(--muted); text-decoration: line-through; }
-#kui .objmap { position: absolute; right: 44px; top: 12px; width: 96px; height: 96px; z-index: 5; }
-#kui .objmap rect { fill: var(--overlay-chip); stroke: var(--control); stroke-width: 1; }
-#kui .objmap g { cursor: pointer; }
-#kui .objmap polygon { fill: var(--accent-a25); stroke: var(--accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
-#kui .objmap g.cur polygon { fill: var(--accent-a60); }
-#kui .objmap g.skipped polygon { fill: none; stroke: var(--faint-2); stroke-dasharray: 3 2; }
-#kui .objmap g:hover polygon { stroke: var(--white); }
+/* outlines over the 2D / 3D view: cancelled objects hatched, the hovered or picked one lit */
+#kui .objlay { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 5; pointer-events: none; overflow: visible; }
+#kui .objlay pattern rect { fill: var(--muted); }
+#kui .objlay polygon { fill: transparent; stroke: transparent; stroke-width: 1.5; stroke-linejoin: round; transition: fill .15s, stroke .15s; }
+#kui .objlay polygon.skipped { fill: url(#kui-objhatch); stroke: var(--muted); stroke-dasharray: 4 3; }
+#kui .objlay polygon.hot { fill: var(--accent-a25); stroke: var(--accent); stroke-dasharray: none; }
+#kui .objlay polygon.skipped.hot { fill: url(#kui-objhatch); stroke: var(--text); }
+#kui .objpick { position: absolute; z-index: 8; width: 260px; padding: 12px; border-radius: var(--r-card); background: var(--raised); box-shadow: var(--shadow-overlay); display: flex; flex-direction: column; gap: 8px; animation: kui-fade-in .15s cubic-bezier(.2, .8, .2, 1); }
+#kui .objpick .op-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+#kui .objpick .op-head > i { color: var(--accent); width: 16px; }
+#kui .objpick .op-head b { flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#kui .objpick .sub { color: var(--muted); font-size: var(--fs-small); }
+#kui .objpick > .kb { align-self: flex-start; }
 #kui .shot.clickable { cursor: pointer; }
 #kui .shot .peek { position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%); height: 30px; padding: 0 12px; border-radius: var(--r-inner); background: var(--ink-dark); color: var(--text); font-size: var(--fs-small); display: inline-flex; gap: 8px; align-items: center; transition: opacity .15s; pointer-events: none; }
 @media (hover: hover) { #kui .shot.clickable:not(:hover):not(:focus-visible) .peek { opacity: 0; } }
@@ -377,8 +387,6 @@ html.kui-on .modal .table-bordered { border-color: var(--rule); }
 #kui .camtools { position: absolute; top: 12px; right: 12px; display: flex; gap: 8px; z-index: 6; }
 #kui .camtools .iconbtn { background: var(--glass); border: 0; color: var(--text); backdrop-filter: blur(6px); }
 #kui .camtools .iconbtn:hover { background: var(--overlay-chip); }
-#kui .canvas.hero .objs { top: 60px; bottom: auto; right: 12px; }
-#kui .canvas.hero .objs .menu { top: 40px; bottom: auto; }
 /* the HUD floats over the webcam; on 3D / 2D it is a strip under the viewer, whose own sliders and buttons sit at the edges */
 #kui .hstage { position: relative; }
 #kui .hhud { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 28px; margin-top: 12px; padding: 12px 16px; border-radius: var(--r-inner); background: var(--raised); }
@@ -450,7 +458,7 @@ html.kui-on .modal .table-bordered { border-color: var(--rule); }
   #kui .hj-actions .long { display: none; }
   #kui .hhud { gap: 8px 20px; padding: 8px 12px; }
   #kui .hhud.over { left: 8px; right: 8px; bottom: 8px; }
-  #kui .hhud > div.hh-pct, #kui .hhud > div.hh-left { display: none; }
+  #kui .hhud > div.hh-pct { display: none; }
   #kui .htiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   #kui .htile { padding: 12px; }
   #kui .htiles .ht-host { display: none; }
