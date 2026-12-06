@@ -198,7 +198,8 @@ window.KobraPlotDraw = function (self, h) {
         var r = run.peek(); if (!r || r.ending) return;
         if (self.plotDropTouch) self.plotDropTouch();    // the pen has been down and the head parked: touch off again before the next plot
         if (r.art && kind === "complete" && r.art.k + 1 < r.art.pens.length) {   // pen art: park for the swap, not the end
-            var a = Object.assign({}, r.art, { done: r.art.done.concat([r.art.k]), dur: r.art.dur + (r.dur || 0), swap: true });
+            var a = Object.assign({}, r.art, { done: r.art.done.concat([r.art.k]), dur: r.art.dur + (r.dur || 0), swap: true,
+                                               times: (r.art.times || []).concat([r.dur || 0]) });
             setRun(Object.assign({}, r, { art: a, file: null, seen: false, prog: 0, dur: 0 }));
             live({ prog: 0, dur: 0 });
             return;
@@ -220,15 +221,29 @@ window.KobraPlotDraw = function (self, h) {
     }
 
     /* ====================== pen art: one file per pen, a swap between them (spec 2026-10-23-pen-art §3) ====================== */
+    // the chain's unit: a pen (pen art) or a sheet (a pen studio note: one file per sheet, a sheet swap between them)
+    function sheetsOn() { return self.plotSheetCount ? self.plotSheetCount() : 0; }
     function artStart(k) {
         var d = self.plotBenchDesign(), job = self.plotJob(), plan = self.plotPlan();
         if (!d || !job.rev || !plan || !plan.art) return;
         if (self.plotTouchZ() === null) { self.toast("Touch off the pen first", "bad", "Jog Z down until the pen just touches the paper, then press the button again."); return; }
-        var g;
-        try { g = self.plotArtGcode(k, self.plotTouchZ()); } catch (x) { self.toast("Can't draw " + (plan.pens[k] ? plan.pens[k].name : "this pen"), "bad", dot(errText(x, "The G-code couldn't be written"))); return; }
+        if (sheetsOn()) {
+            stage("saving");
+            self.plotLibs().then(function () { stage(""); artGo(k, d, job, plan); }, function (x) { stage(""); self.toast("Can't draw sheet " + (k + 1), "bad", dot(errText(x, "The plot libraries didn't load"))); });
+            return;
+        }
+        artGo(k, d, job, plan);
+    }
+    function artGo(k, d, job, plan) {
+        var sheets = sheetsOn(), g;
+        try { g = sheets ? self.plotSheetGcode(k, self.plotTouchZ()) : self.plotArtGcode(k, self.plotTouchZ()); } catch (x) {
+            self.toast("Can't draw " + (sheets ? "sheet " + (k + 1) : plan.pens[k] ? plan.pens[k].name : "this pen"), "bad", dot(errText(x, "The G-code couldn't be written"))); return;
+        }
         var prev = run.peek(), map = strokeMap(g.text, g.plan);
-        var art = prev && prev.art && k > 0 ? Object.assign({}, prev.art) :
-            { pens: plan.pens.map(function (p) { return { id: p.pen, name: p.name, color: p.color, mm: p.mm }; }), done: [], skipped: [], dur: 0 };
+        var art = prev && prev.art && k > 0 ? Object.assign({}, prev.art) : sheets ?
+            { unit: "sheet", pens: Array.apply(null, Array(sheets)).map(function (x, i) { return { id: "s" + (i + 1), name: "Sheet " + (i + 1), color: g.pen.color || "", mm: 0 }; }), done: [], skipped: [], dur: 0, times: [] } :
+            { unit: "pen", pens: plan.pens.map(function (p) { return { id: p.pen, name: p.name, color: p.color, mm: p.mm }; }), done: [], skipped: [], dur: 0 };
+        if (art.unit === "sheet") art.pens = art.pens.map(function (p, i) { return i === k ? Object.assign({}, p, { mm: g.pen.mm }) : p; });   // a sheet's metres are known once it's written
         art.k = k; art.swap = false;
         var body = { layer: g.layer, text: g.text };
         if (k === 0) { var pv = safePng(plan, null, false); if (pv) body.preview_png_b64 = pv; }
@@ -266,7 +281,8 @@ window.KobraPlotDraw = function (self, h) {
         var r = swapRun(); if (!r) return null;
         var a = r.art, prev = a.pens[a.k], next = a.pens[a.k + 1];
         if (!next) return null;
-        return { prev: prev, next: next, n: a.k + 2, of: a.pens.length, done: a.done.length,
+        return { sheet: a.unit === "sheet", prev: prev, next: next, n: a.k + 2, of: a.pens.length, done: a.done.length,
+                 took: durText((a.times || [])[a.times ? a.times.length - 1 : 0] || 0),
                  seq: a.pens.map(function (p, i) { return { name: p.name, color: p.color, m: f1(p.mm / 1000) + " m",
                      st: a.skipped.indexOf(i) >= 0 ? "skipped" : a.done.indexOf(i) >= 0 ? "done" : i === a.k + 1 ? "now" : "" }; }) };
     });
@@ -437,7 +453,8 @@ window.KobraPlotDraw = function (self, h) {
     (function () {
         var raw = store(STORE), r = null;
         try { r = raw ? JSON.parse(raw) : null; } catch (e) { r = null; }
-        if (!r || r.v !== 1 || !r.design || !r.file || !Array.isArray(r.offsets) || !Array.isArray(r.passOf)) { if (raw) persist(null); return; }
+        // between pens or sheets the record has no file (the swap card waits for the next one): it is kept all the same
+        if (!r || r.v !== 1 || !r.design || (!r.file && !(r.art && r.art.swap)) || !Array.isArray(r.offsets) || !Array.isArray(r.passOf)) { if (raw) persist(null); return; }
         r.owner = TAB;                                   // this tab records it from now on: written directly, persist() keeps
         try { store(STORE, JSON.stringify(r)); } catch (e) { /* no storage */ }   // other tabs' writes out (they see this owner)
         run(r); live({ prog: r.prog || 0, dur: r.dur || 0 });

@@ -221,9 +221,16 @@ window.KobraPlot = function (self, h) {
             if (!r) throw new Error("r" + n + " of " + d.name + " is gone. Reload the library.");
             if (/^(art|pen)-/.test(r.kind || "")) {                 // pen art: the one file, decoded for the art planner
                 var pen = /^pen-/.test(r.kind);                       // a pen studio sheet: drawn as is, 1:1 (pen studio spec §6)
-                return getBin(rpath(id, n) + "/files/" + encodeURIComponent(r.files[0])).then(function (buf) {
-                    return artInput(r.files[0], new Uint8Array(buf), r.kind === "art-traced" ? "traced" : "lines");
-                }).then(function (inp) { if (pen) { inp.exact = true; inp.design = r.kind; } return { art: inp }; });
+                var names = pen ? r.files : r.files.slice(0, 1);         // a note: every sheet, drawn one after another
+                return Promise.all(names.map(function (name) {
+                    return getBin(rpath(id, n) + "/files/" + encodeURIComponent(name)).then(function (buf) {
+                        return artInput(name, new Uint8Array(buf), r.kind === "art-traced" ? "traced" : "lines");
+                    });
+                })).then(function (inps) {
+                    var inp = inps[0];
+                    if (pen) { inp.exact = true; inp.design = r.kind; inp.sheets = inps.map(function (x) { return Object.assign(x, { exact: true, design: r.kind }); }); }
+                    return { art: inp };
+                });
             }
             return Promise.all(r.files.map(function (name) {
                 return getBin(rpath(id, n) + "/files/" + encodeURIComponent(name)).then(function (buf) { return { name: name, data: new Uint8Array(buf) }; });
