@@ -1472,3 +1472,10 @@ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 
 The Unlicense / public domain. Copied unchanged from the npm package `imagetracerjs@1.2.6` (`imagetracer_v1.2.6.js`).
 Used by the pen-art tracer (`static/js/plot/art_worker.js`) to trace colour-snapped pictures into filled outlines.
+
+## pengpt/pen_worker.js — PenGPT engine (https://github.com/greydanus/pengpt, commit 1f53c20)
+
+Apache License 2.0 (http://www.apache.org/licenses/LICENSE-2.0), by Sam Greydanus, 2026. The `<script id="pen">` module of
+`web/index.html` copied unchanged (lines 81–932), with a three-line header naming its source. Used by the pen studio
+(`static/js/pen/engine.js`) to write by hand and draw in the browser. The model weights (`pengpt.npz`, release
+`models-2026-11-16`) are not in this repository: the plugin downloads them on request and checks their SHA-256.
