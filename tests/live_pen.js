@@ -231,8 +231,8 @@ const summary = (d) => ({ id: d.id, name: d.name, original: d.original, size_mm:
     const r = { plate, sheet: v.penSheetText(), chip: chip ? chip.innerText.trim() : null };
     v.plotSettings(s0); return r; }, VM);
   const plW = PL.plate[0], m = /^(\d+) × (\d+) mm$/.exec(PL.sheet) || [];
-  ok("W with a pen offset of 57.5 mm the default sheet fits the plate the pen reaches (" + plW + " mm wide)",
-    plW < 180 && Number(m[1]) === Math.min(180, plW) && Number(m[2]) <= PL.plate[1] && new RegExp("^" + m[1] + " × " + m[2] + " \\(largest the pen reaches\\)$").test(PL.chip || ""), PL);
+  ok("W with a pen offset of 57.5 mm the default sheet fits the plate the pen reaches (" + plW + " mm wide, less the board's 3 mm)",
+    plW < 180 && Number(m[1]) === Math.min(180, plW - 3) && Number(m[2]) <= PL.plate[1] - 3 && Number(m[2]) <= PL.plate[1] && new RegExp("^" + m[1] + " × " + m[2] + " \\(largest the pen reaches\\)$").test(PL.chip || ""), PL);
   STATUS_MODE = "dead";
   await p.evaluate(() => document.getElementById("kui-pen-get").click());
   await p.waitForFunction(() => /stopped answering/.test((document.getElementById("kui-pen-model") || {}).innerText || ""), null, { timeout: 15000 }).catch(() => {});

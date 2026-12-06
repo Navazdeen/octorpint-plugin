@@ -71,8 +71,10 @@
         function fitTo(d) {
             if (o.exact) {
                 var f1 = art.fit(d, { sheet: [d.width, d.height], margin: 0, rotate: o.rotate, scale: 1 });
-                if (f1.size[0] > o.sheet[0] + 1e-6 || f1.size[1] > o.sheet[1] + 1e-6)
-                    throw new Error("This sheet is bigger than the plate (" + o.sheet[0] + " \u00d7 " + o.sheet[1] + " mm). Make it smaller in the studio.");
+                // the workbench keeps the board WRITER_MARGIN in from the plate's corner, so that much less fits
+                var room = [o.sheet[0] - WRITER_MARGIN, o.sheet[1] - WRITER_MARGIN];
+                if (f1.size[0] > room[0] + 1e-6 || f1.size[1] > room[1] + 1e-6)
+                    throw new Error("This sheet is bigger than the plate allows (" + room[0] + " \u00d7 " + room[1] + " mm on a " + o.sheet[0] + " \u00d7 " + o.sheet[1] + " plate). Make it smaller in the studio.");
                 return f1;
             }
             var f0 = art.fit(d, { sheet: o.sheet, margin: o.margin, rotate: o.rotate });

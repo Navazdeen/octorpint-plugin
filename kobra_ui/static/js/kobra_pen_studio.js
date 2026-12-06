@@ -248,10 +248,11 @@ window.KobraPenStudio = function (self, h) {
     self.penCustomW = ko.observable(SHEET[0]);
     self.penCustomH = ko.observable(SHEET[1]);
     function clampNum(v, lo, hi, d) { v = Number(v); return isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d; }
-    // the plate the pen reaches (the bed moved by the pen offset, less the safe margin), as the workbench measures it
+    // the room a sheet has on the plate the pen reaches (the bed moved by the pen offset, less the safe margin, less the
+    // workbench's 3 mm from the plate corner), as the workbench measures it
     function plateNow() {
         var s = (self.plotSettings && self.plotSettings()) || {};
-        return self.plotPlateFor ? self.plotPlateFor(s.settings || {}) : [186, 200];
+        return self.plotArtRoom ? self.plotArtRoom(s.settings || {}) : [183, 197];
     }
     function stdSheet() { var p = plateNow(); return [Math.min(SHEET[0], p[0]), Math.min(SHEET[1], p[1])]; }   // the largest sheet that fits, up to 180 x 190
     self.penStdText = ko.pureComputed(function () { var s = stdSheet(); return s[0] + " × " + s[1] + " (largest the pen reaches)"; });
