@@ -932,8 +932,8 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
               <label class="kp-range"><span>Line spacing <b class="num" data-bind="text: penLineText()"></b></span><input type="range" id="kui-pen-line" min="5" max="20" step="1" data-bind="value: penLineMm, valueUpdate: 'input'"></label>
               <div class="kp-asect"><h3><i class="fa-regular fa-file" aria-hidden="true"></i>Sheet</h3>
                 <div class="kp-chips">
-                  <button type="button" class="kp-chipb" data-bind="css: { on: penSheetKind() === 'std' }, click: function () { penSheetKind('std') }">180 × 190 (largest on the bed)</button>
-                  <button type="button" class="kp-chipb off" disabled><i class="fa-solid fa-ban" aria-hidden="true"></i>A5 148 × 210 too tall</button>
+                  <button type="button" class="kp-chipb" id="kui-pen-sheetstd" data-bind="css: { on: penSheetKind() === 'std' }, click: function () { penSheetKind('std') }, text: penStdText()"></button>
+                  <button type="button" class="kp-chipb off" disabled><i class="fa-solid fa-ban" aria-hidden="true"></i><span data-bind="text: penA5Text()"></span></button>
                   <button type="button" class="kp-chipb" data-bind="css: { on: penSheetKind() === 'custom' }, click: function () { penSheetKind('custom') }"><i class="fa-solid fa-ruler-combined" aria-hidden="true"></i>Custom</button>
                 </div>
                 <div class="kp-psize" data-bind="visible: penSheetKind() === 'custom'">

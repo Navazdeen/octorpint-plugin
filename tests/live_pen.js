@@ -223,6 +223,16 @@ const summary = (d) => ({ id: d.id, name: d.name, original: d.original, size_mm:
   await p.evaluate(() => document.querySelector("#kui-pen-write").click()); await p.waitForTimeout(600);
   const M0 = await p.evaluate(() => { const b = document.getElementById("kui-pen-get"); return { url: location.search, get: b && b.offsetParent ? b.innerText.trim() : null }; });
   ok("W the Write studio opens (?kui=plot&studio=write) and offers the models once", /studio=write/.test(M0.url) && /Get the pen models, 82 MB, once/.test(M0.get || ""), M0);
+  // the user's printer: the pen sits 57.5 mm right of the nozzle, so it reaches a narrower plate than the bed;
+  // the default sheet must fit what the pen reaches, not a fixed 180 x 190
+  const PL = await p.evaluate(VM_ => { const v = eval(VM_), s0 = v.plotSettings();
+    v.plotSettings(Object.assign({}, s0, { settings: Object.assign({}, s0.settings, { penOffset: [57.5, -6] }) }));
+    const plate = v.plotPlateFor(v.plotSettings().settings), chip = document.getElementById("kui-pen-sheetstd");
+    const r = { plate, sheet: v.penSheetText(), chip: chip ? chip.innerText.trim() : null };
+    v.plotSettings(s0); return r; }, VM);
+  const plW = PL.plate[0], m = /^(\d+) × (\d+) mm$/.exec(PL.sheet) || [];
+  ok("W with a pen offset of 57.5 mm the default sheet fits the plate the pen reaches (" + plW + " mm wide)",
+    plW < 180 && Number(m[1]) === Math.min(180, plW) && Number(m[2]) <= PL.plate[1] && new RegExp("^" + m[1] + " × " + m[2] + " \\(largest the pen reaches\\)$").test(PL.chip || ""), PL);
   STATUS_MODE = "dead";
   await p.evaluate(() => document.getElementById("kui-pen-get").click());
   await p.waitForFunction(() => /stopped answering/.test((document.getElementById("kui-pen-model") || {}).innerText || ""), null, { timeout: 15000 }).catch(() => {});
