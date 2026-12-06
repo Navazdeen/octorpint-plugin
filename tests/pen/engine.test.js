@@ -22,11 +22,11 @@ test("worker is a module worker from the plugin's static URL", () => {
 test("load posts the model and resolves with writers", async () => {
     const progress = [];
     const { e } = make((m, w) => { w.emit({ progress: "hand", got: 5, total: 10 }); w.emit({ id: m.id, ready: true, writers: ["sam", "ann"], fast: true }); });
-    const r = await e.load("write", (got, total) => progress.push([got, total]));
+    const r = await e.load("write", (got, total, name) => progress.push([got, total, name]));
     const m = FakeWorker.last.sent[0];
     assert.equal(m.model, "hand"); assert.equal(m.file, URL_NPZ); assert.equal(m.text, undefined); assert.equal(m.words, undefined);
     assert.deepEqual(r, { writers: ["sam", "ann"], fast: true });
-    assert.deepEqual(progress, [[5, 10]]);
+    assert.deepEqual(progress, [[5, 10, "hand"]]);
 });
 
 test("draw loads the sketch model with the words reader", async () => {
@@ -89,4 +89,14 @@ test("cleanText drops unwritable characters", () => {
     assert.deepEqual(E.cleanText("Hi 😀 你好!"), { text: "Hi  !", dropped: 3 });
     assert.deepEqual(E.cleanText("Café – naïve\nline"), { text: "Café - naïve\nline", dropped: 0 });
     assert.deepEqual(E.cleanText("“quotes” and ‘ticks’…"), { text: "\"quotes\" and 'ticks'...", dropped: 0 });
+});
+
+test("cancel stops writing and drawing, not a model that is loading", async () => {
+    const { e, w } = make();
+    const loading = e.load("write");
+    const writing = e.write("one", { writer: "sam", neat: 0.3, seed: 0 }, () => {});
+    e.cancel();
+    await assert.rejects(writing, (x) => x.cancelled === true);
+    w.emit({ id: w.sent[0].id, ready: true, writers: ["sam"], fast: true });
+    assert.deepEqual(await loading, { writers: ["sam"], fast: true });
 });

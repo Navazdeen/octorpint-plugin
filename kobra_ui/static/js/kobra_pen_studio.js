@@ -1,0 +1,499 @@
+/* Kobra UI pen studio (spec 2026-12-06-pen-studio): the Library's "Write by hand" and "Draw a picture" tiles and their
+ * two studios. Everything runs in this browser: PenGPT's engine in a module worker (js/pen/engine.js), the PDF's text
+ * (js/pen/pdftext.js), the sheets (js/pen/layout.js) and the SVGs (js/pen/svg.js). Save uploads an ordinary pen design
+ * (pen-note: sheet-NN.svg; pen-drawing: drawing.svg) and opens it on the workbench.
+ *
+ * self.penStudio()            null | "write" | "draw"
+ * self.penOpen(mode, id?)     opens a studio (?kui=plot&studio=<mode>[&design=<id>]); with id, its latest settings
+ * self.penSave()              uploads (a new design, or a revision of the one being edited), then self.plotOpen(id, rev)
+ */
+window.KobraPenStudio = function (self, h) {
+    "use strict";
+    var PLUGIN = h.PLUGIN, E = window.KobraPenEngine, T = window.KobraPenPdf, L = window.KobraPenLayout, S = window.KobraPenSvg;
+    if (!E || !T || !L || !S) return;
+    var SHEET = [180, 190], PLATE = [186, 200], MAX_SHEETS = 20, TEXT_MAX = 65536, CAPTION_XH = 4;
+    // PenGPT's own ideas (web/index.html, IDEAS), for "Surprise me" and the Ideas chips
+    var IDEAS = ("a cat|a rabbit|a castle|a bicycle|a sunflower|a tennis racket|a teapot with a face|a snail on wheels|an elephant with wings|" +
+        "a mushroom house|a pumpkin with cat ears|an owl wearing glasses|a whale on wheels|a lighthouse|a sailboat|a pickup truck|a cactus with legs|" +
+        "a snowman with antlers|a turtle with a castle on its back|a duck wearing a top hat|a rocket|a giraffe|a windmill|a robot|a dragon").split("|");
+
+    function url(p) { return BASEURL + "plugin/" + PLUGIN + p; }
+    function staticUrl(p) { return new URL(BASEURL + "plugin/" + PLUGIN + "/static/" + p, location.href).href; }
+    function jq(d) { return new Promise(function (res, rej) { d.done(res).fail(rej); }); }
+    function errText(x, dflt) {
+        if (x && x.responseJSON && x.responseJSON.error) return String(x.responseJSON.error);
+        if (x && x.message) return String(x.message);
+        return dflt;
+    }
+    function dot(s) { return String(s).replace(/\.?$/, "."); }
+    function mb(bytes) { var m = bytes / 1e6; return (m < 10 ? m.toFixed(1) : String(Math.round(m))) + " MB"; }
+    function n1(v) { return (Math.round(v * 10) / 10).toFixed(1); }
+    function pathD(strokes, f) {
+        f = f || function (p) { return p; };
+        return strokes.filter(function (s) { return s.length; }).map(function (s) {
+            return "M" + s.map(function (p) { var q = f(p); return q[0].toFixed(2) + " " + q[1].toFixed(2); }).join(" L");
+        }).join(" ");
+    }
+    function bbox(strokes) {
+        var b = [Infinity, Infinity, -Infinity, -Infinity];
+        strokes.forEach(function (s) { s.forEach(function (p) { b[0] = Math.min(b[0], p[0]); b[1] = Math.min(b[1], p[1]); b[2] = Math.max(b[2], p[0]); b[3] = Math.max(b[3], p[1]); }); });
+        return b;
+    }
+
+    /* ====================== state ====================== */
+    self.penStudio = ko.observable(null);
+    var editing = ko.observable(null);                   // {id, name}: Save adds a revision to it
+    var dirty = ko.observable(false);                    // something made that isn't saved
+    self.penErr = ko.observable("");
+    self.penSaving = ko.observable(false);
+
+    /* ---- the models: downloaded once by the plugin, loaded into this page's worker ---- */
+    var engine = null, loaded = {}, loading = {};
+    self.penModel = ko.observable({ state: "idle" });     // idle | need | getting | loading | ready | failed
+    self.penModelText = ko.pureComputed(function () {
+        var m = self.penModel();
+        if (m.state === "ready") return m.text;
+        if (m.state === "getting") return "Getting the pen models · " + Math.round(100 * (m.got || 0) / (m.total || 1)) + " %";
+        if (m.state === "loading") return "Loading the " + (self.penStudio() === "draw" ? "drawing" : "hand") + " model" + (m.total ? " · " + Math.round(100 * m.got / m.total) + " %" : "…");
+        if (m.state === "failed") return m.error || "The pen models didn't download";
+        if (m.state === "need") return "The pen models aren't on the printer yet";
+        return "Checking the pen models…";
+    });
+    self.penModelReady = ko.pureComputed(function () { return self.penModel().state === "ready"; });
+    function eng() {
+        if (!engine) engine = E.create({ url: new URL(url("/pengpt/pengpt.npz"), location.href).href, workerUrl: staticUrl("js/pen/worker_boot.js") });
+        return engine;
+    }
+    function loadModel(mode) {
+        if (loaded[mode]) return Promise.resolve(loaded[mode]);
+        if (loading[mode]) return loading[mode];
+        var parts = {};
+        if (self.penStudio() === mode) self.penModel({ state: "loading", got: 0, total: 0 });
+        loading[mode] = eng().load(mode, function (got, total, name) {
+            parts[name || "?"] = [got, total];
+            var g = 0, t = 0; Object.keys(parts).forEach(function (k) { g += parts[k][0]; t += parts[k][1]; });
+            if (self.penStudio() === mode) self.penModel({ state: "loading", got: g, total: t });
+        }).then(function (r) {
+            var t = 0; Object.keys(parts).forEach(function (k) { t += parts[k][1]; });
+            r.text = (mode === "draw" ? "drawing" : "hand") + " model " + mb(t) + " · cached";
+            loaded[mode] = r; delete loading[mode];
+            return r;
+        }, function (x) { delete loading[mode]; throw x; });
+        return loading[mode];
+    }
+    function modelUp(mode) {                              // the plugin's copy, then this page's
+        return jq(OctoPrint.get(url("/pengpt/status"))).then(function (st) {
+            if (self.penStudio() !== mode) return null;
+            if (st.state === "downloading") { self.penModel({ state: "getting", got: st.got, total: st.total }); return poll(mode); }
+            if (st.state !== "ready") { self.penModel({ state: st.state === "failed" ? "failed" : "need", error: st.error ? "The download stopped: " + dot(st.error) + " Try again." : "" }); return null; }
+            return ready(mode);
+        }, function (x) { self.penModel({ state: "failed", error: "Couldn't ask the printer about the pen models: " + dot(errText(x, "OctoPrint didn't answer")) }); });
+    }
+    function ready(mode) {
+        return loadModel(mode).then(function (r) {
+            if (self.penStudio() === mode) self.penModel({ state: "ready", text: r.text });
+            if (mode === "write") gotHands(r.writers);
+            afterReady(mode);
+            return r;
+        }, function (x) {
+            if (self.penStudio() === mode) self.penModel({ state: "failed", error: "The " + (mode === "draw" ? "drawing" : "hand") + " model didn't load: " + dot(errText(x, "the engine stopped")) });
+        });
+    }
+    var pollTimer = null;
+    function poll(mode) {
+        clearTimeout(pollTimer);
+        pollTimer = setTimeout(function () {
+            if (self.penStudio() !== mode) return;
+            jq(OctoPrint.get(url("/pengpt/status"))).then(function (st) {
+                if (st.state === "ready") return ready(mode);
+                if (st.state === "downloading") { self.penModel({ state: "getting", got: st.got, total: st.total }); return poll(mode); }
+                self.penModel({ state: "failed", error: "The download stopped: " + dot(st.error || "no reason given") + " Try again." });
+            }, function () { poll(mode); });
+        }, 1000);
+    }
+    self.penGet = function () {
+        var mode = self.penStudio(); if (!mode) return;
+        self.penModel({ state: "getting", got: 0, total: 81528834 });
+        jq(OctoPrint.postJson(url("/pengpt/download"), {})).then(function () { poll(mode); }, function (x) {
+            self.penModel({ state: "failed", error: "The download didn't start: " + dot(errText(x, "OctoPrint didn't answer")) });
+        });
+    };
+    self.penGetText = ko.pureComputed(function () { return self.penModel().state === "failed" ? "Try again" : "Get the pen models, 82 MB, once"; });
+
+    /* ---- pens (the pen box) ---- */
+    self.penPens = ko.pureComputed(function () {
+        var s = (self.plotSettings && self.plotSettings()) || {}, pens = ((s.settings || {}).pens) || [];
+        return pens.filter(function (p) { return p.on !== false && /^#[0-9a-fA-F]{6}$/.test(String(p.color)); });
+    });
+    self.penPen = ko.observable(null);
+    self.penPenObj = ko.pureComputed(function () {
+        var all = self.penPens(), id = self.penPen();
+        return all.filter(function (p) { return p.id === id; })[0] || all[0] || { id: "", name: "Black", color: "#1c1c1f", tip: 0.4 };
+    });
+    self.penPenPick = function (p) { self.penPen(p.id); };
+
+    /* ====================== open, close, the URL ====================== */
+    function applyRev(mode, rev) {
+        var g = (rev && rev.pengpt) || {};
+        if (mode === "write") {
+            if (typeof g.text === "string") self.penText(g.text);
+            if (g.hand) { self.penHand(g.hand); extraHand(g.hand); }
+            if (isFinite(g.neat)) self.penNeat(g.neat);
+            if (isFinite(g.xHeightMm)) self.penXh(g.xHeightMm);
+            if (isFinite(g.lineMm)) self.penLineMm(g.lineMm);
+            if (isFinite(g.marginMm)) self.penMarginMm(g.marginMm);
+            if (Array.isArray(g.sheetMm)) { var std = g.sheetMm[0] === SHEET[0] && g.sheetMm[1] === SHEET[1]; self.penSheetKind(std ? "std" : "custom"); if (!std) { self.penCustomW(g.sheetMm[0]); self.penCustomH(g.sheetMm[1]); } }
+            self.penSource(g.source ? { name: g.source, pages: null, words: null } : null);
+        } else {
+            if (typeof g.prompt === "string") self.penPrompt(g.prompt);
+            if (isFinite(g.literal)) self.penLiteral(g.literal);
+            if (isFinite(g.dense)) self.penDense(g.dense);
+            if (isFinite(g.sizeMm)) self.penSize(g.sizeMm);
+            self.penCaption(typeof g.caption === "string" ? g.caption : "");
+            if (isFinite(g.seed)) seed = g.seed;
+        }
+        if (g.pen) self.penPen(g.pen);
+    }
+    function reset(mode) {
+        self.penErr(""); dirty(false); editing(null);
+        if (engine) engine.cancel();
+        if (mode === "write") {
+            self.penText(""); self.penSource(null); words([]); self.penView("ink"); self.penCur(0); writtenKey = null; self.penDropped(0);
+        } else {
+            self.penPrompt(""); self.penResults([]); self.penPick(-1); self.penCaption("");
+        }
+    }
+    // mode, design: from penOpen or the URL. Opening with a design reads its latest revision's settings.
+    function open(mode, id) {
+        var was = self.penStudio();
+        reset(mode);
+        self.penStudio(mode);
+        if (self.route && self.route() !== "plot") self.route("plot");
+        self.penModel({ state: "idle" });
+        if (id) {
+            jq(OctoPrint.get(url("/plot/designs/" + encodeURIComponent(id)))).then(function (d) {
+                if (self.penStudio() !== mode) return;
+                var r = (d.revisions || [])[d.revisions.length - 1];
+                editing({ id: d.id, name: d.name });
+                applyRev(mode, r);
+                if (mode === "write") rewriteSoon(0);
+            }, function (x) { self.penErr("Couldn't read the design: " + dot(errText(x, "OctoPrint didn't answer"))); });
+        }
+        if (was !== mode || !loaded[mode]) modelUp(mode); else { self.penModel({ state: "ready", text: loaded[mode].text }); afterReady(mode); }
+    }
+    self.penOpen = function (mode, id) {
+        if (mode !== "write" && mode !== "draw") return;
+        history.pushState({ kui: "plot" }, "", "?kui=plot&studio=" + mode + (id ? "&design=" + encodeURIComponent(id) : ""));
+        if (self.plotSub) self.plotSub({ design: null, rev: null });
+        open(mode, id || null);
+    };
+    // the URL (a reload, Back): kobra_plot.js plotApplyUrl hands the studio over here
+    self.penApplyUrl = function (mode, id) {
+        if (mode === "write" || mode === "draw") { if (self.penStudio() !== mode || (editing() || {}).id !== (id || undefined)) open(mode, id || null); }
+        else if (self.penStudio()) { if (engine) engine.cancel(); self.penStudio(null); }
+    };
+    self.penExit = function () {
+        function go() { if (engine) engine.cancel(); self.penStudio(null); if (self.plotToLibrary) self.plotToLibrary(); }
+        if (!dirty()) { go(); return; }
+        self.confirm("Leave the studio?", "What you made here isn't saved. It goes when you leave.", "Leave", true, go);
+    };
+    self.penCrumb = ko.pureComputed(function () {
+        var m = self.penStudio(); if (!m) return "";
+        return m === "write" ? "Write by hand" : "Draw a picture";
+    });
+    self.penCrumbInfo = ko.pureComputed(function () {
+        if (self.penStudio() !== "write") return "";
+        var src = self.penSource(), n = self.penSheets().length, sz = sheetMm();
+        var parts = [];
+        if (src) parts.push(src.name);
+        if (n) parts.push(n + (n === 1 ? " sheet" : " sheets") + " of " + sz[0] + " × " + sz[1] + " mm");
+        return parts.length ? "· " + parts.join(" · ") : "";
+    });
+
+    /* ====================== Write ====================== */
+    self.penText = ko.observable("");
+    self.penSource = ko.observable(null);                 // {name, pages, words}
+    self.penDropped = ko.observable(0);
+    self.penView = ko.observable("ink");                  // ink | layout | text
+    self.penHands = ko.observableArray([]);
+    self.penHand = ko.observable("sam");
+    var handChips = ko.observableArray([]);
+    self.penHandChips = ko.pureComputed(function () { return handChips(); });
+    function gotHands(list) {
+        self.penHands(list || []);
+        var first = (list || []).slice(0, 3), cur = self.penHand();
+        if (list && list.length && list.indexOf(cur) < 0) { cur = list.indexOf("sam") >= 0 ? "sam" : list[0]; self.penHand(cur); }
+        if (cur && first.indexOf(cur) < 0) first.push(cur);
+        handChips(first);
+    }
+    function extraHand(name) { if (handChips().indexOf(name) < 0) handChips.push(name); }
+    self.penHandPick = function (name) { self.penHand(name); };
+    self.penAnotherHand = function () {
+        var list = self.penHands(); if (!list.length) return;
+        var pick = list[Math.floor(Math.random() * list.length)];
+        extraHand(pick); self.penHand(pick);
+    };
+    self.penNeat = ko.observable(0.3);
+    self.penXh = ko.observable(3);
+    self.penLineMm = ko.observable(9);
+    self.penMarginMm = ko.observable(12);
+    self.penSheetKind = ko.observable("std");             // std | custom
+    self.penCustomW = ko.observable(SHEET[0]);
+    self.penCustomH = ko.observable(SHEET[1]);
+    function clampNum(v, lo, hi, d) { v = Number(v); return isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d; }
+    function sheetMm() {
+        return self.penSheetKind() === "custom" ? [clampNum(self.penCustomW(), 60, PLATE[0], SHEET[0]), clampNum(self.penCustomH(), 60, PLATE[1], SHEET[1])] : SHEET.slice();
+    }
+    self.penSheetText = ko.pureComputed(function () { var s = sheetMm(); return s[0] + " × " + s[1] + " mm"; });
+    self.penNeatText = ko.pureComputed(function () { return Number(self.penNeat()).toFixed(2); });
+    self.penXhText = ko.pureComputed(function () { return n1(Number(self.penXh())) + " mm"; });
+    self.penLineText = ko.pureComputed(function () { return Math.round(Number(self.penLineMm())) + " mm"; });
+    self.penMarginText = ko.pureComputed(function () { return Math.round(Number(self.penMarginMm())) + " mm"; });
+
+    // the written words: [{text, strokes, width, block, type}] (layout.toWord), in model units; rewritten only when the
+    // text, the hand or neat-to-loose change: letter size, spacing, margins and the sheet only lay them out again
+    var words = ko.observableArray([]);
+    var writtenKey = null, writing = ko.observable(null), rewriteTimer = null;   // writing: {done, total}
+    self.penBusy = ko.pureComputed(function () { return !!writing(); });
+    function blocksNow() {
+        var dropped = 0;
+        var blocks = T.textToBlocks(self.penText()).map(function (b) { var c = E.cleanText(b.text); dropped += c.dropped; return { type: b.type, text: c.text.replace(/\s+/g, " ").trim() }; })
+            .filter(function (b) { return b.text; });
+        self.penDropped(dropped);
+        return blocks;
+    }
+    function rewriteSoon(ms) { clearTimeout(rewriteTimer); rewriteTimer = setTimeout(rewrite, ms === undefined ? 400 : ms); }
+    function rewrite() {
+        if (self.penStudio() !== "write" || !loaded.write) return;
+        var blocks = blocksNow(), key = JSON.stringify([self.penHand(), Number(self.penNeat()), blocks]);
+        if (key === writtenKey) return;
+        writtenKey = key;
+        eng().cancel();
+        var out = [], total = blocks.reduce(function (n, b) { return n + b.text.split(" ").length; }, 0), my = {};
+        words([]);
+        if (!blocks.length) { writing(null); return; }
+        writing({ done: 0, total: total, my: my });
+        dirty(true);
+        var chain = Promise.resolve();
+        blocks.forEach(function (b, bi) {
+            chain = chain.then(function () {
+                if (!writing() || writing().my !== my) throw { cancelled: true };
+                var ws = b.text.split(" "), j = 0;
+                return eng().write(b.text, { writer: self.penHand(), neat: Number(self.penNeat()), seed: 0 }, function (points) {
+                    out.push(L.toWord(ws[j] || "", points, bi, b.type)); j++;
+                    if (writing() && writing().my === my) { writing({ done: out.length, total: total, my: my }); words(out.slice()); }
+                });
+            });
+        });
+        chain.then(function () { if (writing() && writing().my === my) { words(out.slice()); writing(null); } }, function (x) {
+            if (x && x.cancelled) return;
+            if (writing() && writing().my === my) writing(null);
+            self.penErr("The hand model stopped: " + dot(errText(x, "no reason given")));
+        });
+    }
+    [self.penText, self.penHand, self.penNeat].forEach(function (o) { o.subscribe(function () { if (self.penStudio() === "write") rewriteSoon(); }); });
+    function afterReady(mode) { if (mode === "write") rewriteSoon(0); else if (pendingDraw) { pendingDraw = false; self.penDraw(); } }
+
+    // the sheets: laid out again on every change, never rewritten
+    var paged = ko.pureComputed(function () {
+        var ws = words();
+        if (!ws.length) return { sheets: [], lines: 0 };
+        try {
+            return L.paginate(ws, { sheetMm: sheetMm(), marginMm: clampNum(self.penMarginMm(), 5, 30, 12), lineMm: clampNum(self.penLineMm(), 5, 20, 9),
+                                    xHeightMm: clampNum(self.penXh(), 1.5, 8, 3), maxSheets: MAX_SHEETS });
+        } catch (x) {
+            if (x && x.code === "too-many-sheets") return { sheets: [], lines: 0, error: "This needs " + x.sheets + " sheets; the most is " + MAX_SHEETS + ". Make the letters smaller, the lines closer, or the text shorter." };
+            return { sheets: [], lines: 0, error: errText(x, "The sheets couldn't be laid out") };
+        }
+    });
+    self.penSheets = ko.pureComputed(function () { return paged().sheets; });
+    self.penLayoutErr = ko.pureComputed(function () { return paged().error || ""; });
+    self.penCur = ko.observable(0);
+    self.penSheets.subscribe(function (s) { if (self.penCur() >= s.length) self.penCur(Math.max(0, s.length - 1)); });
+    self.penCurSheet = ko.pureComputed(function () { return self.penSheets()[self.penCur()] || null; });
+    self.penVB = ko.pureComputed(function () { var s = sheetMm(); return "0 0 " + s[0] + " " + s[1]; });
+    self.penPaper = ko.pureComputed(function () { var s = sheetMm(), m = clampNum(self.penMarginMm(), 5, 30, 12); return { w: s[0], h: s[1], m: m, iw: s[0] - 2 * m, ih: s[1] - 2 * m }; });
+    self.penInkD = ko.pureComputed(function () { var s = self.penCurSheet(); return s ? pathD(s.strokes) : ""; });
+    self.penRules = ko.pureComputed(function () {
+        var s = self.penCurSheet(), p = self.penPaper(); if (!s) return [];
+        return s.lines.map(function (l) { return { x1: p.m, x2: p.w - p.m, y: l.y, type: l.type }; });
+    });
+    self.penStrip = ko.pureComputed(function () {
+        var cur = self.penCur(), busy = self.penBusy(), n = self.penSheets().length;
+        return self.penSheets().map(function (s, i) { return { i: i, n: i + 1, d: pathD(s.strokes), on: i === cur, done: !busy || i < n - 1 }; });
+    });
+    self.penShow = function (row) { self.penCur(row.i); };
+    self.penStatus = ko.pureComputed(function () {
+        var w = writing();
+        if (w) return "writing word " + Math.min(w.done + 1, w.total) + " of " + w.total + " · in this browser";
+        var n = self.penSheets().length;
+        return n ? n + (n === 1 ? " sheet" : " sheets") + " · " + words().length + " words" : "";
+    });
+    self.penSheetTitle = ko.pureComputed(function () { var n = self.penSheets().length; return n ? "Sheet " + (self.penCur() + 1) + " of " + n : "Sheets"; });
+    self.penLayoutChip = ko.pureComputed(function () {
+        var p = self.penPaper(), lm = clampNum(self.penLineMm(), 5, 20, 9);
+        return "margin " + Math.round(p.m) + " mm · lines " + Math.round(lm) + " mm · " + Math.floor(p.ih / lm) + " lines a sheet";
+    });
+
+    /* ---- the source: a PDF, or typed text ---- */
+    self.penChoosePdf = function () {
+        if (self.penStudio() !== "write") self.penOpen("write");
+        var i = document.getElementById("kui-pen-pdf"); if (i) { i.value = ""; i.click(); }
+        return false;
+    };
+    self.penPdfChosen = function (d, e) {
+        var f = e.target.files && e.target.files[0]; if (!f) return;
+        var t = self.toast("Reading " + f.name + "…", "busy");
+        f.arrayBuffer().then(function (buf) {
+            return T.load(staticUrl("vendor/pdfjs/pdf.min.mjs"), staticUrl("vendor/pdfjs/pdf.worker.min.mjs")).then(function () { return T.extract(buf); });
+        }).then(function (r) {
+            self.toastClose(t);
+            self.penSource({ name: f.name, pages: r.pages, words: r.words });
+            self.penText(T.blocksToText(r.blocks));
+            self.penView("ink");
+        }, function (x) {
+            var msg = errText(x, "It couldn't be read");
+            self.toastSet(t, "Can't use " + f.name, "bad", dot(msg));
+            if (msg === T.NO_TEXT) self.penView("text");
+        });
+    };
+    self.penSourceText = ko.pureComputed(function () {
+        var s = self.penSource(); if (!s) return "";
+        var bits = [];
+        if (s.pages) bits.push(s.pages + (s.pages === 1 ? " page" : " pages"));
+        if (s.words) bits.push(s.words.toLocaleString("en-GB") + " words");
+        return bits.length ? "· " + bits.join(" · ") : "";
+    });
+
+    /* ====================== Draw ====================== */
+    self.penPrompt = ko.observable("");
+    self.penResults = ko.observableArray([]);             // [{k, strokes: observable}]
+    self.penPick = ko.observable(-1);
+    self.penLiteral = ko.observable(2);
+    self.penDense = ko.observable(1);
+    self.penSize = ko.observable(120);
+    self.penCaption = ko.observable("");
+    self.penSizes = [{ mm: 80, text: "small 80 mm" }, { mm: 120, text: "medium 120 mm" }, { mm: 170, text: "big 170 mm" }];
+    self.penSizePick = function (s) { self.penSize(s.mm); };
+    self.penIdeas = ko.observableArray([]);
+    function newIdeas() { var pool = IDEAS.slice(), out = []; while (out.length < 4 && pool.length) out.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]); self.penIdeas(out); }
+    newIdeas();
+    self.penIdea = function (s) { self.penPrompt(s); self.penDraw(); };
+    self.penLiteralText = ko.pureComputed(function () { return n1(Number(self.penLiteral())); });
+    self.penDenseText = ko.pureComputed(function () { return n1(Number(self.penDense())); });
+    var seed = Math.floor(Math.random() * 1e6), drawSeed = 0, pendingDraw = false, drawingNow = ko.observable(false);
+    self.penDrawing = drawingNow;
+    self.penDraw = function () {
+        if (self.penStudio() !== "draw") return;
+        var prompt = String(self.penPrompt() || "").trim();
+        if (!prompt) { prompt = IDEAS[Math.floor(Math.random() * IDEAS.length)]; self.penPrompt(prompt); }
+        if (!loaded.draw) { pendingDraw = true; return; }
+        var slots = [0, 1, 2, 3].map(function (k) { return { k: k, strokes: ko.observable(null), t0: Date.now() }; });
+        self.penResults(slots); self.penPick(-1); self.penErr("");
+        drawSeed = seed++;
+        drawingNow(true); dirty(true);
+        eng().cancel();
+        eng().draw(prompt, { n: 4, seed: drawSeed, literal: Number(self.penLiteral()), dense: Number(self.penDense()) }, function (k, points) {
+            if (slots[k] && self.penResults() === slots) slots[k].strokes(L.toWord("", points, 0, "p").strokes);   // a snapshot: replace
+        }).then(function () { if (self.penResults() === slots) drawingNow(false); newIdeas(); }, function (x) {
+            if (x && x.cancelled) return;
+            drawingNow(false); self.penErr("The drawing model stopped: " + dot(errText(x, "no reason given")));
+        });
+    };
+    self.penSurprise = function () {
+        if (self.penStudio() !== "draw") self.penOpen("draw");
+        self.penPrompt(IDEAS[Math.floor(Math.random() * IDEAS.length)]);
+        self.penDraw();
+        return false;
+    };
+    self.penPromptKey = function (d, e) { if (e.key === "Enter") { self.penDraw(); return false; } return true; };
+    self.penResultRows = ko.pureComputed(function () {
+        var pick = self.penPick();
+        return self.penResults().map(function (r) {
+            var st = r.strokes();
+            if (!st || !st.length) return { k: r.k, d: "", vb: "0 0 1 1", pick: false, empty: true, secs: Math.max(0, Math.round((Date.now() - r.t0) / 1000)) };
+            var b = bbox(st), w = Math.max(b[2] - b[0], 1e-3), hh = Math.max(b[3] - b[1], 1e-3), pad = Math.max(w, hh) * 0.08;
+            return { k: r.k, d: pathD(st), vb: [b[0] - pad, b[1] - pad, w + 2 * pad, hh + 2 * pad].map(function (v) { return v.toFixed(3); }).join(" "),
+                     sw: (Math.max(w, hh) / 90).toFixed(4), pick: pick === r.k, empty: false };
+        });
+    });
+    self.penPickRow = function (row) { if (!row.empty) self.penPick(row.k); };
+    self.penCanSave = ko.pureComputed(function () {
+        if (self.penSaving() || !self.penModelReady()) return false;
+        if (self.penStudio() === "write") return self.penSheets().length > 0 && !self.penBusy() && !self.penLayoutErr();
+        if (self.penStudio() === "draw") { var r = self.penResults()[self.penPick()]; return !!(r && r.strokes() && r.strokes().length) && !drawingNow(); }
+        return false;
+    });
+    self.penSaveText = ko.pureComputed(function () {
+        if (self.penSaving()) return "Saving…";
+        if (self.penStudio() === "draw") return "Save the picked one";
+        var n = self.penSheets().length; return n === 1 ? "Save 1 sheet" : "Save " + (n || "the") + " sheets";
+    });
+
+    /* ====================== Save ====================== */
+    function captionStrokes(text) {                        // the caption, handwritten in mm (one line, any origin)
+        var c = E.cleanText(text).text.replace(/\s+/g, " ").trim();
+        if (!c) return Promise.resolve(null);
+        return loadModel("write").then(function (r) {
+            var hand = r.writers.indexOf(self.penHand()) >= 0 ? self.penHand() : (r.writers.indexOf("sam") >= 0 ? "sam" : r.writers[0]);
+            var ws = [], parts = c.split(" ");
+            return eng().write(c, { writer: hand, neat: 0.3, seed: 0 }, function (points) { ws.push(L.toWord(parts[ws.length] || "", points, 0, "p")); }).then(function () {
+                var k = CAPTION_XH / L.X_HEIGHT, x = 0, out = [];
+                ws.forEach(function (w) { w.strokes.forEach(function (s) { out.push(s.map(function (p) { return [x + p[0] * k, p[1] * k]; })); }); x += (w.width + 0.16) * k; });
+                return out;
+            });
+        });
+    }
+    function upload(files, meta, name) {
+        var fd = new FormData(), ed = editing();
+        files.forEach(function (f, i) { fd.append("file" + i, new File([f.text], f.name, { type: "image/svg+xml" }), f.name); });
+        if (ed) { fd.append("as", "revision"); fd.append("design", ed.id); }
+        else { fd.append("as", "new"); fd.append("name", name); }
+        fd.append("meta", JSON.stringify(meta));
+        return jq(OctoPrint.ajax("POST", url("/plot/upload"), { data: fd, processData: false, contentType: false }));
+    }
+    function nameFrom(s, dflt) { s = String(s || "").replace(/\s+/g, " ").trim(); return (s.length > 60 ? s.slice(0, 57).replace(/\s+\S*$/, "") + "…" : s) || dflt; }
+    self.penSave = function () {
+        if (!self.penCanSave()) return;
+        var mode = self.penStudio(), pen = self.penPenObj(), job;
+        self.penErr("");
+        if (mode === "write") {
+            var text = self.penText();
+            if (new TextEncoder().encode(text).length > TEXT_MAX) { self.penErr("The text can be up to 64 KB. Make it shorter."); return; }
+            var sz = sheetMm(), sheets = self.penSheets();
+            var files = sheets.map(function (s, i) { return { name: "sheet-" + (i < 9 ? "0" : "") + (i + 1) + ".svg", text: S.sheetSvg(s.strokes, { sheetMm: sz, color: pen.color }) }; });
+            var meta = { kind: "pen-note", size_mm: sz, pengpt: { mode: "write", text: text, hand: self.penHand(), neat: Number(self.penNeat()), xHeightMm: Number(self.penXh()),
+                lineMm: Number(self.penLineMm()), marginMm: Number(self.penMarginMm()), sheetMm: sz, pen: pen.id } };
+            if (self.penSource()) meta.pengpt.source = String(self.penSource().name).slice(0, 200);
+            var src = self.penSource() ? self.penSource().name.replace(/\.pdf$/i, "") : (T.textToBlocks(text)[0] || {}).text;
+            job = Promise.resolve().then(function () { return upload(files, meta, nameFrom(src, "Handwritten note")); });
+        } else {
+            var row = self.penResults()[self.penPick()], prompt = String(self.penPrompt() || "").trim(), caption = String(self.penCaption() || "").trim().slice(0, 200);
+            job = captionStrokes(caption).then(function (cap) {
+                var strokes = S.drawingSheet(row.strokes(), { sheetMm: SHEET, marginMm: 12, longestMm: Number(self.penSize()), caption: cap });
+                var meta = { kind: "pen-drawing", size_mm: SHEET.slice(), pengpt: { mode: "draw", prompt: prompt.slice(0, 200), seed: drawSeed, literal: Number(self.penLiteral()),
+                    dense: Number(self.penDense()), sizeMm: Number(self.penSize()), caption: caption, pen: pen.id } };
+                return upload([{ name: "drawing.svg", text: S.sheetSvg(strokes, { sheetMm: SHEET, color: pen.color }) }], meta, nameFrom(prompt, "Drawing"));
+            });
+        }
+        self.penSaving(true);
+        job.then(function (r) {
+            self.penSaving(false); dirty(false);
+            if (engine) engine.cancel();
+            self.penStudio(null);
+            var opened = function () { self.plotOpen(r.design, r.revision); };
+            if (self.plotLoad) { var l = self.plotLoad(); if (l && l.always) l.always(opened); else opened(); } else opened();
+            self.toast("Saved to the library", "good", (mode === "write" ? "The note" : "The drawing") + " is on the workbench: touch off, frame and draw as usual.");
+        }, function (x) {
+            self.penSaving(false);
+            self.penErr("Couldn't save: " + dot(errText(x, "OctoPrint didn't answer")));
+        });
+    };
+
+    /* ---- the Library's "Edit in the studio" ---- */
+    self.penEditable = ko.pureComputed(function () { var r = self.plotSelLatest && self.plotSelLatest(); return !!(r && /^pen-/.test(r.kind || "") && r.pengpt); });
+    self.penEditSel = function () {
+        var d = self.plotSel(), r = self.plotSelLatest && self.plotSelLatest(); if (!d || !r) return;
+        self.penOpen(r.kind === "pen-drawing" ? "draw" : "write", d.id);
+    };
+};

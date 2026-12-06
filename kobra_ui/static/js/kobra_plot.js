@@ -121,8 +121,10 @@ window.KobraPlot = function (self, h) {
     self.plotHotCold = ko.pureComputed(function () { return self.toolActual() < 50 && !(self.toolTarget() > 0); });
 
     self.plotApplyUrl = function (q) {
-        var d = q.get("design"), r = parseInt(q.get("rev"), 10);
-        self.plotSub(d ? { design: d, rev: r > 0 ? r : null } : { design: null, rev: null });
+        var d = q.get("design"), r = parseInt(q.get("rev"), 10), st = q.get("studio");
+        st = st === "write" || st === "draw" ? st : null;                 // ?kui=plot&studio=write|draw[&design=<id>]: kobra_pen_studio.js
+        self.plotSub(d && !st ? { design: d, rev: r > 0 ? r : null } : { design: null, rev: null });
+        if (self.penApplyUrl) self.penApplyUrl(st, st ? d : null);
     };
     self.plotOpen = function (id, rev, o) {
         if (!id) return;
@@ -130,6 +132,7 @@ window.KobraPlot = function (self, h) {
         self.plotWantSettings(!!(o && o.settings));
         history.pushState({ kui: "plot" }, "", "?kui=plot&design=" + encodeURIComponent(id) + (rev ? "&rev=" + rev : ""));
         self.plotSub({ design: id, rev: rev });
+        if (self.penApplyUrl) self.penApplyUrl(null);
         if (self.route() !== "plot") self.route("plot");
     };
     self.plotToLibrary = function () { self.go("plot"); return false; };

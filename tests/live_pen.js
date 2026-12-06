@@ -16,7 +16,40 @@ const PENS = [{ id: "black", name: "Black", color: "#1c1c1f", tip: 0.4, on: true
 const NOTE = { id: "water-e5f6", name: "Water cycle", original: "water.pdf", notes: "", settings: {}, created: NOW, history: [],
   revisions: [{ n: 1, kind: "pen-note", layers: ["art"], files: Object.keys(SHEETS), size_mm: [180, 190], created: NOW,
     pengpt: { mode: "write", text: "The water cycle", hand: "sam", neat: 0.3 } }] };
-const summary = (d) => ({ id: d.id, name: d.name, original: d.original, size_mm: [180, 190], layers: ["art"], last_drawn: null, drawn_count: 0,
+// the pen engine, faked: fixed strokes, one message per word (write) and per drawing (draw); every write is reported on a
+// BroadcastChannel so the test can tell a re-layout (no write) from a rewrite
+const FAKE_WORKER = `
+const tell = new BroadcastChannel("kp-pen-test");
+const word = (n) => { const w = 6; return new Float32Array([0, 0, 1, w * 0.5, -0.123, 1, w, 0, 0]); };
+const sketch = (k) => { const s = 0.2 + 0.1 * k; return new Float32Array([-s, -s, 1, s, -s, 1, s, s, 1, -s, s, 1, -s, -s, 0]); };
+self.onmessage = async ({ data: m }) => {
+  if ("pause" in m || !m.model) return;
+  if (m.text === undefined) {
+    postMessage({ progress: m.model, got: 2900000, total: 5800000 }); postMessage({ progress: m.model, got: 5800000, total: 5800000 });
+    return postMessage({ id: m.id, ready: true, writers: ["sam", "print 0214", "cursive 0871", "ada", "kim"], fast: true });
+  }
+  if (m.draw) { tell.postMessage({ draw: m.text }); for (let k = 0; k < m.draw; k++) postMessage({ id: m.id, k, points: sketch(k) }); return postMessage({ id: m.id, done: true, ms: 5 }); }
+  tell.postMessage({ write: m.text, writer: m.writer, temperature: m.temperature });
+  for (const w of m.text.split(/\\s+/).filter(Boolean)) postMessage({ id: m.id, k: 0, points: word(w.length) });
+  postMessage({ id: m.id, done: true, ms: 5 });
+};`;
+const UPLOADS = [];
+let WEIGHTS = "none";
+// a multipart body -> {fields, files: {name: text}}
+function multipart(req) {
+  const ct = req.headers()["content-type"] || "", bnd = (/boundary=(.+)$/.exec(ct) || [])[1], buf = req.postDataBuffer();
+  const out = { fields: {}, files: {} };
+  if (!bnd || !buf) return out;
+  buf.toString("latin1").split("--" + bnd).forEach(part => {
+    const m = /name="([^"]+)"(?:; filename="([^"]+)")?[^]*?\r\n\r\n([^]*)\r\n$/.exec(part);
+    if (!m) return;
+    const val = Buffer.from(m[3], "latin1").toString("utf8");
+    if (m[2]) out.files[m[2]] = val; else out.fields[m[1]] = val;
+  });
+  return out;
+}
+const DESIGNS = { "water-e5f6": NOTE }, FILES = {};
+const summary = (d) => ({ id: d.id, name: d.name, original: d.original, size_mm: [180, 190], layers: ["art"], kind: (d.revisions[d.revisions.length - 1] || {}).kind, last_drawn: null, drawn_count: 0,
   last_result: null, created: d.created, revision: 1, revisions: 1 });
 
 (async () => {
@@ -29,8 +62,25 @@ const summary = (d) => ({ id: d.id, name: d.name, original: d.original, size_mm:
     const req = route.request(), url = req.url(), path = url.replace(/^.*\/plugin\/kobra_ui/, ""), m = req.method();
     const json = (o, s) => route.fulfill({ status: s || 200, contentType: "application/json", body: JSON.stringify(o) });
     let g;
-    if (m === "GET" && /^\/plot\/designs(\?|$)/.test(path)) return json([summary(NOTE)]);
-    if (m === "GET" && /^\/plot\/designs\/water-e5f6(\?|$)/.test(path)) return json(NOTE);
+    if (m === "GET" && /\/static\/js\/pen\/worker_boot\.js/.test(path)) return route.fulfill({ status: 200, contentType: "text/javascript", body: FAKE_WORKER });
+    if (m === "GET" && /^\/pengpt\/status/.test(path)) return json({ state: WEIGHTS, got: WEIGHTS === "ready" ? 81528834 : 0, total: 81528834, error: null });
+    if (m === "POST" && /^\/pengpt\/download/.test(path)) { POSTS.push({ path, body: "" }); WEIGHTS = "ready"; return json({ state: "downloading", got: 0, total: 81528834, error: null }); }
+    if (m === "POST" && /^\/plot\/upload/.test(path)) {
+      const mp = multipart(req), meta = JSON.parse(mp.fields.meta || "{}"), id = "pen-" + (UPLOADS.length + 1);
+      UPLOADS.push({ fields: mp.fields, files: mp.files, meta });
+      POSTS.push({ path, body: "multipart" });
+      const names = Object.keys(mp.files).sort();
+      const prev = mp.fields.as === "revision" && DESIGNS[mp.fields.design];
+      const d = prev || { id, name: mp.fields.name || id, original: names[0], notes: "", settings: {}, created: NOW, history: [], revisions: [] };
+      d.revisions.push({ n: d.revisions.length + 1, kind: meta.kind, layers: ["art"], files: names, size_mm: meta.size_mm, created: NOW, pengpt: meta.pengpt });
+      names.forEach(n => { FILES[d.id + "/" + d.revisions.length + "/" + n] = mp.files[n]; });
+      DESIGNS[d.id] = d;
+      return json({ design: d.id, revision: d.revisions.length });
+    }
+    if (m === "GET" && /^\/plot\/designs(\?|$)/.test(path)) return json({ designs: Object.values(DESIGNS).map(summary) });
+    if (m === "GET" && (g = /^\/plot\/designs\/([^/?]+)(\?|$)/.exec(path))) return DESIGNS[g[1]] ? json(DESIGNS[g[1]]) : json({ error: "gone" }, 404);
+    if (m === "GET" && (g = /^\/plot\/designs\/([^/]+)\/revisions\/(\d+)\/files\/([^/?]+)/.exec(path)) && FILES[g[1] + "/" + g[2] + "/" + decodeURIComponent(g[3])])
+      return route.fulfill({ status: 200, contentType: "image/svg+xml", body: FILES[g[1] + "/" + g[2] + "/" + decodeURIComponent(g[3])] });
     if (m === "GET" && (g = /\/files\/(sheet-0\d\.svg)/.exec(path))) return route.fulfill({ status: 200, contentType: "image/svg+xml", body: SHEETS[g[1]] });
     if (m === "GET" && /preview\.png/.test(path)) return route.fulfill({ status: 404, body: "" });
     if (m === "GET" && /^\/plot\/settings/.test(path)) {
@@ -133,6 +183,81 @@ const summary = (d) => ({ id: d.id, name: d.name, original: d.original, size_mm:
     hist.pens.filter(x => !x.skipped).every(x => x.mm > 0), hist);
   const counter = POSTS.filter(x => /\/settings$/.test(x.path) && /penDrawn|pen_mm|drawnMm/.test(x.body));
   ok("S3 the PCB pen counter is untouched", counter.length === 0, counter.map(x => x.body.slice(0, 100)));
+
+  /* ================= the pen studio (spec 2026-12-06 §2-5) ================= */
+  await p.evaluate(VM_ => { const v = eval(VM_); window._W = []; new BroadcastChannel("kp-pen-test").onmessage = (e) => window._W.push(e.data); v.plotToLibrary(); }, VM);
+  await p.waitForTimeout(800);
+  const TILES = await p.evaluate(() => { const t = (id) => { const e = document.getElementById(id); return e && e.offsetParent ? { text: e.innerText.replace(/\s+/g, " ").trim(), icons: [...e.querySelectorAll("i,svg")].map(i => i.getAttribute("class") || "").join(" ") } : null; };
+    return { write: t("kui-pen-write"), draw: t("kui-pen-draw"), beforeDrop: (() => { const g = document.getElementById("kui-plot-grid"); const kids = [...g.children].map(c => c.id); return kids.indexOf("kui-pen-write") < kids.indexOf("kui-plot-drop") && kids.indexOf("kui-pen-draw") < kids.indexOf("kui-plot-drop"); })() }; });
+  ok("L the library shows Write by hand and Draw a picture (PenGPT), before the drop zone",
+    !!TILES.write && !!TILES.draw && /Write by hand/.test(TILES.write.text) && /Choose a PDF/.test(TILES.write.text) && /PenGPT/.test(TILES.write.text) && /fa-signature/.test(TILES.write.icons) && /fa-file-pdf/.test(TILES.write.icons) &&
+    /Draw a picture/.test(TILES.draw.text) && /Surprise me/.test(TILES.draw.text) && /fa-pencil/.test(TILES.draw.icons) && /fa-wand-magic-sparkles/.test(TILES.draw.icons) && TILES.beforeDrop, TILES);
+  await p.screenshot({ path: "/home/navaz/kobra-printer/shots/pen-library.png" });
+
+  /* ---- Write ---- */
+  await p.evaluate(() => document.querySelector("#kui-pen-write").click()); await p.waitForTimeout(600);
+  const M0 = await p.evaluate(() => { const b = document.getElementById("kui-pen-get"); return { url: location.search, get: b && b.offsetParent ? b.innerText.trim() : null }; });
+  ok("W the Write studio opens (?kui=plot&studio=write) and offers the models once", /studio=write/.test(M0.url) && /Get the pen models, 82 MB, once/.test(M0.get || ""), M0);
+  await p.evaluate(() => document.getElementById("kui-pen-get").click());
+  await p.waitForFunction(() => /hand model 5\.8 MB · cached/.test((document.getElementById("kui-pen-model") || {}).innerText || ""), null, { timeout: 15000 }).catch(() => {});
+  const M1 = await p.evaluate(() => (document.getElementById("kui-pen-model") || {}).innerText || "");
+  ok("W after the download the hand model is ready: 'hand model 5.8 MB · cached'", /hand model 5\.8 MB · cached/.test(M1), M1);
+  await p.setInputFiles("#kui-pen-pdf", __dirname + "/../../octorpint-plugin-pen/tests/pen/fixtures/notes.pdf");
+  await p.waitForFunction(VM_ => { const v = eval(VM_); return v.penSheets().length && !v.penBusy(); }, VM, { timeout: 30000 }).catch(() => {});
+  const WR = await p.evaluate(VM_ => { const v = eval(VM_); return { sheets: v.penSheets().length, src: (document.getElementById("kui-pen-src") || {}).innerText || "", hand: v.penHand(), writes: window._W.filter(x => x.write).length }; }, VM);
+  ok("W a 2-page PDF becomes 3 sheets at the defaults, written in the hand 'sam'", WR.sheets === 3 && /notes\.pdf/.test(WR.src) && /2 pages/.test(WR.src) && WR.hand === "sam" && WR.writes > 0, WR);
+  await p.screenshot({ path: "/home/navaz/kobra-printer/shots/pen-write.png" });
+  const w0 = WR.writes;
+  await p.evaluate(VM_ => { const v = eval(VM_); v.penLineMm(7); }, VM); await p.waitForTimeout(800);
+  const RL = await p.evaluate(VM_ => { const v = eval(VM_); return { sheets: v.penSheets().length, writes: window._W.filter(x => x.write).length }; }, VM);
+  ok("W changing line spacing lays the sheets out again without writing again", RL.writes === w0 && RL.sheets === 2, { w0, RL });
+  await p.evaluate(VM_ => { const v = eval(VM_); v.penLineMm(9); }, VM); await p.waitForTimeout(500);
+  await p.evaluate(() => document.getElementById("kui-pen-save").click());
+  await p.waitForFunction(VM_ => { const v = eval(VM_); return !v.penStudio() && v.plotSub().design; }, VM, { timeout: 20000 }).catch(() => {});
+  const U1 = UPLOADS[0] || { files: {}, meta: {} };
+  const WB = await p.evaluate(VM_ => { const v = eval(VM_); return { design: v.plotSub().design, sheets: v.plotSheetCount ? v.plotSheetCount() : 0 }; }, VM).catch(() => ({}));
+  ok("W Save uploads sheet-01.svg..sheet-03.svg as a pen-note with meta.pengpt.hand 'sam', and opens it on the workbench",
+    Object.keys(U1.files).sort().join() === "sheet-01.svg,sheet-02.svg,sheet-03.svg" && U1.meta.kind === "pen-note" && U1.meta.pengpt && U1.meta.pengpt.hand === "sam" && U1.meta.pengpt.mode === "write" &&
+    U1.fields.as === "new" && WB.design === "pen-1", { files: Object.keys(U1.files), kind: U1.meta.kind, pengpt: U1.meta.pengpt && Object.keys(U1.meta.pengpt), as: U1.fields.as, WB });
+  await p.waitForFunction(VM_ => eval(VM_).plotSheetCount() === 3, VM, { timeout: 20000 }).catch(() => {});
+  ok("W the workbench has the note's 3 sheets", await p.evaluate(VM_ => eval(VM_).plotSheetCount(), VM) === 3);
+
+  /* ---- Draw ---- */
+  await p.evaluate(VM_ => eval(VM_).penOpen("draw"), VM); await p.waitForTimeout(800);
+  await p.fill("#kui-pen-prompt", "a cat");
+  await p.evaluate(() => document.getElementById("kui-pen-draw-go").click());
+  await p.waitForFunction(() => document.querySelectorAll("#kui-pen-results .kp-pres path").length >= 4, null, { timeout: 15000 }).catch(() => {});
+  const DR = await p.evaluate(() => ({ n: document.querySelectorAll("#kui-pen-results .kp-pres").length, drawn: [...document.querySelectorAll("#kui-pen-results .kp-pres")].filter(e => e.querySelector("path")).length,
+    ideas: document.querySelectorAll("#kui-pen-ideas button").length, warn: !!document.querySelector("#kui-pen-studio .fa-triangle-exclamation.im-warn, #kui-pen-studio svg.fa-triangle-exclamation.im-warn") }));
+  ok("D Draw gives 4 results; Ideas chips and the odd-results warning are shown", DR.n === 4 && DR.drawn === 4 && DR.ideas >= 4 && DR.warn, DR);
+  await p.evaluate(() => document.querySelectorAll("#kui-pen-results .kp-pres")[1].click()); await p.waitForTimeout(300);
+  const PK = await p.evaluate(() => { const r = document.querySelectorAll("#kui-pen-results .kp-pres")[1]; return { picked: r.classList.contains("pick"), pop: !!r.querySelector(".fa-check.im-pop, svg.fa-check.im-pop") }; });
+  ok("D clicking the second result picks it (fa-check im-pop)", PK.picked && PK.pop, PK);
+  await p.fill("#kui-pen-caption", "For you");
+  await p.evaluate(() => document.querySelector('#kui-pen-sizes button[data-size="170"]').click());
+  await p.screenshot({ path: "/home/navaz/kobra-printer/shots/pen-draw.png" });
+  await p.evaluate(() => document.getElementById("kui-pen-save").click());
+  await p.waitForFunction(() => !document.getElementById("kui-pen-studio") || !document.getElementById("kui-pen-studio").offsetParent, null, { timeout: 20000 }).catch(() => {});
+  const U2 = UPLOADS[1] || { files: {}, meta: {} };
+  ok("D Save uploads one drawing.svg as a pen-drawing with the prompt, size and caption",
+    Object.keys(U2.files).join() === "drawing.svg" && U2.meta.kind === "pen-drawing" && U2.meta.pengpt && U2.meta.pengpt.prompt === "a cat" && U2.meta.pengpt.sizeMm === 170 && U2.meta.pengpt.caption === "For you" &&
+    /<path d="M/.test(U2.files["drawing.svg"] || ""), { files: Object.keys(U2.files), meta: U2.meta });
+
+  /* ---- Edit in the studio ---- */
+  await p.evaluate(VM_ => { const v = eval(VM_); v.plotToLibrary(); }, VM); await p.waitForTimeout(800);
+  await p.evaluate(VM_ => { const v = eval(VM_); return v.plotLoad && v.plotLoad(); }, VM); await p.waitForTimeout(800);
+  await p.evaluate(() => { const c = document.querySelector('#kui-plot-grid .kp-card[data-id="pen-2"]'); if (c) c.click(); }); await p.waitForTimeout(1200);
+  const ED = await p.evaluate(() => { const b = document.getElementById("kui-plot-pen-edit"); return b && b.offsetParent ? b.innerText.trim() : null; });
+  await p.evaluate(() => { const b = document.getElementById("kui-plot-pen-edit"); if (b) b.click(); }); await p.waitForTimeout(1000);
+  const RS = await p.evaluate(VM_ => { const v = eval(VM_); return { studio: v.penStudio(), prompt: (document.getElementById("kui-pen-prompt") || {}).value, size: v.penSize(), caption: v.penCaption(), url: location.search }; }, VM);
+  ok("E 'Edit in the studio' reopens the Draw studio with the prompt, size and caption", ED === "Edit in the studio" && RS.studio === "draw" && RS.prompt === "a cat" && RS.size === 170 && RS.caption === "For you" && /studio=draw&design=pen-2/.test(RS.url), { ED, RS });
+
+  /* ---- icons: Font Awesome only ---- */
+  const EMO = await p.evaluate(() => { const re = /\p{Extended_Pictographic}/u, bad = [];
+    ["kui-pen-studio", "kui-plot-grid"].forEach(id => { const root = document.getElementById(id); if (!root) return;
+      root.querySelectorAll("button, label, h2, h3, .chip, span, b, p, small").forEach(e => { [...e.childNodes].forEach(n => { if (n.nodeType === 3 && re.test(n.textContent)) bad.push(n.textContent.trim().slice(0, 40)); }); }); });
+    return bad; });
+  ok("I no emoji or pictographic glyphs in the studios or the tiles (Font Awesome icons only)", EMO.length === 0, EMO);
 
   ok("no page errors", errs.length === 0, errs);
   ok("safety net: every write was answered here (" + BLOCKED.length + " from other plugins, " + POSTS.length + " plot calls), none reached OctoPrint", true);

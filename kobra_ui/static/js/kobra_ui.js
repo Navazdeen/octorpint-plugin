@@ -816,7 +816,7 @@ $(function () {
         function plotUrl(u) { if (self.plotApplyUrl) self.plotApplyUrl(u.route === "plot" ? u.q : new URLSearchParams()); }
         self.go = function (route, cfg, replace) {
             var cur = { route: self.route(), cfg: self.edName() };
-            var plotSub = route === "plot" && self.plotSub && self.plotSub().design;   // the rail's Plot link leaves the workbench for the Library
+            var plotSub = route === "plot" && self.plotSub && (self.plotSub().design || (self.penStudio && self.penStudio()));   // the rail's Plot link leaves the workbench or a studio for the Library
             if (route === cur.route && !plotSub && (route !== "editor" || cfg === cur.cfg)) return;
             if (cur.route === "editor" && !self.leaveEditorOk(function () { self.go(route, cfg, replace); })) return;
             if (route === "editor") self.loadEditor(cfg);
@@ -2005,6 +2005,8 @@ $(function () {
         if (window.KobraPlotBench) window.KobraPlotBench(self, { PLUGIN: PLUGIN, store: store, esc: esc, num: num, k: k, schedulePack: schedulePack });
         // drawing: Draw, progress, Pause / Stop, the result and the history (kobra_plot_draw.js)
         if (window.KobraPlotDraw) window.KobraPlotDraw(self, { PLUGIN: PLUGIN, store: store, esc: esc, num: num, k: k, schedulePack: schedulePack });
+        // pen studio: the Library's Write by hand and Draw a picture (kobra_pen_studio.js)
+        if (window.KobraPenStudio) window.KobraPenStudio(self, { PLUGIN: PLUGIN, store: store, esc: esc });
         if (window.KobraRules) window.KobraRules(self, { PLUGIN: PLUGIN, store: store, esc: esc });
         // objects: Objects dropdown and click-to-cancel in the 2D/3D views (kobra_objects.js)
         if (window.KobraObjects) window.KobraObjects(self, { PLUGIN: PLUGIN, k: k });

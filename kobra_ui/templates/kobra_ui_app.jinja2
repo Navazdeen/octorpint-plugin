@@ -736,6 +736,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
         <header class="top kp-top"><h1 id="kui-h1-plot">Plot</h1>
           <span class="kp-crumbs">
             <a href="?kui=plot" data-bind="click: plotToLibrary"><i class="fa-solid fa-layer-group" aria-hidden="true"></i>Library</a>
+            <!-- ko if: penStudio() --><i class="fa-solid fa-chevron-right kp-chev" aria-hidden="true"></i><b data-bind="text: penCrumb()"></b><span class="kp-finding" data-bind="text: penCrumbInfo()"></span><!-- /ko -->
             <!-- ko if: plotSub().design --><i class="fa-solid fa-chevron-right kp-chev" aria-hidden="true"></i><b data-bind="text: plotSubName()"></b><!-- ko if: plotFinding() --><span class="kp-finding">· <span data-bind="text: plotFinding()"></span><!-- ko if: plotEstText() --> · about <b class="num" data-bind="text: plotEstText()"></b><!-- /ko --></span><!-- /ko --><!-- /ko -->
           </span>
           <div class="right">
@@ -745,7 +746,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
           </div>
         </header>
 
-        <div class="kp-lib" id="kui-plot-lib" data-bind="visible: !plotSub().design">
+        <div class="kp-lib" id="kui-plot-lib" data-bind="visible: !plotSub().design && !penStudio()">
           <section class="kp-libmain" aria-labelledby="kui-h-plot-designs" data-bind="css: { 'kp-dragging': plotDragging() }, event: { dragenter: plotDragEnter, dragleave: plotDragLeave, dragover: plotDragOver, drop: plotDrop }">
             <div class="kp-libhead">
               <h2 id="kui-h-plot-designs">Designs <span class="kp-count" data-bind="text: plotCountText()"></span></h2>
@@ -759,6 +760,20 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
               </div>
             </div>
             <div class="kp-grid" id="kui-plot-grid">
+              <button type="button" class="kp-new" id="kui-pen-write" data-bind="click: function () { penOpen('write') }">
+                <span class="kp-newbadge">PenGPT</span>
+                <i class="fa-solid fa-signature kp-newic" aria-hidden="true"></i>
+                <b>Write by hand</b>
+                <span>Drop a PDF or type. It’s laid out on sheets that fit the bed and written in a hand you pick.</span>
+                <span class="kb sm kp-choose im-drop" data-bind="click: penChoosePdf, clickBubble: false"><i class="fa-solid fa-file-pdf" aria-hidden="true"></i>Choose a PDF</span>
+              </button>
+              <button type="button" class="kp-new" id="kui-pen-draw" data-bind="click: function () { penOpen('draw') }">
+                <span class="kp-newbadge">PenGPT</span>
+                <i class="fa-solid fa-pencil kp-newic" aria-hidden="true"></i>
+                <b>Draw a picture</b>
+                <span>Type what to draw. Four tries come back; pick one or draw again.</span>
+                <span class="kb sm kp-choose im-spin" data-bind="click: penSurprise, clickBubble: false"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i>Surprise me</span>
+              </button>
               <button type="button" class="kp-drop im-drop" id="kui-plot-drop" data-bind="click: plotPick">
                 <i class="fa-solid fa-file-zipper" aria-hidden="true"></i>
                 <b>Drop a Gerber zip, a picture or an SVG</b>
@@ -844,6 +859,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
               <div class="kp-where"><i class="fa-solid fa-circle-info" aria-hidden="true"></i>Designs and their plot files live in the plugin’s own folder and run through Klipper’s SD card, so they never appear among your print files.</div>
             </div>
             <div class="kp-pfoot">
+              <button type="button" class="kb im-edit" id="kui-plot-pen-edit" data-bind="visible: penEditable(), click: penEditSel"><i class="fa-solid fa-pen-to-square"></i>Edit in the studio</button>
               <div class="kp-row">
                 <button type="button" class="kb im-edit" id="kui-plot-edit" data-bind="enable: !!plotSelLatest(), click: plotEditSettings"><i class="fa-solid fa-pen-to-square"></i>Edit settings</button>
                 <button type="button" class="kb primary" id="kui-plot-open" data-bind="enable: !!plotSelLatest(), click: plotOpenSel"><i class="fa-solid fa-arrow-right-to-bracket"></i>Open on the workbench</button>
@@ -851,6 +867,131 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
             </div>
             </div>
           </aside>
+        </div>
+
+        <!-- the pen studio (?kui=plot&studio=write|draw[&design=<id>]): kobra_pen_studio.js, spec 2026-12-06-pen-studio -->
+        <div class="kp-lib kp-studio" id="kui-pen-studio" data-bind="visible: !!penStudio()">
+          <input type="file" id="kui-pen-pdf" hidden accept=".pdf,application/pdf" data-bind="event: { change: penPdfChosen }">
+          <!-- ko if: penStudio() === 'write' -->
+          <section class="kp-boardcard" aria-labelledby="kui-pen-sheettitle">
+            <div class="kp-bhead">
+              <h2 id="kui-pen-sheettitle" data-bind="text: penSheetTitle()"></h2>
+              <span class="kp-pstatus" data-bind="visible: penStatus()"><i class="fa-solid fa-signature" aria-hidden="true" data-bind="css: { 'im-running im-draw': penBusy() }"></i><span data-bind="text: penStatus()"></span></span>
+              <div class="kp-tools"><span class="seg kp-seg" id="kui-pen-views" role="group" aria-label="Show">
+                <button type="button" data-bind="attr: { 'aria-pressed': penView() === 'ink' ? 'true' : 'false' }, click: function () { penView('ink') }">Ink</button>
+                <button type="button" data-bind="attr: { 'aria-pressed': penView() === 'layout' ? 'true' : 'false' }, click: function () { penView('layout') }">Layout</button>
+                <button type="button" data-bind="attr: { 'aria-pressed': penView() === 'text' ? 'true' : 'false' }, click: function () { penView('text') }">Text</button>
+              </span></div>
+            </div>
+            <div class="kp-board kp-penboard">
+              <!-- ko if: penView() !== 'text' -->
+              <svg class="kp-paper" preserveAspectRatio="xMidYMid meet" role="img" aria-label="The sheet as it will be drawn" data-bind="attr: { viewBox: penVB() }">
+                <rect class="kp-paperbg" x="0" y="0" data-bind="attr: { width: penPaper().w, height: penPaper().h }"></rect>
+                <rect class="kp-papermargin" data-bind="attr: { x: penPaper().m, y: penPaper().m, width: penPaper().iw, height: penPaper().ih }"></rect>
+                <!-- ko if: penView() === 'layout' --><!-- ko foreach: penRules() --><line class="kp-paperrule" data-bind="attr: { x1: x1, x2: x2, y1: y, y2: y }, css: type"></line><!-- /ko --><!-- /ko -->
+                <path class="kp-paperink" data-bind="attr: { d: penInkD() }, style: { stroke: penPenObj().color, opacity: penView() === 'layout' ? .35 : 1 }"></path>
+              </svg>
+              <div class="kp-bwait" data-bind="visible: !penCurSheet()">
+                <!-- ko if: penLayoutErr() --><i class="fa-solid fa-triangle-exclamation im-warn" aria-hidden="true"></i><span data-bind="text: penLayoutErr()"></span><!-- /ko -->
+                <!-- ko ifnot: penLayoutErr() --><!-- ko if: penBusy() --><span class="spin" aria-hidden="true"></span>Writing…<!-- /ko --><!-- ko ifnot: penBusy() --><i class="fa-regular fa-file-lines" aria-hidden="true"></i><span>Choose a PDF or type under <b>Text</b>.</span><!-- /ko --><!-- /ko -->
+              </div>
+              <span class="chip kp-paperchip" data-bind="visible: !!penCurSheet()"><i class="fa-solid fa-ruler-combined" aria-hidden="true"></i><span data-bind="text: penLayoutChip()"></span></span>
+              <!-- /ko -->
+              <!-- ko if: penView() === 'text' -->
+              <label class="kp-pentext"><span>The text to write. <b># </b>starts a heading, <b>- </b>a list item, a blank line a new paragraph.</span>
+                <textarea id="kui-pen-text" spellcheck="true" data-bind="textInput: penText" placeholder="Type or paste here, or choose a PDF"></textarea></label>
+              <!-- /ko -->
+            </div>
+            <div class="kp-pstrip" data-bind="visible: penSheets().length">
+              <!-- ko foreach: penStrip() -->
+              <button type="button" class="kp-pg" data-bind="css: { on: on }, click: $root.penShow, attr: { 'aria-label': 'Sheet ' + n, 'aria-pressed': on ? 'true' : 'false' }">
+                <svg data-bind="attr: { viewBox: $root.penVB() }" aria-hidden="true"><path data-bind="attr: { d: d }, style: { stroke: $root.penPenObj().color }"></path></svg>
+                <em><!-- ko if: done --><i class="fa-solid fa-circle-check" aria-hidden="true"></i><!-- /ko --><span data-bind="text: n"></span></em>
+              </button>
+              <!-- /ko -->
+              <span class="kp-pstripnote">Text runs on to the next sheet by itself; a heading never sits alone at the bottom.</span>
+            </div>
+          </section>
+          <aside class="kp-panel" aria-labelledby="kui-pen-ptitle">
+            <div class="kp-phead"><h2 id="kui-pen-ptitle">Write</h2><span class="kp-aside kp-pmodel" id="kui-pen-model"><i class="fa-solid" aria-hidden="true" data-bind="css: penModelReady() ? 'fa-circle-check ok' : penModel().state === 'failed' ? 'fa-triangle-exclamation im-warn' : 'fa-cloud-arrow-down'"></i><span data-bind="text: penModelText()"></span></span></div>
+            <div class="kp-pbody kp-pform">
+              <button type="button" class="kb primary im-drop" id="kui-pen-get" data-bind="visible: penModel().state === 'need' || penModel().state === 'failed', click: penGet"><i class="fa-solid fa-cloud-arrow-down"></i><span data-bind="text: penGetText()"></span></button>
+              <div class="kp-asect"><h3><i class="fa-regular fa-file-pdf" aria-hidden="true"></i>Source</h3>
+                <div class="kp-psrc" id="kui-pen-src"><span><!-- ko if: penSource() --><b data-bind="text: penSource().name"></b> <span class="kp-muted" data-bind="text: penSourceText()"></span><!-- /ko --><!-- ko ifnot: penSource() --><span class="kp-muted">Typed text</span><!-- /ko --></span>
+                  <button type="button" class="kb sm im-spin" data-bind="click: penChoosePdf"><i class="fa-solid" data-bind="css: penSource() ? 'fa-rotate' : 'fa-file-pdf'"></i><span data-bind="text: penSource() ? 'Replace' : 'Choose a PDF'"></span></button></div>
+                <p class="kp-pinfo"><i class="fa-solid fa-circle-info" aria-hidden="true"></i><span>Only the text is used: pictures and tables are left out. Edit anything under <b>Text</b>.</span></p>
+                <p class="kp-pinfo warn" data-bind="visible: penDropped() > 0"><i class="fa-solid fa-triangle-exclamation im-warn" aria-hidden="true"></i><span data-bind="text: penDropped() + (penDropped() === 1 ? ' character' : ' characters') + ' can’t be written by hand and were left out.'"></span></p>
+              </div>
+              <div class="kp-asect"><h3><i class="fa-solid fa-signature" aria-hidden="true"></i>Hand</h3>
+                <div class="kp-chips">
+                  <!-- ko foreach: penHandChips() --><button type="button" class="kp-chipb" data-bind="css: { on: $root.penHand() === $data }, attr: { 'aria-pressed': $root.penHand() === $data ? 'true' : 'false' }, click: $root.penHandPick, text: $data"></button><!-- /ko -->
+                  <button type="button" class="kp-chipb im-spin" data-bind="enable: penHands().length > 0, click: penAnotherHand"><i class="fa-solid fa-shuffle" aria-hidden="true"></i>another hand</button>
+                </div></div>
+              <label class="kp-range"><span>Neat to loose <b class="num" data-bind="text: penNeatText()"></b></span><input type="range" min="0" max="1" step="0.05" data-bind="value: penNeat, valueUpdate: 'change'"></label>
+              <label class="kp-range"><span>Letter size (x-height) <b class="num" data-bind="text: penXhText()"></b></span><input type="range" min="1.5" max="8" step="0.5" data-bind="value: penXh, valueUpdate: 'input'"></label>
+              <label class="kp-range"><span>Line spacing <b class="num" data-bind="text: penLineText()"></b></span><input type="range" id="kui-pen-line" min="5" max="20" step="1" data-bind="value: penLineMm, valueUpdate: 'input'"></label>
+              <div class="kp-asect"><h3><i class="fa-regular fa-file" aria-hidden="true"></i>Sheet</h3>
+                <div class="kp-chips">
+                  <button type="button" class="kp-chipb" data-bind="css: { on: penSheetKind() === 'std' }, click: function () { penSheetKind('std') }">180 × 190 (largest on the bed)</button>
+                  <button type="button" class="kp-chipb off" disabled><i class="fa-solid fa-ban" aria-hidden="true"></i>A5 148 × 210 too tall</button>
+                  <button type="button" class="kp-chipb" data-bind="css: { on: penSheetKind() === 'custom' }, click: function () { penSheetKind('custom') }"><i class="fa-solid fa-ruler-combined" aria-hidden="true"></i>Custom</button>
+                </div>
+                <div class="kp-psize" data-bind="visible: penSheetKind() === 'custom'">
+                  <label>Width <input type="number" min="60" max="186" step="1" data-bind="value: penCustomW"> mm</label>
+                  <label>Height <input type="number" min="60" max="200" step="1" data-bind="value: penCustomH"> mm</label>
+                </div></div>
+              <label class="kp-range"><span>Margins <b class="num" data-bind="text: penMarginText()"></b></span><input type="range" min="5" max="30" step="1" data-bind="value: penMarginMm, valueUpdate: 'input'"></label>
+              <div class="kp-asect"><h3><i class="fa-solid fa-palette" aria-hidden="true"></i>Pen</h3>
+                <div class="kp-chips" data-bind="foreach: penPens()"><button type="button" class="kp-chipb" data-bind="css: { on: $root.penPenObj().id === id }, click: $root.penPenPick"><span class="kp-sw" data-bind="style: { background: color }"></span><span data-bind="text: name + ' ' + tip"></span></button></div></div>
+              <p class="kblock" data-bind="visible: penErr(), text: penErr()"></p>
+            </div>
+            <div class="kp-pfoot"><div class="kp-row">
+              <button type="button" class="kb im-nudge" id="kui-pen-exit" data-bind="click: penExit"><i class="fa-solid fa-arrow-right-from-bracket fa-flip-horizontal"></i>Exit</button>
+              <button type="button" class="kb primary im-jog-right" id="kui-pen-save" data-bind="enable: penCanSave(), click: penSave"><i class="fa-solid fa-floppy-disk"></i><span data-bind="text: penSaveText()"></span></button>
+            </div></div>
+          </aside>
+          <!-- /ko -->
+          <!-- ko if: penStudio() === 'draw' -->
+          <section class="kp-boardcard" aria-label="Drawings">
+            <div class="kp-bhead kp-pprompt">
+              <label class="kp-promptf"><i class="fa-solid fa-pencil" aria-hidden="true"></i><input id="kui-pen-prompt" type="text" maxlength="200" autocomplete="off" placeholder="What should it draw?" aria-label="What should it draw?" data-bind="textInput: penPrompt, event: { keydown: penPromptKey }"></label>
+              <button type="button" class="kb primary im-draw" id="kui-pen-draw-go" data-bind="enable: !penDrawing(), click: penDraw"><i class="fa-solid fa-pen-nib"></i>Draw</button>
+              <button type="button" class="kb im-spin" id="kui-pen-surprise" data-bind="enable: !penDrawing(), click: penSurprise"><i class="fa-solid fa-wand-magic-sparkles"></i>Surprise me</button>
+            </div>
+            <div class="kp-presults" id="kui-pen-results">
+              <!-- ko foreach: penResultRows() -->
+              <button type="button" class="kp-pres" data-bind="css: { pick: pick, 'kp-pskel': empty }, click: $root.penPickRow, attr: { 'aria-pressed': pick ? 'true' : 'false', 'aria-label': 'Drawing ' + (k + 1) }">
+                <!-- ko if: pick --><span class="chip kp-picked"><i class="fa-solid fa-check im-pop" aria-hidden="true"></i>picked</span><!-- /ko -->
+                <!-- ko ifnot: empty --><svg preserveAspectRatio="xMidYMid meet" aria-hidden="true" data-bind="attr: { viewBox: vb }"><path data-bind="attr: { d: d, 'stroke-width': sw }"></path></svg><!-- /ko -->
+                <!-- ko if: empty --><span class="kp-pwait"><i class="fa-solid fa-pen-nib im-running im-draw" aria-hidden="true"></i>drawing</span><!-- /ko -->
+              </button>
+              <!-- /ko -->
+              <div class="kp-bwait" data-bind="visible: !penResults().length"><i class="fa-solid fa-pencil" aria-hidden="true"></i><span>Type what to draw and press <b>Draw</b>: four tries come back.</span></div>
+            </div>
+          </section>
+          <aside class="kp-panel" aria-labelledby="kui-pen-dtitle">
+            <div class="kp-phead"><h2 id="kui-pen-dtitle">Draw</h2><span class="kp-aside kp-pmodel" id="kui-pen-model"><i class="fa-solid" aria-hidden="true" data-bind="css: penModelReady() ? 'fa-circle-check ok' : penModel().state === 'failed' ? 'fa-triangle-exclamation im-warn' : 'fa-cloud-arrow-down'"></i><span data-bind="text: penModelText()"></span></span></div>
+            <div class="kp-pbody kp-pform">
+              <button type="button" class="kb primary im-drop" id="kui-pen-get" data-bind="visible: penModel().state === 'need' || penModel().state === 'failed', click: penGet"><i class="fa-solid fa-cloud-arrow-down"></i><span data-bind="text: penGetText()"></span></button>
+              <div class="kp-asect"><h3><i class="fa-regular fa-lightbulb" aria-hidden="true"></i>Ideas</h3>
+                <div class="kp-chips" id="kui-pen-ideas" data-bind="foreach: penIdeas()"><button type="button" class="kp-chipb" data-bind="text: $data, click: $root.penIdea, enable: !$root.penDrawing()"></button></div></div>
+              <label class="kp-range"><span>Literal (sticks to the words) <b class="num" data-bind="text: penLiteralText()"></b></span><input type="range" min="0" max="4" step="0.5" data-bind="value: penLiteral, valueUpdate: 'input'"></label>
+              <label class="kp-range"><span>Dense (how much ink) <b class="num" data-bind="text: penDenseText()"></b></span><input type="range" min="0" max="3" step="0.5" data-bind="value: penDense, valueUpdate: 'input'"></label>
+              <div class="kp-asect"><h3><i class="fa-solid fa-up-right-and-down-left-from-center" aria-hidden="true"></i>Size on the sheet</h3>
+                <div class="kp-chips" id="kui-pen-sizes" data-bind="foreach: penSizes"><button type="button" class="kp-chipb" data-bind="attr: { 'data-size': mm }, css: { on: $root.penSize() === mm }, click: $root.penSizePick, text: text"></button></div></div>
+              <div class="kp-asect"><h3><i class="fa-solid fa-signature" aria-hidden="true"></i>Caption (optional, handwritten under it)</h3>
+                <input class="kp-pfield" id="kui-pen-caption" type="text" maxlength="200" autocomplete="off" placeholder="Made just for you" data-bind="textInput: penCaption"></div>
+              <div class="kp-asect"><h3><i class="fa-solid fa-palette" aria-hidden="true"></i>Pen</h3>
+                <div class="kp-chips" data-bind="foreach: penPens()"><button type="button" class="kp-chipb" data-bind="css: { on: $root.penPenObj().id === id }, click: $root.penPenPick"><span class="kp-sw" data-bind="style: { background: color }"></span><span data-bind="text: name + ' ' + tip"></span></button></div></div>
+              <p class="kp-pinfo warn"><i class="fa-solid fa-triangle-exclamation im-warn" aria-hidden="true"></i><span>Every drawing is new, so some come out odd. Pick the best of four, or press Draw again.</span></p>
+              <p class="kblock" data-bind="visible: penErr(), text: penErr()"></p>
+            </div>
+            <div class="kp-pfoot"><div class="kp-row">
+              <button type="button" class="kb im-nudge" id="kui-pen-exit" data-bind="click: penExit"><i class="fa-solid fa-arrow-right-from-bracket fa-flip-horizontal"></i>Exit</button>
+              <button type="button" class="kb primary im-jog-right" id="kui-pen-save" data-bind="enable: penCanSave(), click: penSave"><i class="fa-solid fa-floppy-disk"></i><span data-bind="text: penSaveText()"></span></button>
+            </div></div>
+          </aside>
+          <!-- /ko -->
         </div>
 
         <!-- the workbench (?kui=plot&design=<id>&rev=<n>): kobra_plot_bench.js -->

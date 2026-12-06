@@ -220,9 +220,10 @@ async function checks(b) {
 
   // ---------------- grid ----------------
   await p.waitForSelector("#kui-plot-grid .kp-card", { timeout: 20000 }).catch(() => {});
-  const first = await p.$eval("#kui-plot-grid", g => g.firstElementChild && g.firstElementChild.id).catch(() => null);
+  // the pen studio's two tiles come first, then the drop tile (pen studio spec 2026-12-06 §2)
+  const first = await p.$eval("#kui-plot-grid", g => [...g.children].slice(0, 3).map(c => c.id).join()).catch(() => null);
   const cs = await cards(p), md = cs.find(c => c.id === "motor-driver-a1b2") || {}, led = cs.find(c => c.id === "led-matrix-row-e5f6") || {}, usb = cs.find(c => c.id === "usb-c-breakout-c3d4") || {};
-  ok("L grid (drop tile first, cards with name, size, tags, result)", first === "kui-plot-drop" && cs.length === 3 && md.name === "Motor driver" && /^30 × 20 mm · Drawn today$/.test(md.sub[0])
+  ok("L grid (Write by hand, Draw a picture, then the drop tile; cards with name, size, tags, result)", first === "kui-pen-write,kui-pen-draw,kui-plot-drop" && cs.length === 3 && md.name === "Motor driver" && /^30 × 20 mm · Drawn today$/.test(md.sub[0])
     && md.tags.join() === "GTL,DRL" && /Etched clean/.test(md.res) && /Touched up/.test(usb.res) && usb.tags.join() === "GTL,GBL,DRL"
     && /^90 × 18 mm · Not drawn yet$/.test(led.sub[0]) && led.res === "", cs);
   ok("L grid count", /3, kept apart from print files/.test(await p.$eval("#kui-plot .kp-libhead h2", e => e.textContent.replace(/\s+/g, " "))));

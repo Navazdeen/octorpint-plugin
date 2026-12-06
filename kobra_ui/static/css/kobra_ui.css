@@ -1810,3 +1810,70 @@ html.kui-on #offline_overlay .btn:hover, html.kui-on #reloadui_overlay .btn:hove
 #kui .kp-g-startx { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
 #kui .kp-dragging .kp-g-chip.start, #kui .kp-dragging .kp-g-startx { display: none; }
 #kui .kp-pfoot .kp-row .kb.kp-exit { flex: 0 0 auto; padding: 0 14px; }
+
+/* ================= pen studio (kobra_pen_studio.js; spec 2026-12-06-pen-studio, mockup 2026-12-06-pen-studio-reference.html) ================= */
+#kui .kp-new { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; text-align: left; padding: 16px; min-height: 196px; cursor: pointer;
+  border: 1px solid var(--accent-line); border-radius: var(--r-card); background: linear-gradient(180deg, var(--accent-wash), var(--accent-tint)); color: var(--muted); font-size: var(--fs-small); line-height: 1.45; transition: border-color .15s; }
+#kui .kp-new:hover { border-color: var(--accent); }
+#kui .kp-new b { color: var(--text); font: 500 var(--fs-section)/1.3 var(--font); }
+#kui .kp-new .kp-newic { font-size: 22px; color: var(--accent-ink); }
+#kui .kp-new:hover .kp-newic { animation: kui-write .8s ease-in-out infinite; }
+#kui .kp-new .kp-choose { margin-top: auto; height: 28px; padding: 0 12px; color: var(--text); }
+#kui .kp-newbadge { position: absolute; top: 10px; right: 10px; font: 10px var(--mono); color: var(--accent-ink); background: var(--accent-wash); border: 1px solid var(--accent-line); padding: 1px 6px; border-radius: var(--r-inner); }
+#kui .kp-studio .kp-bhead { gap: 12px; }
+#kui .kp-pstatus { display: inline-flex; gap: 8px; align-items: center; color: var(--muted); font-size: var(--fs-small); }
+#kui .kp-pstatus i, #kui .kp-pstatus svg { color: var(--accent-ink); }
+#kui .kp-penboard { display: grid; place-items: center; padding: 12px; }
+#kui .kp-paper { width: 100%; height: 100%; max-height: 100%; }
+#kui .kp-paperbg { fill: var(--paper); }
+#kui .kp-papermargin { fill: none; stroke: var(--accent); stroke-width: .4; stroke-dasharray: 2 2; }
+#kui .kp-paperrule { stroke: var(--blue-soft); stroke-width: .25; } #kui .kp-paperrule.h { stroke: var(--accent); }
+#kui .kp-paperink { fill: none; stroke-width: .45; stroke-linecap: round; stroke-linejoin: round; }
+#kui .kp-paperchip { position: absolute; left: 12px; bottom: 10px; display: inline-flex; gap: 6px; align-items: center; }
+#kui .kp-pentext { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 8px; width: 100%; height: 100%; color: var(--muted); font-size: var(--fs-small); }
+#kui .kp-pentext b { color: var(--accent-ink); font: 500 var(--fs-small) var(--mono); }
+#kui .kp-pentext textarea { width: 100%; min-height: 240px; resize: none; background: var(--field); color: var(--text); border: 1px solid var(--control); border-radius: var(--r-inner); padding: 12px; font: var(--fs-body)/1.6 var(--font); }
+#kui .kp-pstrip { display: flex; gap: 12px; align-items: flex-end; padding: 12px 16px 26px; overflow-x: auto; }
+#kui .kp-pg { position: relative; flex: none; width: 56px; height: 60px; padding: 0; border: 0; border-radius: 2px; background: var(--paper); opacity: .55; cursor: pointer; }
+#kui .kp-pg.on { opacity: 1; outline: 2px solid var(--accent); outline-offset: 2px; }
+#kui .kp-pg svg { width: 100%; height: 100%; display: block; }
+#kui .kp-pg path { fill: none; stroke-width: 1.2; }
+#kui .kp-pg em { position: absolute; left: 0; right: 0; bottom: -20px; display: flex; gap: 4px; justify-content: center; align-items: center; font: 11px var(--mono); font-style: normal; color: var(--muted); }
+#kui .kp-pg em i, #kui .kp-pg em svg { color: var(--positive); width: auto; height: auto; }
+#kui .kp-pstripnote { margin-left: auto; color: var(--muted); font-size: var(--fs-small); max-width: 340px; }
+#kui .kp-pform { display: grid; gap: 16px; align-content: start; }
+#kui .kp-pmodel { color: var(--muted); font-size: var(--fs-small); gap: 6px; }
+#kui .kp-pmodel .ok { color: var(--positive); }
+#kui .kp-psrc { display: flex; justify-content: space-between; align-items: center; gap: 8px; background: var(--field); border: 1px solid var(--control); border-radius: var(--r-inner); padding: 8px 10px; min-width: 0; }
+#kui .kp-psrc > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#kui .kp-psrc b { font-weight: 500; }
+#kui .kp-muted { color: var(--muted); }
+#kui .kp-pinfo { display: flex; gap: 8px; margin: 0; padding: 8px 10px; border-radius: var(--r-inner); background: var(--blue-wash); color: var(--blue-ink); font-size: var(--fs-small); line-height: 1.45; }
+#kui .kp-pinfo > i, #kui .kp-pinfo > svg { margin-top: 3px; flex: none; }
+#kui .kp-pinfo.warn { background: var(--warning-wash); border: 1px solid var(--warning-line); color: var(--warning-ink); }
+#kui .kp-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+#kui .kp-chipb { display: inline-flex; gap: 6px; align-items: center; border: 0; border-radius: var(--r-inner); background: var(--chip); color: var(--soft); padding: 4px 8px; font: var(--fs-small) var(--mono); cursor: pointer; }
+#kui .kp-chipb:hover:not([disabled]) { color: var(--text); }
+#kui .kp-chipb.on { background: var(--accent-wash); color: var(--accent-ink); outline: 1px solid var(--accent-line); }
+#kui .kp-chipb.off, #kui .kp-chipb[disabled] { color: var(--muted); cursor: not-allowed; }
+#kui .kp-chipb.off { text-decoration: line-through; }
+#kui .kp-psize { display: flex; gap: 12px; font-size: var(--fs-small); color: var(--soft); }
+#kui .kp-psize input, #kui .kp-pfield { background: var(--field); color: var(--text); border: 1px solid var(--control); border-radius: var(--r-inner); padding: 6px 8px; font: var(--fs-body) var(--font); }
+#kui .kp-psize input { width: 72px; }
+#kui .kp-pfield { width: 100%; }
+#kui .kp-pprompt { flex-wrap: nowrap; }
+#kui .kp-promptf { flex: 1; min-width: 0; display: flex; gap: 10px; align-items: center; background: var(--field); border: 1px solid var(--control); border-radius: var(--r-inner); padding: 0 12px; }
+#kui .kp-promptf i, #kui .kp-promptf svg { color: var(--accent); flex: none; }
+#kui .kp-promptf input { flex: 1; min-width: 0; height: 40px; background: none; border: 0; color: var(--text); font: var(--fs-section) var(--font); outline: none; }
+#kui .kp-presults { position: relative; display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: minmax(160px, 1fr); gap: 14px; padding: 0 16px 16px; min-height: 0; overflow: auto; }
+#kui .kp-presults > .kp-bwait { grid-column: 1 / -1; }
+#kui .kp-pres { position: relative; display: grid; place-items: center; padding: 12px; border: 0; border-radius: var(--r-card); background: var(--paper); cursor: pointer; min-height: 0; overflow: hidden; }
+#kui .kp-pres.pick { outline: 3px solid var(--accent); }
+#kui .kp-pres svg { width: 100%; height: 100%; }
+#kui .kp-pres path { fill: none; stroke: var(--ink-dark, #111); stroke-linecap: round; stroke-linejoin: round; }
+#kui .kp-picked { position: absolute; top: 8px; left: 8px; display: inline-flex; gap: 6px; align-items: center; background: var(--accent); color: var(--on-accent); }
+#kui .kp-pres.kp-pskel { background: var(--skel); cursor: default; overflow: hidden; }
+#kui .kp-pres.kp-pskel::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .06), transparent); transform: translateX(-100%); animation: kui-shimmer 1.4s infinite; }
+#kui .kp-pwait { display: inline-flex; gap: 8px; align-items: center; color: var(--muted); font-size: var(--fs-small); }
+#kui .kp-pwait i, #kui .kp-pwait svg { color: var(--accent-ink); }
+@media (max-width: 900px) { #kui .kp-presults { grid-template-columns: 1fr; } #kui .kp-pprompt { flex-wrap: wrap; } }

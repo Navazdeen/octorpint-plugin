@@ -1,10 +1,10 @@
 /* Kobra UI pen studio: PenGPT engine adapter (spec 2026-12-06 §1). UMD: window.KobraPenEngine, module.exports in Node.
  *
  * create({url, workerUrl, Worker}) -> engine          url: the weights route; workerUrl: static/vendor/pengpt/pen_worker.js
- *   engine.load(mode: "write"|"draw", onProgress(got, total)) -> Promise<{writers, fast}>
+ *   engine.load(mode: "write"|"draw", onProgress(got, total, file: "hand"|"sketch"|"words")) -> Promise<{writers, fast}>
  *   engine.write(text, {writer, neat, seed}, onPoints(points: Float32Array)) -> Promise<{ms}>
  *   engine.draw(prompt, {n, seed, literal, dense}, onPoints(k, points)) -> Promise<{ms}>
- *   engine.pause(on), engine.cancel()                  cancel rejects the running call with {cancelled: true}
+ *   engine.pause(on), engine.cancel()                  cancel rejects running writes and draws with {cancelled: true}; loads run on
  * cleanText(s) -> {text, dropped}                       what the hand model can write; the rest is dropped and counted
  *
  * What one `points` message holds (measured on the real engine and hand.npz, plan Task 3 Step 4):
@@ -41,7 +41,7 @@
         var seq = 0, calls = {}, progress = null;
         worker.onmessage = function (ev) {
             var m = ev.data || {};
-            if (m.progress) { if (progress) progress(m.got, m.total); return; }
+            if (m.progress) { if (progress) progress(m.got, m.total, m.progress); return; }
             var c = calls[m.id];
             if (!c) return;                                   // cancelled or unknown: ignore late messages
             if (m.error) { delete calls[m.id]; c.reject(new Error(m.error)); return; }
@@ -69,7 +69,7 @@
             },
             pause: function (on) { worker.postMessage({ pause: !!on }); },
             cancel: function () {
-                Object.keys(calls).forEach(function (id) { var c = calls[id]; delete calls[id]; c.reject({ cancelled: true }); });
+                Object.keys(calls).forEach(function (id) { var c = calls[id]; if (!c.onPoints) return; delete calls[id]; c.reject({ cancelled: true }); });   // a load runs on
             },
             terminate: function () { if (worker.terminate) worker.terminate(); }
         };
