@@ -114,6 +114,8 @@ Spec `docs/superpowers/specs/2026-12-06-pen-studio-design.md`, plan `docs/superp
 | P8 | Sheet-swap chain ("Next sheet"), skip, history per sheet; a swap survives a reload (pen art too) | deployed + verified (live_pen, live_art) |
 | P9 | Library tiles, Write and Draw studios, Edit in the studio; Font Awesome icons only | deployed + verified (live_pen) |
 | P10 | On paper with the user: a 2-sheet note from a PDF and a drawing with a caption | pending: with the user |
+| P12 | Review fix: a note of 17–20 sheets is recorded in the history (limit 20 per entry; the pen box stays 16) | deployed + verified (pytest) |
+| P13 | Review fix: a text past 20 sheets or 64 KB is refused before writing; writing stops if the sheets run out | deployed + verified (node, live_pen) |
 | P11 | Phase 2 (asked 2026-12-06): an image as input, redrawn as strokes with an animation, for hands and pictures | open |
 
 Verification: pytest 812 passed; node 142 pass / 0 fail; live checks against 3.7.0 on the Cubie: live_pen 25 / 0,
@@ -121,3 +123,9 @@ live_art 23 / 0, live_plot 78 / 0. Weights on the Cubie: 81,528,834 bytes, SHA-2
 headless Chromium: hand model 5.8 MB wrote "hello there" on a sheet (14 s); drawing model 76 MB gave four drawings of
 "a cat" (52 s) — shots/pen-real-write.png, pen-real-draw.png. Found and fixed during shipping: the studio sent OctoPrint-client
 requests to `//plugin/...` (host "plugin"); the faked live check now asserts the host.
+
+Deferred from the final review (minor): the download error says "Try again." twice; a cut-off download is reported as a
+checksum mismatch; the model-status poll never gives up if OctoPrint stops answering; the Printer screen shows a raw
+`…-sN.gcode` name for a sheet in another tab; after Skip the swap card says the skipped sheet was drawn; `pengpt.npz`
+is cached as immutable under a fixed URL; characters dropped from a caption aren't counted. Ruling: a note is one
+history entry listing its sheets (spec §6 said one per sheet).
