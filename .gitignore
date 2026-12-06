@@ -4,3 +4,5 @@ __pycache__/
 .superpowers/
 .venv/
 tools/plot-vendor/node_modules/
+services/pen_hand/models/
+*.egg-info/

@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pen-hand"
+version = "0.1.0"
+description = "Fits a PenGPT handwriting style from a photo of a filled-in template sheet; runs locally (Kobra UI pen studio, phase 2)"
+requires-python = ">=3.11"
+license = {text = "See LICENSES.md (vendored PenGPT is Apache-2.0)"}
+dependencies = ["torch>=2.4", "numpy", "scipy", "scikit-image", "Pillow>=10.1", "sentencepiece", "opencv-python-headless>=4.8"]
+
+[project.optional-dependencies]
+heic = ["pillow-heif"]
+dev = ["pytest"]
+
+[tool.setuptools.packages.find]
+include = ["pen_hand*"]
+
+[tool.setuptools.package-data]
+pen_hand = ["*.json", "vendor/LICENSE"]
+
+[tool.pytest.ini_options]
+markers = ["slow: needs the real model weights (PEN_HAND_MODELS)"]
