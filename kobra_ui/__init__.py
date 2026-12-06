@@ -29,6 +29,7 @@ from . import plot_store
 from . import notify
 from . import objects as kobjects
 from . import pengpt_store
+from . import pen_hands
 from . import rules as krules
 from . import rules_api
 from .rule_engine import RuleEngine
@@ -349,6 +350,8 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
         self._tune = TuneState(self.get_plugin_data_folder())
         data = self.get_plugin_data_folder()
         self._pengpt = pengpt_store.PengptStore(os.path.join(data, "pengpt"), _http_fetch)
+        self._hands = pen_hands.HandsApi(pen_hands.HandStore(os.path.join(data, "pen_hands")),
+                                         lambda: self._settings.get(["penHand"]) or {}, self._pen_hand_settings_save)
         self._plot = plot_api.PlotApi(plot_store.PlotStore(os.path.join(data, "plot")), PLOT_GCODE_DIR,
                                       os.path.join(data, "plot_staging"), self._plot_settings_load,
                                       self._plot_settings_save, self._klippy_script, self._plot_state)
@@ -984,15 +987,17 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
     # --- plot (spec §4, §5): CONTROL to read and run, SETTINGS to change settings and delete --------------------
     def get_settings_defaults(self):
         return {"plot": copy.deepcopy(plot_store.PLOT_DEFAULTS),
-                "rules": dict(notify.DEFAULTS)}
+                "rules": dict(notify.DEFAULTS),
+                "penHand": {"url": "", "token": ""}}
 
     def get_settings_restricted_paths(self):
-        return {"never": [["rules", "token"]]}
+        return {"never": [["rules", "token"], ["penHand", "token"]]}
 
     def on_settings_save(self, data):
         data = dict(data or {})
         data.pop("plot", None)  # plot settings change only through /plot/settings, which checks the ranges
         data.pop("rules", None)  # ntfy settings change only through /rules/notify, which checks them
+        data.pop("penHand", None)  # the hand service's address and token change only through /pen/hands/settings
         return octoprint.plugin.SettingsPlugin.on_settings_save(self, data)
 
     def _plot_settings_load(self):
@@ -1028,6 +1033,64 @@ class KobraUiPlugin(octoprint.plugin.StartupPlugin,
     @staticmethod
     def _json():
         return flask.request.get_json(silent=True)
+
+    # --- the user's own hands (spec 2026-12-06-pen-hand §4): CONTROL to fit, save and use; SETTINGS for the service ---
+    def _pen_hand_settings_save(self, values):
+        self._settings.set(["penHand"], values)
+        self._settings.save()
+
+    @octoprint.plugin.BlueprintPlugin.route("/pen/hands/status", methods=["GET"])
+    def pen_hands_status(self):
+        self._need(Permissions.CONTROL)
+        return self._reply(self._hands.status())
+
+    @octoprint.plugin.BlueprintPlugin.route("/pen/hands/settings", methods=["GET"])
+    def pen_hands_settings_get(self):
+        self._need(Permissions.SETTINGS)
+        return self._reply(self._hands.settings_get())
+
+    @octoprint.plugin.BlueprintPlugin.route("/pen/hands/settings", methods=["POST"])
+    def pen_hands_settings_save(self):
+        self._need(Permissions.SETTINGS)
+        return self._reply(self._hands.settings_save(self._json() or {}))
+
+    @octoprint.plugin.BlueprintPlugin.route("/pen/hands/fit", methods=["POST"])
+    def pen_hands_fit(self):
+        self._need(Permissions.CONTROL)
+        f = flask.request.files.get("photo")
+        if f is None:
+            return self._reply((400, {"error": "Choose a photo of the filled-in sheet."}))
+        return self._reply(self._hands.fit(f.read(pen_hands.MAX_PHOTO + 1), f.filename or "photo.jpg"))
+
+    @octoprint.plugin.BlueprintPlugin.route("/pen/hands/fit/<job>", methods=["GET"])
+    def pen_hands_job(self, job):
+        self._need(Permissions.CONTROL)
+        return self._reply(self._hands.job(job))
+
+    @octoprint.plugin.BlueprintPlugin.route("/pen/hands", methods=["GET"])
+    def pen_hands_list(self):
+        self._need(Permissions.CONTROL)
+        return self._reply(self._hands.list())
+
+    @octoprint.plugin.BlueprintPlugin.route("/pen/hands", methods=["POST"])
+    def pen_hands_save(self):
+        self._need(Permissions.CONTROL)
+        return self._reply(self._hands.save(self._json() or {}))
+
+    @octoprint.plugin.BlueprintPlugin.route("/pen/hands/<hid>", methods=["GET"])
+    def pen_hands_get(self, hid):
+        self._need(Permissions.CONTROL)
+        return self._reply(self._hands.get(hid))
+
+    @octoprint.plugin.BlueprintPlugin.route("/pen/hands/<hid>", methods=["PATCH"])
+    def pen_hands_rename(self, hid):
+        self._need(Permissions.CONTROL)
+        return self._reply(self._hands.rename(hid, self._json() or {}))
+
+    @octoprint.plugin.BlueprintPlugin.route("/pen/hands/<hid>", methods=["DELETE"])
+    def pen_hands_delete(self, hid):
+        self._need(Permissions.CONTROL)
+        return self._reply(self._hands.delete(hid))
 
     # --- rules routes: CONTROL to read, SETTINGS to change, test or see the topic -------------------------------
     def _rules_need(self, name):
@@ -1448,7 +1511,7 @@ def _http_fetch(url, on_chunk):
 
 
 __plugin_name__ = "Kobra UI"
-__plugin_version__ = "3.7.1"
+__plugin_version__ = "3.8.0"
 __plugin_description__ = "Full-screen console for the Kobra 2 Neo on OctoPrint + Klipper"
 __plugin_pythoncompat__ = ">=3.9,<4"
 __plugin_implementation__ = KobraUiPlugin()
