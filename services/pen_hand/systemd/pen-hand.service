@@ -1,0 +1,22 @@
+# pen-hand: fits a handwriting style from a photo of the template sheet, for the Kobra UI pen studio.
+# install.sh fills in @USER@ and @HOME@. It shares the board with rkllama, so it runs niced, on at most 4 cores, one job at a
+# time, and unloads its models after 10 minutes idle.
+[Unit]
+Description=pen-hand (handwriting style fitting for the Kobra pen studio)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=@USER@
+WorkingDirectory=@HOME@/pen-hand
+ExecStart=@HOME@/pen-hand/venv/bin/python -m pen_hand.server --home @HOME@/pen-hand --port 8765
+Environment=OMP_NUM_THREADS=4
+Environment=PYTHONUNBUFFERED=1
+Nice=10
+CPUQuota=400%
+MemoryMax=3G
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
