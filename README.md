@@ -26,6 +26,12 @@ editor, and keeps every OctoPrint dialog working on top of it.
   colour coded, earlier pauses marked. Click a layer to pause there.
 - **Desktop notifications** for pauses, filament changes, finished or failed prints and Klipper errors (needs the
   `https://` address), and **keyboard shortcuts** for everything (press `?`).
+- **Pen studio (Plot → Library):** **Write by hand** turns a PDF or typed text into handwriting, laid out on
+  180 × 190 mm sheets (up to 20) in a hand you pick; **Draw a picture** turns a few words into four drawings to pick
+  from, with an optional handwritten caption. Both run in the browser with [PenGPT](https://github.com/greydanus/pengpt)
+  (Apache-2.0). The models (82 MB) are downloaded once to the printer from PenGPT's release and checked by SHA-256.
+  A note is saved as a design of `sheet-NN.svg` files drawn 1:1, one sheet after another, with a "Next sheet" card
+  between them; a drawing is one `drawing.svg`. "Edit in the studio" reopens either with its settings.
 - A large **Emergency stop** on every screen, sent straight to Klipper's API socket as well as over
   serial (M112).
 

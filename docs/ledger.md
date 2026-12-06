@@ -97,3 +97,27 @@ Verification: `tools/shot/verify.js` + `probe8.js` (U1, U3–U12 pass; print-onl
 | L13 | Phone layout at 390x844: `?kui=tune`, open Z offset wizard, Printer-screen Tune card: no horizontal scroll | verified (scrollWidth 390; shots/t10-phone-*.png) |
 
 Verification: pytest 85 passed; `tools/shot/tune.js` 108 PASS / 0 FAIL and `deck.js` 65 PASS / 0 FAIL, both ending "nothing physical was attempted". `verify.js` was not run: it predates the safety net, clicks a gallery image (selects a file on the printer) and sends commands unguarded.
+
+## Pen studio (2026-12-06, branch pen-studio, Kobra UI 3.7.0)
+
+Spec `docs/superpowers/specs/2026-12-06-pen-studio-design.md`, plan `docs/superpowers/plans/2026-12-06-pen-studio.md`.
+
+| # | Item | Status |
+|---|---|---|
+| P1 | PenGPT weights: one download to the printer, SHA-256 checked, served with Range (`/pengpt/*`) | deployed + verified (pytest) |
+| P2 | `pen-note` / `pen-drawing` designs, `meta.pengpt`, sheet G-code `s1..s20` | deployed + verified (pytest) |
+| P3 | PenGPT engine vendored (1f53c20) in a module worker; Cache API shim for plain-http pages | deployed + verified (node, live_pen) |
+| P4 | PDF text with pdf.js 4.10.38: headings, lists, hyphen joins, run-on across pages; scans refused | deployed + verified (node) |
+| P5 | Pagination onto sheets (no lone heading at a sheet's foot, no single last line at the top) | deployed + verified (node) |
+| P6 | SVG sheets in the pen's exact colour; drawing centred with its caption | deployed + verified (node) |
+| P7 | Pen designs placed 1:1 on the workbench, size/crop hidden, bigger-than-plate refused | deployed + verified (node, live_pen) |
+| P8 | Sheet-swap chain ("Next sheet"), skip, history per sheet; a swap survives a reload (pen art too) | deployed + verified (live_pen, live_art) |
+| P9 | Library tiles, Write and Draw studios, Edit in the studio; Font Awesome icons only | deployed + verified (live_pen) |
+| P10 | On paper with the user: a 2-sheet note from a PDF and a drawing with a caption | pending: with the user |
+| P11 | Phase 2 (asked 2026-12-06): an image as input, redrawn as strokes with an animation, for hands and pictures | open |
+
+Verification: pytest 812 passed; node 142 pass / 0 fail; live checks against 3.7.0 on the Cubie: live_pen 25 / 0,
+live_art 23 / 0, live_plot 78 / 0. Weights on the Cubie: 81,528,834 bytes, SHA-256 matches the pin. Real-engine smoke test in
+headless Chromium: hand model 5.8 MB wrote "hello there" on a sheet (14 s); drawing model 76 MB gave four drawings of
+"a cat" (52 s) — shots/pen-real-write.png, pen-real-draw.png. Found and fixed during shipping: the studio sent OctoPrint-client
+requests to `//plugin/...` (host "plugin"); the faked live check now asserts the host.
