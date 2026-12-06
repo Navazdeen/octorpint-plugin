@@ -17,7 +17,7 @@ window.KobraPenStudio = function (self, h) {
         "a mushroom house|a pumpkin with cat ears|an owl wearing glasses|a whale on wheels|a lighthouse|a sailboat|a pickup truck|a cactus with legs|" +
         "a snowman with antlers|a turtle with a castle on its back|a duck wearing a top hat|a rocket|a giraffe|a windmill|a robot|a dragon").split("|");
 
-    function url(p) { return BASEURL + "plugin/" + PLUGIN + p; }
+    function url(p) { return "plugin/" + PLUGIN + p; }      // OctoPrint's client adds its own base URL
     function staticUrl(p) { return new URL(BASEURL + "plugin/" + PLUGIN + "/static/" + p, location.href).href; }
     function jq(d) { return new Promise(function (res, rej) { d.done(res).fail(rej); }); }
     function errText(x, dflt) {
@@ -61,7 +61,7 @@ window.KobraPenStudio = function (self, h) {
     });
     self.penModelReady = ko.pureComputed(function () { return self.penModel().state === "ready"; });
     function eng() {
-        if (!engine) engine = E.create({ url: new URL(url("/pengpt/pengpt.npz"), location.href).href, workerUrl: staticUrl("js/pen/worker_boot.js") });
+        if (!engine) engine = E.create({ url: new URL(BASEURL + url("/pengpt/pengpt.npz"), location.href).href, workerUrl: staticUrl("js/pen/worker_boot.js") });
         return engine;
     }
     function loadModel(mode) {

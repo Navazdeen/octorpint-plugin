@@ -6,7 +6,7 @@
 // the note (3 sheets) is faked in the page; Klipper's pushes are held back and played by the test, so no G-code, jog or
 // start reaches the printer. Screenshots: ~/kobra-printer/shots/pen-*.png.
 const { chromium } = require("playwright"); const fs = require("fs");
-const R = [], BLOCKED = [], POSTS = [];
+const R = [], BLOCKED = [], POSTS = [], WRONG_HOST = [];
 function ok(n, p, d) { R.push((p ? "PASS " : "FAIL ") + n + (d !== undefined ? " - " + JSON.stringify(d).slice(0, 300) : "")); }
 const VM = "ko.dataFor(document.getElementById('kui'))", NOW = Date.now() / 1000, BASE = "http://octoprint-kobra:5000";
 const sheet = (y) => `<svg xmlns="http://www.w3.org/2000/svg" width="180mm" height="190mm" viewBox="0 0 180 190">` +
@@ -60,6 +60,7 @@ const summary = (d) => ({ id: d.id, name: d.name, original: d.original, size_mm:
   await ctx.addInitScript(() => { try { if (!sessionStorage.getItem("kp_live")) { sessionStorage.setItem("kp_live", "1"); localStorage.removeItem("kobra_ui.plot.run"); } } catch (e) {} });
   await ctx.route(/\/api\/|\/plugin\/kobra_ui\//, async route => {
     const req = route.request(), url = req.url(), path = url.replace(/^.*\/plugin\/kobra_ui/, ""), m = req.method();
+    if (new URL(url).host !== "octoprint-kobra:5000") WRONG_HOST.push(m + " " + url);   // a request that would never reach OctoPrint
     const json = (o, s) => route.fulfill({ status: s || 200, contentType: "application/json", body: JSON.stringify(o) });
     let g;
     if (m === "GET" && /\/static\/js\/pen\/worker_boot\.js/.test(path)) return route.fulfill({ status: 200, contentType: "text/javascript", body: FAKE_WORKER });
@@ -259,6 +260,7 @@ const summary = (d) => ({ id: d.id, name: d.name, original: d.original, size_mm:
     return bad; });
   ok("I no emoji or pictographic glyphs in the studios or the tiles (Font Awesome icons only)", EMO.length === 0, EMO);
 
+  ok("every plugin request goes to OctoPrint's own host (none to a stray //plugin/... URL)", WRONG_HOST.length === 0, WRONG_HOST.slice(0, 5));
   ok("no page errors", errs.length === 0, errs);
   ok("safety net: every write was answered here (" + BLOCKED.length + " from other plugins, " + POSTS.length + " plot calls), none reached OctoPrint", true);
   await b.close();
