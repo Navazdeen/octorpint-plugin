@@ -1,6 +1,6 @@
 # Pen studio phase 2: "My hand", notes written in your own handwriting, fitted locally on the Rock 5C
 
-Date: 2026-12-06. Status: draft for the user's review. Plugin version for this work starts at 3.8.0.
+Date: 2026-12-06. Status: for the user's review. Plugin version for this work starts at 3.8.0.
 Builds on the pen studio (`2026-12-06-pen-studio-design.md`): the same Write studio, PenGPT engine, notes and run path.
 
 ## Intent
@@ -249,8 +249,11 @@ backup repo.
   5. Deploy the plugin (3.8.0), and set its service URL and token.
 
   The board and HA files are also committed to the `rock5c` and `home_assistant` repos.
-- **Live systems.** [Pending the user's answer: whether the builder deploys to the board and to HA, or writes the files
-  and a runbook.]
+- **Live systems: the builder rolls out and verifies (decided by the user).**
+  - The builder runs the install on the board, adds the HA entities to the live config and reloads it, publishes the
+    home3d card, and pushes the release tag.
+  - Done means: `/health` answers, HA's Install works once end to end, the card shows, and the studio fits a hand.
+  - No printer deploy while the printer is busy.
 
 ## Testing
 
@@ -289,6 +292,7 @@ backup repo.
 - Template text instead of Claude: fully local, zero API cost.
 - The fitting runs on the Rock 5C.
 - Every service is registered in Home Assistant.
+- The builder rolls the service out to the board, HA and home3d, and verifies it there.
 
 ## My calls (the builder may revisit them, with a reason)
 
