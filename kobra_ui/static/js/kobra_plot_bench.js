@@ -102,6 +102,8 @@ window.KobraPlotBench = function (self, h) {
             (penOffset() ? "" : " (no pen offset yet: calibrate it for the real reach)") + ", less " + SAFE + " mm on each side.";
     });
     // the plate for any design's settings (the library's previews have no bench open)
+    // the most a design can measure on that plate: the board sits MARGIN in from the plate's corner
+    self.plotArtRoom = function (st) { var p = self.plotPlateFor(st); return [p[0] - MARGIN, p[1] - MARGIN]; };
     self.plotPlateFor = function (st) { var p = st && st.plate; return Array.isArray(p) && p.length === 2 ? [Number(p[0]), Number(p[1])] : [safeArea().w, safeArea().h]; };
     self.plotPlateLargest = function () { saveDesignSettings({ plate: null }, true).then(refreshFields, function () {}); };
 

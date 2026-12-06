@@ -125,6 +125,7 @@ headless Chromium: hand model 5.8 MB wrote "hello there" on a sheet (14 s); draw
 requests to `//plugin/...` (host "plugin"); the faked live check now asserts the host.
 
 | P14 | From the user: "This sheet is bigger than the plate (156 × 200 mm)" on a note made at the default size. The studio assumed a 186 × 200 plate; with the pen offset (57.5 mm) the pen reaches 156 mm. The default sheet is now the largest that fits the plate the pen reaches (here 156 × 190); custom sizes are capped there; an older note reopened with "Edit in the studio" is resized to fit | deployed + verified (live_pen, real settings) |
+| P16 | From the user: "Board is off the plate" with a 156 × 190 note on the 156 × 200 plate. The workbench keeps a design 3 mm in from the plate corner, so a sheet as wide as the plate never fits. The studio's largest sheet is now the plate less 3 mm (153 × 190 here); a too-big sheet is refused on the workbench with the room it has ("153 × 197 mm on a 156 × 200 plate") instead of a greyed-out Draw | deployed + verified (node, live_pen, live_art, real settings) |
 | P15 | The seven review minors below | deployed + verified (pytest, live_pen) |
 
 Fixed later (P15), deferred from the final review (minor): the download error says "Try again." twice; a cut-off download is reported as a

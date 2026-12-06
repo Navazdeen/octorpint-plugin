@@ -218,5 +218,14 @@ test("exact keeps the SVG size", () => {
 test("exact refuses a sheet larger than the plate", () => {
     const big = PEN_SHEET.replace('width="180mm" height="190mm" viewBox="0 0 180 190"', 'width="200mm" height="210mm" viewBox="0 0 200 210"');
     assert.throws(() => B.build({ kind: "lines", svgText: big }, { pens: PENS, sheet: [186, 200], margin: 8, exact: true }),
-        { message: "This sheet is bigger than the plate (186 × 200 mm). Make it smaller in the studio." });
+        { message: "This sheet is bigger than the plate allows (183 × 197 mm on a 186 × 200 plate). Make it smaller in the studio." });
+});
+
+test("exact: a sheet as wide as the plate is refused, it needs the 3 mm the board keeps from the corner (user, 2026-12-06)", () => {
+    const wide = PEN_SHEET.replace('width="180mm" height="190mm" viewBox="0 0 180 190"', 'width="156mm" height="190mm" viewBox="0 0 156 190"');
+    assert.throws(() => B.build({ kind: "lines", svgText: wide }, { pens: PENS, sheet: [156, 200], margin: 8, exact: true }),
+        { message: "This sheet is bigger than the plate allows (153 × 197 mm on a 156 × 200 plate). Make it smaller in the studio." });
+    const fits = PEN_SHEET.replace('width="180mm" height="190mm" viewBox="0 0 180 190"', 'width="153mm" height="190mm" viewBox="0 0 153 190"');
+    const plan = B.build({ kind: "lines", svgText: fits }, { pens: PENS, sheet: [156, 200], margin: 8, exact: true });
+    assert.ok(3 + plan.bounds[2] <= 156 + 1e-9 && plan.bounds[0] >= 0, "the workbench's off-the-plate rule: " + plan.bounds);
 });
