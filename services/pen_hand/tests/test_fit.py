@@ -135,3 +135,18 @@ def test_a_trace_needs_inksights_own_read_close_to_the_word():
     assert not read_matches("", "garden")
     assert not read_matches("the", "garden")
     assert not read_matches("lucy", "lazy")           # 2 of 4 off
+
+
+def test_unload_hands_the_freed_memory_back_to_the_system(monkeypatch, tmp_path):
+    """Found on the board: 11 min after a fit the models were unloaded but the service still held 1.9 GB, because
+    glibc keeps freed heap. Unload must trim it (spec: memory freed after 10 min idle)."""
+    from pen_hand import fit
+    calls = []
+    monkeypatch.setattr(fit, "trim_heap", lambda: calls.append(1) or True)
+    fit.Models(str(tmp_path)).unload()
+    assert calls == [1]
+
+
+def test_trim_heap_works_on_this_libc():
+    from pen_hand import fit
+    assert fit.trim_heap() in (True, False)                     # never raises, even without glibc

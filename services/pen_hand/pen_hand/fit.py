@@ -22,6 +22,16 @@ TRACE_CHUNK = 4                   # words traced per InkSight call, so progress 
 TOO_FEW = "Only {n} words could be traced (3 needed). Write darker and inside the boxes, and take a sharper photo."
 
 
+def trim_heap():
+    """Give freed heap back to the system: glibc keeps it after the models are dropped (seen on the board: 1.9 GB held
+    11 min after a fit). -> True if trimmed, False where there's no glibc."""
+    try:
+        import ctypes
+        return bool(ctypes.CDLL("libc.so.6").malloc_trim(0))
+    except (OSError, AttributeError):
+        return False
+
+
 MAX_READ_ERROR = 0.34                          # spec §2: the threshold pick() uses
 
 
@@ -83,6 +93,7 @@ class Models:
         with self.lock:
             self._pen = self._tracer = None
         gc.collect()
+        trim_heap()
 
     def trace_words(self, items):
         """[(word, crop)] -> [{"strokes": [arrays in crop pixels] or None, "read": InkSight's reading, "score"}]."""
