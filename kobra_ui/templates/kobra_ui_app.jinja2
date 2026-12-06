@@ -981,6 +981,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                 <div class="kp-chips" id="kui-pen-sizes" data-bind="foreach: penSizes"><button type="button" class="kp-chipb" data-bind="attr: { 'data-size': mm }, css: { on: $root.penSize() === mm }, click: $root.penSizePick, text: text"></button></div></div>
               <div class="kp-asect"><h3><i class="fa-solid fa-signature" aria-hidden="true"></i>Caption (optional, handwritten under it)</h3>
                 <input class="kp-pfield" id="kui-pen-caption" type="text" maxlength="200" autocomplete="off" placeholder="Made just for you" data-bind="textInput: penCaption"></div>
+                <p class="kp-pinfo warn" id="kui-pen-capdrop" data-bind="visible: penCapDropped() > 0"><i class="fa-solid fa-triangle-exclamation im-warn" aria-hidden="true"></i><span data-bind="text: penCapDropped() + (penCapDropped() === 1 ? ' character can’t be written by hand and was left out.' : ' characters can’t be written by hand and were left out.')"></span></p>
               <div class="kp-asect"><h3><i class="fa-solid fa-palette" aria-hidden="true"></i>Pen</h3>
                 <div class="kp-chips" data-bind="foreach: penPens()"><button type="button" class="kp-chipb" data-bind="css: { on: $root.penPenObj().id === id }, click: $root.penPenPick"><span class="kp-sw" data-bind="style: { background: color }"></span><span data-bind="text: name + ' ' + tip"></span></button></div></div>
               <p class="kp-pinfo warn"><i class="fa-solid fa-triangle-exclamation im-warn" aria-hidden="true"></i><span>Every drawing is new, so some come out odd. Pick the best of four, or press Draw again.</span></p>
@@ -1062,7 +1063,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                 <h3><i class="fa-solid fa-arrows-rotate im-swap" aria-hidden="true"></i><span data-bind="text: sheet ? 'Next sheet' : 'Swap to ' + next.name"></span></h3>
                 <!-- ko if: sheet -->
                 <ol>
-                  <li class="ok"><span data-bind="text: prev.name + ' drawn · ' + took + ' · pen parked at the front'"></span></li>
+                  <li class="ok"><span data-bind="text: prev.name + (prevSkipped ? ' skipped' : ' drawn · ' + took) + ' · pen parked at the front'"></span></li>
                   <li class="cur"><span data-bind="text: 'Take sheet ' + (n - 1) + ' off, put sheet ' + n + ' on.'"></span><small>At the same corner mark.</small></li>
                   <li><span>Touch off again (paper thickness can change)</span><small>Jog down until the pen just touches the new sheet.</small>
                     <div class="kp-zjog">

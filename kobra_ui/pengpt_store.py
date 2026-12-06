@@ -55,7 +55,7 @@ class PengptStore:
 
     def status(self):
         with self._lock:
-            return dict(self._state)
+            return dict(self._state, sha256=PENGPT_SHA256)
 
     def path(self):
         with self._lock:
@@ -92,6 +92,10 @@ class PengptStore:
                         if total:
                             self._state["total"] = total
                 self._fetch(PENGPT_URL, on_chunk)
+            with self._lock:
+                got, total = self._state["got"], self._state["total"]
+            if total and got < total:   # the connection closed early: urllib ends the read without an error
+                raise ValueError("The download stopped early (%.1f of %.1f MB). Try again." % (got / 1e6, total / 1e6))
             if h.hexdigest() != PENGPT_SHA256:
                 raise ValueError("The download didn't match its checksum. Try again.")
             os.replace(part, self._final())

@@ -60,8 +60,9 @@ window.KobraPenStudio = function (self, h) {
         return "Checking the pen models…";
     });
     self.penModelReady = ko.pureComputed(function () { return self.penModel().state === "ready"; });
+    var pin = "";                                         // the weights' pinned SHA-256: a new pin is a new URL (cached a year)
     function eng() {
-        if (!engine) engine = E.create({ url: new URL(BASEURL + url("/pengpt/pengpt.npz"), location.href).href, workerUrl: staticUrl("js/pen/worker_boot.js") });
+        if (!engine) engine = E.create({ url: new URL(BASEURL + url("/pengpt/pengpt.npz") + (pin ? "?v=" + pin.slice(0, 16) : ""), location.href).href, workerUrl: staticUrl("js/pen/worker_boot.js") });
         return engine;
     }
     function loadModel(mode) {
@@ -83,9 +84,10 @@ window.KobraPenStudio = function (self, h) {
     }
     function modelUp(mode) {                              // the plugin's copy, then this page's
         return jq(OctoPrint.get(url("/pengpt/status"))).then(function (st) {
+            pin = st.sha256 || pin;
             if (self.penStudio() !== mode) return null;
             if (st.state === "downloading") { self.penModel({ state: "getting", got: st.got, total: st.total }); return poll(mode); }
-            if (st.state !== "ready") { self.penModel({ state: st.state === "failed" ? "failed" : "need", error: st.error ? "The download stopped: " + dot(st.error) + " Try again." : "" }); return null; }
+            if (st.state !== "ready") { self.penModel({ state: st.state === "failed" ? "failed" : "need", error: st.error || "" }); return null; }
             return ready(mode);
         }, function (x) { self.penModel({ state: "failed", error: "Couldn't ask the printer about the pen models: " + dot(errText(x, "OctoPrint didn't answer")) }); });
     }
@@ -99,16 +101,21 @@ window.KobraPenStudio = function (self, h) {
             if (self.penStudio() === mode) self.penModel({ state: "failed", error: "The " + (mode === "draw" ? "drawing" : "hand") + " model didn't load: " + dot(errText(x, "the engine stopped")) });
         });
     }
-    var pollTimer = null;
+    var pollTimer = null, misses = 0, POLL_MISSES = 5;
     function poll(mode) {
         clearTimeout(pollTimer);
         pollTimer = setTimeout(function () {
             if (self.penStudio() !== mode) return;
             jq(OctoPrint.get(url("/pengpt/status"))).then(function (st) {
+                misses = 0; pin = st.sha256 || pin;
                 if (st.state === "ready") return ready(mode);
                 if (st.state === "downloading") { self.penModel({ state: "getting", got: st.got, total: st.total }); return poll(mode); }
-                self.penModel({ state: "failed", error: "The download stopped: " + dot(st.error || "no reason given") + " Try again." });
-            }, function () { poll(mode); });
+                self.penModel({ state: "failed", error: st.error || "The download stopped. Try again." });
+            }, function () {
+                if (++misses < POLL_MISSES) return poll(mode);
+                misses = 0;
+                self.penModel({ state: "failed", error: "OctoPrint stopped answering while the models downloaded. Try again." });
+            });
         }, 1000);
     }
     self.penGet = function () {
@@ -393,6 +400,7 @@ window.KobraPenStudio = function (self, h) {
     self.penDense = ko.observable(1);
     self.penSize = ko.observable(120);
     self.penCaption = ko.observable("");
+    self.penCapDropped = ko.pureComputed(function () { return E.cleanText(self.penCaption()).dropped; });
     self.penSizes = [{ mm: 80, text: "small 80 mm" }, { mm: 120, text: "medium 120 mm" }, { mm: 170, text: "big 170 mm" }];
     self.penSizePick = function (s) { self.penSize(s.mm); };
     self.penIdeas = ko.observableArray([]);

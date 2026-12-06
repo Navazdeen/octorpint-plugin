@@ -92,3 +92,25 @@ def test_parse_range():
     assert parse_range("bytes=20-10", 100)[0] == 416
     assert parse_range("items=0-1", 100)[0] == 416
     assert parse_range("bytes=0-1,5-6", 100)[0] == 416
+
+
+def test_a_download_cut_short_says_so_not_checksum(tmp_path, monkeypatch):
+    # http.client returns b"" when the connection closes early, so the fetch ends without an error (review minor)
+    pin(monkeypatch, GOOD)
+    root = str(tmp_path / "pengpt")
+
+    def short(url, on_chunk):
+        on_chunk(GOOD[:5000], len(GOOD))
+    s = PengptStore(root, short)
+    s.start_download()
+    s.join(5)
+    st = s.status()
+    assert st["state"] == "failed" and "stopped early" in st["error"] and "checksum" not in st["error"]
+    assert st["error"].count("Try again") == 1
+    assert os.listdir(root) == []
+
+
+def test_status_names_the_pinned_checksum(tmp_path, monkeypatch):
+    # the browser keeps the weights for a year: their URL carries the pin, so a new pin is a new URL (review minor)
+    pin(monkeypatch, GOOD)
+    assert PengptStore(str(tmp_path / "p"), fake_fetch([])).status()["sha256"] == hashlib.sha256(GOOD).hexdigest()
