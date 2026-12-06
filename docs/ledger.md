@@ -135,7 +135,7 @@ checksum mismatch; the model-status poll never gives up if OctoPrint stops answe
 is cached as immutable under a fixed URL; characters dropped from a caption aren't counted. Ruling: a note is one
 history entry listing its sheets (spec §6 said one per sheet).
 
-## Pen studio phase 2, "My hand" (2026-12-07, branch pen-hand, Kobra UI 3.8.4, pen-hand 0.1.1)
+## Pen studio phase 2, "My hand" (2026-12-07, branch pen-hand, Kobra UI 3.8.5, pen-hand 0.1.1)
 
 | # | What | State |
 |---|------|-------|
@@ -146,10 +146,20 @@ history entry listing its sheets (spec §6 said one per sheet).
 | H6 | Seen in the real-run screenshot: the Add a hand panel was see-through (`--card` is a width in this theme, not a colour) and steps 1-2 were too narrow ("Download to print" cut off). Opaque panel, steps 1-2 stacked beside the fit; a live check pins both (3.8.3; step 2 sits right under step 1 in 3.8.4) | deployed + verified (live_pen) |
 | H7 | Seen in the real run: the Rock 5C rebooted once mid-fit (its journal is volatile, so no log). A monitored rerun passed (16/16 words, 267 s) but the big cores climbed to 85 °C, the passive trip point, at full clock. Reported to the user; the service limits are unchanged | open: the user decides |
 | H8 | Real run on the printer and the Rock 5C (3.8.4): a fresh browser added a hand from a synthetic sheet (16/16 words, 267 s), it wrote the test line and a note, then saved, renamed (real PATCH), deleted. **Plot it** saved a real `pen-drawing` "Handwriting template" at 153 × 190 and opened it on the workbench, with "Edit in the studio" hidden. Test hands and the design were removed afterwards | verified |
-| H4 | Studio: Add a hand (template Plot it / Download, photo upload, word chips while tracing, test line, Save), user hands first (`fa-user-pen`), More hands with rename/delete, writing with the user's style (top-k 5, neat from the fitted temperature), deleted-hand fallback, Plot settings → Hand service (admins) | deployed + verified (node 155, live_pen 46/0, live_art 23/0, live_plot 76/2: see below; a rerun with the browser on UTC to confirm the clock flake was cut short by a power cut, still to do) |
+| H9 | Final review fixes (3.8.5, pen-hand 0.1.2): a failing hands list no longer says a note's hand was deleted (only a list that was read can); closing Add a hand mid-fit keeps the job and reopening resumes it (a new upload would be refused as busy for minutes); the photo picker no longer offers HEIC (the board can't read it; phones convert to JPEG for `image/*`); a box InkSight reads as nothing is rejected (spec: own read within 0.34); the plan doc names no user paths | deployed + verified (pytest 851, service 42 + real fit 242 s 16/16 reads, live_pen 49/0) |
+| H4 | Studio: Add a hand (template Plot it / Download, photo upload, word chips while tracing, test line, Save), user hands first (`fa-user-pen`), More hands with rename/delete, writing with the user's style (top-k 5, neat from the fitted temperature), deleted-hand fallback, Plot settings → Hand service (admins) | deployed + verified (node 155, live_pen 46/0, live_art 23/0, live_plot 78/0 with the browser on UTC; 76/2 between midnight and about 02:30 IST, see below) |
 
 Rulings: the hand-service fields live in the Plot settings drawer of the app template (studio JS owns them), not
 `kobra_plot.js`; the drawer's group list in `live_plot.js` now expects "Hand service". The template design
 (`pengpt.source` "pen-hand template v1") is not editable in a studio. live_plot's "L grid" and "L history thumbnails"
 fail between midnight and about 02:30 (fixtures dated a few hours back read "Yesterday"): a pre-existing clock flake,
-unrelated to this change.
+unrelated to this change (confirmed: 78/0 with `TZ=UTC`).
+
+Deferred from the final review (minor): the template-id marker alone hidden says "This isn't a pen-hand template"; the
+neat slider clamps a fitted temperature above 1 while the test line writes at it; no watchdog for a hung fit job; a
+decompression-bomb photo shows "The fit stopped unexpectedly"; `Jobs.get` copies without the lock, a 401 doesn't drain
+the body, a negative Content-Length; Install during a fit restarts it, and the updater doesn't re-check weights; a 403
+while polling ends as "isn't answering", and non-admins are pointed at Plot settings; no systemd hardening. Ruling: the
+trace order is PLAIN first (mono, raw: gives InkSight's own read), then TEXT (clean, mono) only for boxes that failed,
+instead of the spec's single TEXT round, so the read can be checked. A fit job doesn't survive a page reload (the panel
+resumes it only within the same page).

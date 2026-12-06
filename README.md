@@ -32,7 +32,7 @@ editor, and keeps every OctoPrint dialog working on top of it.
   (Apache-2.0). The models (82 MB) are downloaded once to the printer from PenGPT's release and checked by SHA-256.
   A note is saved as a design of `sheet-NN.svg` files drawn 1:1, one sheet after another, with a "Next sheet" card
   between them; a drawing is one `drawing.svg`. "Edit in the studio" reopens either with its settings.
-- **My hand (pen studio, 3.8.4):** **Add a hand** fits your own handwriting. Plot the template (or download it to
+- **My hand (pen studio, 3.8.5):** **Add a hand** fits your own handwriting. Plot the template (or download it to
   print), write the 16 words in their boxes, and upload a photo. The `pen-hand` service on a home-lab board
   (`services/pen_hand`) traces each word and fits a style in a few minutes; the studio shows each word as it's
   traced and writes a test line in the new hand. Saved hands come first in the hand chips (rename and delete under

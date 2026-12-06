@@ -123,3 +123,15 @@ def test_real_fit_on_synthetic():
     assert res["words_used"] >= 3
     assert len(res["style"]) == models.embed
     assert 0.05 <= res["temperature"] <= 1.5
+
+
+def test_a_trace_needs_inksights_own_read_close_to_the_word():
+    """Spec §2: accepted only when InkSight's own read is close to the known word (normalised Levenshtein <= 0.34).
+    An empty read (a scribble, a blot) proves nothing, so the box is rejected even if the strokes look fine."""
+    from pen_hand.fit import read_matches
+    assert read_matches("garden", "garden")
+    assert read_matches("Garden.", "garden")          # case and punctuation don't count
+    assert read_matches("gorden", "garden")           # 1 of 6 letters off
+    assert not read_matches("", "garden")
+    assert not read_matches("the", "garden")
+    assert not read_matches("lucy", "lazy")           # 2 of 4 off

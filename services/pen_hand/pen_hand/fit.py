@@ -22,6 +22,16 @@ TRACE_CHUNK = 4                   # words traced per InkSight call, so progress 
 TOO_FEW = "Only {n} words could be traced (3 needed). Write darker and inside the boxes, and take a sharper photo."
 
 
+MAX_READ_ERROR = 0.34                          # spec §2: the threshold pick() uses
+
+
+def read_matches(read, word):
+    """InkSight's own read is close to the known word. An empty read proves nothing (vendor judge() lets it pass)."""
+    from tracing import levenshtein, plain
+    want = plain(word)
+    return bool(plain(read or "")) and levenshtein(plain(read), want) / max(1, len(want)) <= MAX_READ_ERROR
+
+
 class Models:
     """The hand model and InkSight, loaded on first use and dropped by unload(). `home` holds pengpt.npz (the studio's
     file) and InkSight's weights, as inksight/weights.npz + inksight/spm.model or inksight-weights.npz + inksight-spm.model."""
@@ -96,8 +106,8 @@ class Models:
         self.used = time.monotonic()
         for i, (word, _) in enumerate(items):
             b = best.get(i) or {}
-            ok = bool(b.get("key", (False,))[0])
             read = min(reads.get(i) or [""], key=lambda r: levenshtein(plain(r), plain(word)))
+            ok = bool(b.get("key", (False,))[0]) and read_matches(read, word)
             out.append({"strokes": [np.asarray(s, float) / preps[i]["scale"] for s in b["strokes"]] if ok else None,
                         "read": read, "score": float(b["key"][1]) if ok else 0.0})
         return out

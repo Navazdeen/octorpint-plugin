@@ -872,7 +872,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
         <!-- the pen studio (?kui=plot&studio=write|draw[&design=<id>]): kobra_pen_studio.js, spec 2026-12-06-pen-studio -->
         <div class="kp-lib kp-studio" id="kui-pen-studio" data-bind="visible: !!penStudio()">
           <input type="file" id="kui-pen-pdf" hidden accept=".pdf,application/pdf" data-bind="event: { change: penPdfChosen }">
-          <input type="file" id="kui-pen-handphoto" hidden accept="image/*,.heic,.heif" data-bind="event: { change: penHandPhoto }">
+          <input type="file" id="kui-pen-handphoto" hidden accept="image/*" data-bind="event: { change: penHandPhoto }">
           <!-- ko if: penStudio() === 'write' -->
           <section class="kp-boardcard" aria-labelledby="kui-pen-sheettitle">
             <div class="kp-bhead">

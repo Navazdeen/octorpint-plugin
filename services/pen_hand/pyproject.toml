@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pen-hand"
-version = "0.1.1"
+version = "0.1.2"
 description = "Fits a PenGPT handwriting style from a photo of a filled-in template sheet; runs locally (Kobra UI pen studio, phase 2)"
 requires-python = ">=3.11"
 license-files = ["LICENSES.md", "pen_hand/vendor/LICENSE"]

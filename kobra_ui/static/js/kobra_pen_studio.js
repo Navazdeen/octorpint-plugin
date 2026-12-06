@@ -147,7 +147,7 @@ window.KobraPenStudio = function (self, h) {
         var g = (rev && rev.pengpt) || {};
         if (mode === "write") {
             if (typeof g.text === "string") self.penText(g.text);
-            if (g.hand && userId(g.hand) && !userHand(userId(g.hand))) {
+            if (g.hand && userId(g.hand) && handsListed && !userHand(userId(g.hand))) {
                 self.penHand("sam");
                 self.penHandGone("The hand '" + (g.handName || "your hand") + "' was deleted; this note now uses 'sam'");
             } else if (g.hand) { self.penHand(g.hand); extraHand(g.hand); }
@@ -554,8 +554,10 @@ window.KobraPenStudio = function (self, h) {
     var styles = {};                                      // id -> Promise<{style: Float32Array, temperature}>, loaded once
     function userId(h) { var m = /^user:(.+)$/.exec(h || ""); return m ? m[1] : null; }
     function userHand(id) { return id ? self.penUserHands().filter(function (x) { return x.id === id; })[0] || null : null; }
+    var handsListed = false;                              // the last read of the list worked: only then is a missing hand "deleted"
     function loadUserHands() {
-        return jq(OctoPrint.get(url("/pen/hands"))).then(function (r) { self.penUserHands((r && r.hands) || []); }, function () {});
+        return jq(OctoPrint.get(url("/pen/hands"))).then(function (r) { self.penUserHands((r && r.hands) || []); handsListed = true; },
+            function () { handsListed = false; });
     }
     function styleOf(id) {
         if (!styles[id]) styles[id] = jq(OctoPrint.get(url("/pen/hands/" + encodeURIComponent(id)))).then(function (h) {
@@ -590,7 +592,16 @@ window.KobraPenStudio = function (self, h) {
             self.penSvc(st && st.up ? { state: "up" } : { state: "down", reason: (st && st.reason) || OFFLINE });
         }, function () { self.penSvc({ state: "down", reason: OFFLINE }); });
     }
-    self.penAddHand = function () { stopFit(); self.penFit({ state: "idle" }); self.penTest(null); self.penHandName("My hand"); self.penAdd(true); checkSvc(); };
+    // Closing the panel (or leaving the studio) only stops watching: a fit runs on for minutes on the board, and a new
+    // upload meanwhile would be refused as busy. Opening the panel again picks the same job back up.
+    self.penAddHand = function () {
+        var f = self.penFit();
+        stopFit(); self.penAdd(true); checkSvc();
+        if ((f.state === "running" || f.state === "uploading") && f.job) { fitMisses = 0; pollFit(fitRun, f.job); return; }
+        if (f.state === "done" && f.result) { if (!self.penTest()) writeTest(fitRun, f.result); return; }
+        if (f.state === "uploading") return;                  // its answer still arrives and records the job
+        self.penFit({ state: "idle" }); self.penTest(null); self.penHandName("My hand");
+    };
     self.penAddClose = function () { stopFit(); self.penAdd(false); };
     self.penFitAgain = function () { stopFit(); self.penFit({ state: "idle" }); self.penTest(null); checkSvc(); };
     self.penHandPhotoPick = function () { var i = document.getElementById("kui-pen-handphoto"); if (i) { i.value = ""; i.click(); } };
@@ -603,10 +614,10 @@ window.KobraPenStudio = function (self, h) {
         self.penTest(null);
         self.penFit({ state: "uploading" });
         jq(OctoPrint.ajax("POST", url("/pen/hands/fit"), { data: fd, processData: false, contentType: false })).then(function (r) {
-            if (run !== fitRun) return;
+            self.penFit({ state: "running", job: r.job, step: "queued", words: [] });   // kept even if the panel was closed
+            if (!self.penAdd()) return;                                  // closed: opening it again resumes this job
             fitMisses = 0;
-            self.penFit({ state: "running", job: r.job, step: "queued", words: [] });
-            pollFit(run, r.job);
+            pollFit(fitRun, r.job);                                      // the panel's current run (it may have been reopened)
         }, function (x) {
             if (run !== fitRun) return;
             var off = !x || !x.status || x.status === 503;           // no answer, or the service didn't answer the plugin
@@ -673,6 +684,7 @@ window.KobraPenStudio = function (self, h) {
         jq(OctoPrint.postJson(url("/pen/hands"), { job: f.job, name: name })).then(function (h) {
             styles[h.id] = Promise.resolve({ style: Float32Array.from(f.result.style), temperature: Number(f.result.temperature) });
             return loadUserHands().then(function () {
+                self.penFit({ state: "idle" }); self.penTest(null);
                 self.penAddClose();
                 self.penHandPick({ key: "user:" + h.id });
                 self.toast("Saved your hand", "good", "“" + h.name + "” is first in the hand chips.");

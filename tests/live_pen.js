@@ -52,7 +52,7 @@ function multipart(req) {
 }
 const DESIGNS = { "water-e5f6": NOTE }, FILES = {};
 // the user's own hands (spec 2026-12-06-pen-hand §4, §5): /pen/hands/* faked here; a fit job takes three polls
-const HANDS = {}, HAND_CALLS = []; let HANDS_UP = true, JOB_POLLS = 0;
+const HANDS = {}, HAND_CALLS = []; let HANDS_UP = true, JOB_POLLS = 0, LIST_FAILS = false;
 const STYLE = Array.from({ length: 208 }, (_, i) => Math.round(Math.sin(i) * 1000) / 1000);
 const TWORDS = "the quick brown foxes jumping over lazy dogs station window mother and should every little garden".split(" ");
 const OFFLINE = "The hand service on the Rock 5C isn't answering";
@@ -65,6 +65,7 @@ async function fakeHands(route, req, m, path, json) {
     const words = TWORDS.map((w, i) => ({ word: w, state: i >= k ? "pending" : w === "lazy" ? "rejected" : w === "and" ? "empty" : "ok", read: i < k && w !== "and" ? (w === "lazy" ? "lucy" : w) : "" }));
     return json(k < 16 ? { state: "running", step: "tracing", words } : { state: "done", step: "done", words, result: { style: STYLE, temperature: 0.6, words_used: 8, template: 1 } });
   }
+  if (m === "GET" && hp === "/pen/hands" && LIST_FAILS) return json({ error: "boom" }, 500);
   if (m === "GET" && hp === "/pen/hands") return json({ hands: Object.values(HANDS).map(h => ({ id: h.id, name: h.name, made: h.made, words_used: 8 })) });
   if (m === "POST" && hp === "/pen/hands") {
     const b = JSON.parse(req.postData() || "{}"), id = "my-hand-1a2b"; HAND_CALLS.push({ m, hp, body: b });
@@ -349,7 +350,7 @@ const summary = (d) => ({ id: d.id, name: d.name, original: d.original, size_mm:
   await p.evaluate(() => document.getElementById("kui-pen-addhand").click()); await p.waitForTimeout(600);
   const A1 = await p.evaluate(() => { const panel = document.getElementById("kui-pen-handpanel"), vis = (id) => { const e = document.getElementById(id); return !!(e && e.offsetParent); };
     return { open: vis("kui-pen-handpanel"), plot: vis("kui-pen-tplplot"), dl: vis("kui-pen-tpldl"), photo: vis("kui-pen-handphoto-btn"), cam: !!document.querySelector("#kui-pen-handphoto-btn .fa-camera"),
-      name: (document.getElementById("kui-pen-handname") || {}).value, steps: panel ? [...panel.querySelectorAll(".kp-hstep h4")].map(h => h.innerText.replace(/\s+/g, " ").trim()) : [] }; });
+      name: (document.getElementById("kui-pen-handname") || {}).value, accept: document.getElementById("kui-pen-handphoto").getAttribute("accept"), steps: panel ? [...panel.querySelectorAll(".kp-hstep h4")].map(h => h.innerText.replace(/\s+/g, " ").trim()) : [] }; });
   const LAY = await p.evaluate(() => { const r = (id) => document.getElementById(id).getBoundingClientRect(), panel = document.getElementById("kui-pen-handpanel");
     const card = document.getElementById("kui-pen-tpldl").closest(".kp-hstep").getBoundingClientRect(), dl = r("kui-pen-tpldl"), plot = r("kui-pen-tplplot");
     const steps = [...panel.querySelectorAll(".kp-hstep")].map(e => e.getBoundingClientRect());
@@ -359,7 +360,7 @@ const summary = (d) => ({ id: d.id, name: d.name, original: d.original, size_mm:
   ok("H the Add a hand panel is opaque over the sheet, and its steps don't overlap or cut off their buttons",
     /^rgb\(/.test(LAY.bg) && LAY.inCard && !LAY.overlaps, LAY);
   ok("H Add a hand opens three steps: Get the template (Plot it, Download to print), Upload (fa-camera, name 'My hand'), Fitting",
-    A1.open && A1.plot && A1.dl && A1.photo && A1.cam && A1.name === "My hand" && /Get the template/.test(A1.steps[0]) && /Upload/.test(A1.steps[1]) && /Fitting/.test(A1.steps[2]), A1);
+    A1.open && A1.plot && A1.dl && A1.photo && A1.cam && A1.name === "My hand" && !/heic|heif/i.test(A1.accept) && /Get the template/.test(A1.steps[0]) && /Upload/.test(A1.steps[1]) && /Fitting/.test(A1.steps[2]), A1);
   await p.setInputFiles("#kui-pen-handphoto", { name: "sheet.jpg", mimeType: "image/jpeg", buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9]) });
   await p.waitForFunction(VM_ => eval(VM_).penFit().state === "done", VM, { timeout: 30000 }).catch(() => {});
   await p.waitForFunction(() => { const e = document.querySelector("#kui-pen-handtest path"); return e && (e.getAttribute("d") || "").length > 10; }, null, { timeout: 15000 }).catch(() => {});
@@ -389,6 +390,29 @@ const summary = (d) => ({ id: d.id, name: d.name, original: d.original, size_mm:
   const UH = UPLOADS[nUp] || { meta: {} };
   ok("H the note saves hand 'user:my-hand-1a2b' and its name in meta.pengpt", !!UH.meta.pengpt && UH.meta.pengpt.hand === "user:my-hand-1a2b" && UH.meta.pengpt.handName === "My hand", UH.meta.pengpt);
   const NOTE_ID = (Object.values(DESIGNS).filter(d => d.revisions.some(r => r.pengpt && r.pengpt.hand === "user:my-hand-1a2b"))[0] || {}).id;
+
+  /* the hands list failing (OctoPrint restarting, a 500) is not the hand being deleted */
+  LIST_FAILS = true;
+  await p.evaluate(VM_ => eval(VM_).penUserHands([]), VM);        // as on a fresh page: no list read yet
+  await p.evaluate(([VM_, id]) => eval(VM_).penOpen("write", id), [VM, NOTE_ID]); await p.waitForTimeout(2000);
+  const LF = await p.evaluate(VM_ => { const v = eval(VM_), e = document.getElementById("kui-pen-handgone"); return { hand: v.penHand(), gone: !!(e && e.offsetParent) }; }, VM);
+  LIST_FAILS = false;
+  ok("H a failing hands list doesn't claim the hand was deleted: the note keeps its hand", !!NOTE_ID && LF.hand === "user:my-hand-1a2b" && !LF.gone, LF);
+  await p.evaluate(VM_ => { const v = eval(VM_); v.penText(""); v.penStudio(null); }, VM);
+
+  /* closing the panel mid-fit and opening it again picks the same job back up: no second upload, no "busy" */
+  await p.evaluate(VM_ => eval(VM_).penOpen("write"), VM); await p.waitForTimeout(1000);
+  await p.evaluate(() => document.getElementById("kui-pen-addhand").click()); await p.waitForTimeout(600);
+  const nFit = HAND_CALLS.filter(c => c.hp === "/pen/hands/fit").length;
+  await p.setInputFiles("#kui-pen-handphoto", { name: "sheet.jpg", mimeType: "image/jpeg", buffer: Buffer.from([0xff, 0xd8, 0xff, 0xd9]) });
+  await p.waitForFunction(VM_ => eval(VM_).penFit().state === "running", VM, { timeout: 10000 }).catch(() => {});
+  await p.evaluate(() => document.getElementById("kui-pen-handclose").click()); await p.waitForTimeout(300);
+  await p.evaluate(() => document.getElementById("kui-pen-addhand").click());
+  await p.waitForFunction(VM_ => eval(VM_).penFit().state === "done", VM, { timeout: 20000 }).catch(() => {});
+  const RSM = await p.evaluate(VM_ => { const f = eval(VM_).penFit(); return { state: f.state, job: f.job }; }, VM);
+  ok("H closing Add a hand mid-fit and reopening it resumes the same job (one upload)", RSM.state === "done" && RSM.job === "abc123" && HAND_CALLS.filter(c => c.hp === "/pen/hands/fit").length === nFit + 1, { RSM, uploads: HAND_CALLS.filter(c => c.hp === "/pen/hands/fit").length - nFit });
+  await p.evaluate(() => document.getElementById("kui-pen-handclose").click()); await p.waitForTimeout(300);
+  await p.evaluate(VM_ => eval(VM_).penStudio(null), VM);
 
   /* the service offline: the message in place of the upload step; the saved hand still writes */
   HANDS_UP = false;
