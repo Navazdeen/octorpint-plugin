@@ -124,7 +124,10 @@ headless Chromium: hand model 5.8 MB wrote "hello there" on a sheet (14 s); draw
 "a cat" (52 s) — shots/pen-real-write.png, pen-real-draw.png. Found and fixed during shipping: the studio sent OctoPrint-client
 requests to `//plugin/...` (host "plugin"); the faked live check now asserts the host.
 
-Deferred from the final review (minor): the download error says "Try again." twice; a cut-off download is reported as a
+| P14 | From the user: "This sheet is bigger than the plate (156 × 200 mm)" on a note made at the default size. The studio assumed a 186 × 200 plate; with the pen offset (57.5 mm) the pen reaches 156 mm. The default sheet is now the largest that fits the plate the pen reaches (here 156 × 190); custom sizes are capped there; an older note reopened with "Edit in the studio" is resized to fit | deployed + verified (live_pen, real settings) |
+| P15 | The seven review minors below | deployed + verified (pytest, live_pen) |
+
+Fixed later (P15), deferred from the final review (minor): the download error says "Try again." twice; a cut-off download is reported as a
 checksum mismatch; the model-status poll never gives up if OctoPrint stops answering; the Printer screen shows a raw
 `…-sN.gcode` name for a sheet in another tab; after Skip the swap card says the skipped sheet was drawn; `pengpt.npz`
 is cached as immutable under a fixed URL; characters dropped from a caption aren't counted. Ruling: a note is one

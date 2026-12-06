@@ -25,6 +25,7 @@ const sketch = (k) => { const s = 0.2 + 0.1 * k; return new Float32Array([-s, -s
 self.onmessage = async ({ data: m }) => {
   if ("pause" in m || !m.model) return;
   if (m.text === undefined) {
+    tell.postMessage({ load: m.file });
     postMessage({ progress: m.model, got: 2900000, total: 5800000 }); postMessage({ progress: m.model, got: 5800000, total: 5800000 });
     return postMessage({ id: m.id, ready: true, writers: ["sam", "print 0214", "cursive 0871", "ada", "kim"], fast: true });
   }
@@ -34,7 +35,8 @@ self.onmessage = async ({ data: m }) => {
   postMessage({ id: m.id, done: true, ms: 5 });
 };`;
 const UPLOADS = [];
-let WEIGHTS = "none";
+let WEIGHTS = "none", STATUS_MODE = null;   // STATUS_MODE: "dead" (no answer) or "failed" (the printer's download failed)
+const PIN = "d678fc79c86344f17cfa1419e3ec76ee151dfd7f153026188ec445d101bfd288";
 // a multipart body -> {fields, files: {name: text}}
 function multipart(req) {
   const ct = req.headers()["content-type"] || "", bnd = (/boundary=(.+)$/.exec(ct) || [])[1], buf = req.postDataBuffer();
@@ -64,7 +66,9 @@ const summary = (d) => ({ id: d.id, name: d.name, original: d.original, size_mm:
     const json = (o, s) => route.fulfill({ status: s || 200, contentType: "application/json", body: JSON.stringify(o) });
     let g;
     if (m === "GET" && /\/static\/js\/pen\/worker_boot\.js/.test(path)) return route.fulfill({ status: 200, contentType: "text/javascript", body: FAKE_WORKER });
-    if (m === "GET" && /^\/pengpt\/status/.test(path)) return json({ state: WEIGHTS, got: WEIGHTS === "ready" ? 81528834 : 0, total: 81528834, error: null });
+    if (m === "GET" && /^\/pengpt\/status/.test(path) && STATUS_MODE === "dead") return route.fulfill({ status: 503, body: "" });
+    if (m === "GET" && /^\/pengpt\/status/.test(path) && STATUS_MODE === "failed") return json({ state: "failed", got: 0, total: 81528834, sha256: PIN, error: "The download stopped (timed out). Try again." });
+    if (m === "GET" && /^\/pengpt\/status/.test(path)) return json({ state: WEIGHTS, got: WEIGHTS === "ready" ? 81528834 : 0, total: 81528834, sha256: PIN, error: null });
     if (m === "POST" && /^\/pengpt\/download/.test(path)) { POSTS.push({ path, body: "" }); WEIGHTS = "ready"; return json({ state: "downloading", got: 0, total: 81528834, error: null }); }
     if (m === "POST" && /^\/plot\/upload/.test(path)) {
       const mp = multipart(req), meta = JSON.parse(mp.fields.meta || "{}"), id = "pen-" + (UPLOADS.length + 1);
@@ -156,6 +160,7 @@ const summary = (d) => ({ id: d.id, name: d.name, original: d.original, size_mm:
   const C1b = await card();
   const planBack = await p.waitForFunction(VM_ => { const v = eval(VM_), pl = v.plotPlan(); return pl && pl.art && v.plotSheetCount() === 3; }, VM, { timeout: 30000 }).then(() => true, () => false);
   ok("S1 after the reload the note's sheets load again", planBack);
+  const REC1 = await p.evaluate(() => { const k = Object.keys(localStorage).find(x => /plot\.run$/.test(x)); return k ? [k, localStorage.getItem(k)] : null; });
   ok("S1 a reload returns to the Next sheet card for sheet 2", !!C1b && C1b.h === "Next sheet" && C1b.steps[1] === "Take sheet 1 off, put sheet 2 on.", C1b);
 
   /* ---- sheet 2 ---- */
@@ -185,6 +190,25 @@ const summary = (d) => ({ id: d.id, name: d.name, original: d.original, size_mm:
   const counter = POSTS.filter(x => /\/settings$/.test(x.path) && /penDrawn|pen_mm|drawnMm/.test(x.body));
   ok("S3 the PCB pen counter is untouched", counter.length === 0, counter.map(x => x.body.slice(0, 100)));
 
+  /* ---- review minors: a sheet started from another tab; the card after skipping a middle sheet ---- */
+  if (REC1) await p.evaluate(k => localStorage.removeItem(k), REC1[0]);
+  await open();
+  await ak({ print_stats: { state: "printing", filename: "plot/water-e5f6-r1-s3.gcode", total_duration: 5 }, virtual_sdcard: { progress: 0.3, file_path: "/x/plot/water-e5f6-r1-s3.gcode", is_active: true } });
+  await p.waitForTimeout(500);
+  const RN = await p.evaluate(VM_ => eval(VM_).plotRunName(), VM);
+  ok("R a sheet plotted from another tab is named by its note ('Water cycle'), not its file", RN === "Water cycle", RN);
+  await ak({ print_stats: { state: "standby", filename: "" }, virtual_sdcard: { progress: 0, is_active: false } });
+  if (REC1) {
+    const rec = JSON.parse(REC1[1]); rec.art.skipped = [1]; rec.art.k = 1;
+    await p.evaluate(([k, v]) => localStorage.setItem(k, v), [REC1[0], JSON.stringify(rec)]);
+    await open();
+    await p.waitForSelector("#kui-plot-swap", { state: "visible", timeout: 30000 }).catch(() => {});
+    const CS = await card();
+    ok("S4 after skipping sheet 2 the card says sheet 2 was skipped (no time), then take sheet 2 off, put sheet 3 on",
+      !!CS && CS.steps[0] === "Sheet 2 skipped · pen parked at the front" && CS.steps[1] === "Take sheet 2 off, put sheet 3 on.", CS);
+    await p.evaluate(k => localStorage.removeItem(k), REC1[0]);
+  } else ok("S4 the swap record was found in localStorage", false);
+
   /* ================= the pen studio (spec 2026-12-06 §2-5) ================= */
   await p.evaluate(VM_ => { const v = eval(VM_); window._W = []; new BroadcastChannel("kp-pen-test").onmessage = (e) => window._W.push(e.data); v.plotToLibrary(); }, VM);
   await p.waitForTimeout(800);
@@ -199,10 +223,33 @@ const summary = (d) => ({ id: d.id, name: d.name, original: d.original, size_mm:
   await p.evaluate(() => document.querySelector("#kui-pen-write").click()); await p.waitForTimeout(600);
   const M0 = await p.evaluate(() => { const b = document.getElementById("kui-pen-get"); return { url: location.search, get: b && b.offsetParent ? b.innerText.trim() : null }; });
   ok("W the Write studio opens (?kui=plot&studio=write) and offers the models once", /studio=write/.test(M0.url) && /Get the pen models, 82 MB, once/.test(M0.get || ""), M0);
+  // the user's printer: the pen sits 57.5 mm right of the nozzle, so it reaches a narrower plate than the bed;
+  // the default sheet must fit what the pen reaches, not a fixed 180 x 190
+  const PL = await p.evaluate(VM_ => { const v = eval(VM_), s0 = v.plotSettings();
+    v.plotSettings(Object.assign({}, s0, { settings: Object.assign({}, s0.settings, { penOffset: [57.5, -6] }) }));
+    const plate = v.plotPlateFor(v.plotSettings().settings), chip = document.getElementById("kui-pen-sheetstd");
+    const r = { plate, sheet: v.penSheetText(), chip: chip ? chip.innerText.trim() : null };
+    v.plotSettings(s0); return r; }, VM);
+  const plW = PL.plate[0], m = /^(\d+) × (\d+) mm$/.exec(PL.sheet) || [];
+  ok("W with a pen offset of 57.5 mm the default sheet fits the plate the pen reaches (" + plW + " mm wide)",
+    plW < 180 && Number(m[1]) === Math.min(180, plW) && Number(m[2]) <= PL.plate[1] && new RegExp("^" + m[1] + " × " + m[2] + " \\(largest the pen reaches\\)$").test(PL.chip || ""), PL);
+  STATUS_MODE = "dead";
+  await p.evaluate(() => document.getElementById("kui-pen-get").click());
+  await p.waitForFunction(() => /stopped answering/.test((document.getElementById("kui-pen-model") || {}).innerText || ""), null, { timeout: 15000 }).catch(() => {});
+  const DEAD = await p.evaluate(() => ({ text: (document.getElementById("kui-pen-model") || {}).innerText || "", get: (document.getElementById("kui-pen-get") || {}).innerText || "" }));
+  ok("W the model status gives up when OctoPrint stops answering, and offers Try again", /stopped answering/.test(DEAD.text) && /Try again/.test(DEAD.get), DEAD);
+  STATUS_MODE = "failed"; WEIGHTS = "none";
+  await p.evaluate(() => document.getElementById("kui-pen-get").click());
+  await p.waitForFunction(() => /timed out/.test((document.getElementById("kui-pen-model") || {}).innerText || ""), null, { timeout: 15000 }).catch(() => {});
+  const FAILT = await p.evaluate(() => (document.getElementById("kui-pen-model") || {}).innerText || "");
+  ok("W a failed download says 'Try again.' once", /timed out/.test(FAILT) && (FAILT.match(/Try again/g) || []).length === 1, FAILT);
+  STATUS_MODE = null;
   await p.evaluate(() => document.getElementById("kui-pen-get").click());
   await p.waitForFunction(() => /hand model 5\.8 MB · cached/.test((document.getElementById("kui-pen-model") || {}).innerText || ""), null, { timeout: 15000 }).catch(() => {});
   const M1 = await p.evaluate(() => (document.getElementById("kui-pen-model") || {}).innerText || "");
   ok("W after the download the hand model is ready: 'hand model 5.8 MB · cached'", /hand model 5\.8 MB · cached/.test(M1), M1);
+  const LOADS = await p.evaluate(() => window._W.filter(x => x.load).map(x => x.load));
+  ok("W the weights URL carries the pinned checksum (a new pin is a new URL)", LOADS.length > 0 && LOADS.every(u => /\/pengpt\/pengpt\.npz\?v=d678fc79c863/.test(u)), LOADS);
   await p.setInputFiles("#kui-pen-pdf", __dirname + "/../../octorpint-plugin-pen/tests/pen/fixtures/notes.pdf");
   await p.waitForFunction(VM_ => { const v = eval(VM_); return v.penSheets().length && !v.penBusy(); }, VM, { timeout: 30000 }).catch(() => {});
   const WR = await p.evaluate(VM_ => { const v = eval(VM_); return { sheets: v.penSheets().length, src: (document.getElementById("kui-pen-src") || {}).innerText || "", hand: v.penHand(), writes: window._W.filter(x => x.write).length }; }, VM);
@@ -245,6 +292,9 @@ const summary = (d) => ({ id: d.id, name: d.name, original: d.original, size_mm:
   await p.evaluate(() => document.querySelectorAll("#kui-pen-results .kp-pres")[1].click()); await p.waitForTimeout(300);
   const PK = await p.evaluate(() => { const r = document.querySelectorAll("#kui-pen-results .kp-pres")[1]; return { picked: r.classList.contains("pick"), pop: !!r.querySelector(".fa-check.im-pop, svg.fa-check.im-pop") }; });
   ok("D clicking the second result picks it (fa-check im-pop)", PK.picked && PK.pop, PK);
+  await p.fill("#kui-pen-caption", "For you \u{1F389}"); await p.waitForTimeout(200);
+  const CD = await p.evaluate(() => { const e = document.getElementById("kui-pen-capdrop"); return e && e.offsetParent ? e.innerText.trim() : null; });
+  ok("D a caption character the hand can't write is counted", /^1 character can.t be written by hand and was left out\.$/.test(CD || ""), CD);
   await p.fill("#kui-pen-caption", "For you");
   await p.evaluate(() => document.querySelector('#kui-pen-sizes button[data-size="170"]').click());
   await p.screenshot({ path: "/home/navaz/kobra-printer/shots/pen-draw.png" });

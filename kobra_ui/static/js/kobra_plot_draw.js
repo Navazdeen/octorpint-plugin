@@ -281,7 +281,7 @@ window.KobraPlotDraw = function (self, h) {
         var r = swapRun(); if (!r) return null;
         var a = r.art, prev = a.pens[a.k], next = a.pens[a.k + 1];
         if (!next) return null;
-        return { sheet: a.unit === "sheet", prev: prev, next: next, n: a.k + 2, of: a.pens.length, done: a.done.length,
+        return { sheet: a.unit === "sheet", prev: prev, prevSkipped: a.skipped.indexOf(a.k) >= 0, next: next, n: a.k + 2, of: a.pens.length, done: a.done.length,
                  took: durText((a.times || [])[a.times ? a.times.length - 1 : 0] || 0),
                  seq: a.pens.map(function (p, i) { return { name: p.name, color: p.color, m: f1(p.mm / 1000) + " m",
                      st: a.skipped.indexOf(i) >= 0 ? "skipped" : a.done.indexOf(i) >= 0 ? "done" : i === a.k + 1 ? "now" : "" }; }) };
@@ -432,7 +432,7 @@ window.KobraPlotDraw = function (self, h) {
     };
 
     /* ====================== the Printer screen while a plot runs (spec §5.3) ====================== */
-    function runningId() { var m = /^plot\/(.+)-r(\d+)-(top|bottom|p\d+)\.gcode$/.exec(psFile()); return m ? { id: m[1], rev: Number(m[2]), layer: m[3] } : null; }
+    function runningId() { var m = /^plot\/(.+)-r(\d+)-(top|bottom|p\d+|s\d+)\.gcode$/.exec(psFile()); return m ? { id: m[1], rev: Number(m[2]), layer: m[3] } : null; }
     self.plotRunName = ko.pureComputed(function () {
         var r = run(), f = psFile();
         if (r && r.file === f) return r.name;
