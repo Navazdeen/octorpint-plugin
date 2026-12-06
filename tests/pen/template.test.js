@@ -56,21 +56,58 @@ test("marker bits match DICT_4X4_50 ids 0, 1, 2, 3 and 11", () => {
     [0, 1, 2, 3, 11].forEach((id) => assert.deepEqual(T.markerCells(id), ARUCO[String(id)], "marker " + id));
 });
 
-test("every black marker cell is hatched solid (lines at most 0.4 mm apart)", () => {
-    const m = V1.markers.corners[0], cell = V1.markerMm / 6;
-    const strokes = T.strokes(V1);
-    const ys = new Set([m.y, m.y + cell]);              // the run's outline draws the cell's top and bottom edges
-    strokes.forEach((s) => {
-        if (s.length === 2 && s[0][1] === s[1][1] && s[0][1] > m.y && s[0][1] < m.y + cell
-            && Math.min(s[0][0], s[1][0]) <= m.x + 0.01 && Math.max(s[0][0], s[1][0]) >= m.x + V1.markerMm - 0.01) ys.add(s[0][1]);
+// Marker ink, with a 0.4 mm pen (half width 0.2 mm), must cover the black cells solidly and stay out of the white ones:
+// a pen line on a cell edge would grow the marker and shrink its white cells, and the detector then misreads it.
+const PEN = 0.4, HALF = PEN / 2;
+function markerLines(m) {
+    const s = V1.markerMm;
+    return T.strokes(V1).filter((l) => l.every((p) => p[0] >= m.x - 1 && p[0] <= m.x + s + 1 && p[1] >= m.y - 1 && p[1] <= m.y + s + 1));
+}
+
+test("every black marker cell is covered solidly by the 0.4 mm pen", () => {
+    [V1.markers.corners[0], V1.markers.template].forEach((m) => {
+        const cells = T.markerCells(m.id), cell = V1.markerMm / 6, lines = markerLines(m);
+        cells.forEach((row, r) => row.forEach((black, c) => {
+            if (!black) return;
+            for (let fy = 0.05; fy < 1; fy += 0.1) for (let fx = 0.05; fx < 1; fx += 0.1) {   // sample points in the cell
+                const x = m.x + (c + fx) * cell, y = m.y + (r + fy) * cell;
+                const inked = lines.some((l) => l.length === 2 && Math.abs(l[0][1] - y) <= HALF + 1e-9
+                    && x >= Math.min(l[0][0], l[1][0]) - HALF - 1e-9 && x <= Math.max(l[0][0], l[1][0]) + HALF + 1e-9);
+                assert.ok(inked, "marker " + m.id + " cell " + r + "," + c + " has a gap at " + x.toFixed(2) + "," + y.toFixed(2));
+            }
+        }));
     });
-    const sorted = [...ys].sort((a, b) => a - b);
-    assert.ok(sorted.length >= Math.ceil(cell / 0.4) + 1, "lines across the top border row: " + sorted.length);
-    for (let i = 1; i < sorted.length; i++) assert.ok(sorted[i] - sorted[i - 1] <= 0.4 + 1e-9);
+});
+
+test("marker ink stays out of the white cells and inside the marker", () => {
+    [V1.markers.corners[0], V1.markers.corners[2], V1.markers.template].forEach((m) => {
+        const cells = T.markerCells(m.id), cell = V1.markerMm / 6;
+        markerLines(m).forEach((l) => {
+            const [a, b] = l, n = 40;
+            for (let i = 0; i <= n; i++) {
+                const x = a[0] + (b[0] - a[0]) * i / n, y = a[1] + (b[1] - a[1]) * i / n;
+                for (const [dx, dy] of [[-HALF, 0], [HALF, 0], [0, -HALF], [0, HALF]]) {   // the pen's reach around the point
+                    const px = x + dx * 0.999, py = y + dy * 0.999;
+                    const c = Math.floor((px - m.x) / cell), r = Math.floor((py - m.y) / cell);
+                    assert.ok(r >= 0 && r < 6 && c >= 0 && c < 6, "marker " + m.id + " ink outside the marker");
+                    assert.equal(cells[r][c], 1, "marker " + m.id + " ink in white cell " + r + "," + c);
+                }
+            }
+        });
+    });
 });
 
 test("writes services/pen_hand/tests/data/template_v1.svg and it is unchanged", () => {
     const svg = T.sheet(V1);
     if (process.env.UPDATE) { fs.mkdirSync(path.dirname(SVG_PATH), { recursive: true }); fs.writeFileSync(SVG_PATH, svg); }
     assert.equal(fs.readFileSync(SVG_PATH, "utf8"), svg);
+});
+
+test("every marker keeps 3 mm of clear paper around it (ArUco needs a quiet zone)", () => {
+    const ms = V1.markers.corners.concat([V1.markers.template]);
+    const others = V1.boxes.map((b) => [b.x, b.y - V1.labelMm, b.w, b.h + V1.labelMm]);
+    ms.forEach((m) => {
+        const zone = [m.x - 3, m.y - 3, V1.markerMm + 6, V1.markerMm + 6];
+        others.forEach((r) => assert.ok(!overlap(zone, r), "marker " + m.id + " crowded"));
+    });
 });

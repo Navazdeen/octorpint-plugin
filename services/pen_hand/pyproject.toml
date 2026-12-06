@@ -21,4 +21,5 @@ include = ["pen_hand*"]
 pen_hand = ["*.json", "vendor/LICENSE"]
 
 [tool.pytest.ini_options]
+pythonpath = ["tests"]
 markers = ["slow: needs the real model weights (PEN_HAND_MODELS)"]

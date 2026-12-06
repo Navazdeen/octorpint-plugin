@@ -3,7 +3,7 @@
  * V1: the template's words and geometry (mm, from the top-left). The single source of truth is
  *   services/pen_hand/pen_hand/template_v1.json, which the Rock 5C service reads; tests/pen/template.test.js keeps this copy equal.
  * strokes(t) -> [[[x, y], ...], ...]   every line of the sheet in mm: the four corner markers and the template-id marker
- *   (ArUco DICT_4X4_50, black cells hatched at 0.4 mm so a 0.4 mm pen fills them), 3 mm corner ticks per box (no ruled lines
+ *   (ArUco DICT_4X4_50: black cells filled with pen lines at most 0.3 mm apart, kept half a 0.4 mm pen inside every white neighbour), 3 mm corner ticks per box (no ruled lines
  *   in the crops), each prompt word in single-stroke capitals above its box, and the instructions at the foot.
  * sheet(t) -> SVG text at t.sheetMm, in black (KobraPenSvg.sheetSvg, so the plotter reads it as "lines").
  * markerCells(id) -> 6 × 6 cells, 1 = black (border included), for ids 0, 1, 2, 3 and 11.
@@ -16,7 +16,7 @@
     else root.KobraPenTemplate = api;
 })(typeof globalThis !== "undefined" ? globalThis : this, function (Svg) {
     "use strict";
-    var HATCH = 0.4, LABEL_CAP = 2.5, FOOT_CAP = 2;
+    var PEN = 0.4, HATCH = 0.3, LABEL_CAP = 2.5, FOOT_CAP = 2;
 
     var V1 = {
         version: 1, sheetMm: [153, 190], markerMm: 12, tickMm: 3, labelMm: 4,
@@ -26,7 +26,7 @@
         },
         boxes: ["the", "quick", "brown", "foxes", "jumping", "over", "lazy", "dogs", "station", "window", "mother", "and", "should",
             "every", "little", "garden"].map(function (w, i) {
-            return { word: w, x: [10, 81][i % 2], y: 21 + Math.floor(i / 2) * 19, w: 62, h: 14 };
+            return { word: w, x: [10, 81][i % 2], y: 23 + Math.floor(i / 2) * 19, w: 62, h: 14 };
         })
     };
 
@@ -45,20 +45,26 @@
         return out;
     }
 
-    // a marker: each run of black cells in a row is outlined and hatched with horizontal lines at most HATCH apart
+    // A marker as horizontal pen lines that fill its black cells and keep out of its white ones. The pen is PEN wide, so a
+    // line ends half a pen short of a white neighbour and the first and last lines of a row sit half a pen inside it: the ink's
+    // edge then falls on the cell edge (a line on the edge would grow the marker and shrink its white cells, which the
+    // detector misreads). Lines in a row are at most HATCH apart; where two black rows meet, a line on their shared edge.
     function marker(id, x, y, size) {
-        var cells = markerCells(id), cell = size / 6, out = [];
-        cells.forEach(function (row, r) {
+        var cells = markerCells(id), cell = size / 6, half = PEN / 2, out = [];
+        var black = function (r, c) { return r >= 0 && r < 6 && c >= 0 && c < 6 && cells[r][c] === 1; };
+        function runs(yy, on) {                    // segments over the cells where on(c), ends inset from white neighbours
             for (var c = 0; c < 6;) {
-                if (!row[c]) { c++; continue; }
+                if (!on(c)) { c++; continue; }
                 var c0 = c;
-                while (c < 6 && row[c]) c++;
-                var x0 = x + c0 * cell, x1 = x + c * cell, y0 = y + r * cell, y1 = y0 + cell;
-                out.push([[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]);
-                var n = Math.ceil(cell / HATCH);
-                for (var k = 1; k < n; k++) { var yy = y0 + k * cell / n; out.push([[x0, yy], [x1, yy]]); }
+                while (c < 6 && on(c)) c++;
+                out.push([[x + c0 * cell + half, yy], [x + c * cell - half, yy]]);
             }
-        });
+        }
+        var n = Math.ceil((cell - PEN) / HATCH);
+        for (var r = 0; r < 6; r++) {
+            if (r > 0) runs(y + r * cell, function (c) { return black(r - 1, c) && black(r, c); });
+            for (var k = 0; k <= n; k++) runs(y + r * cell + half + k * (cell - PEN) / n, function (c) { return black(r, c); });
+        }
         return out;
     }
 
