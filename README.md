@@ -34,7 +34,7 @@ editor, and keeps every OctoPrint dialog working on top of it.
   between them; a drawing is one `drawing.svg`. "Edit in the studio" reopens either with its settings.  The text box
   (with **Choose a PDF** above it) sits beside the live sheet, which updates as you type; **Layout** switches the
   ruled lines on.
-- **My hand (pen studio, 3.8.7):** **Add a hand** fits your own handwriting. Plot the template (or download it as
+- **My hand (pen studio, 3.8.9):** **Add a hand** fits your own handwriting. Plot the template (or download it as
   an A4 PDF and print it at 100 %), write the 16 words in their boxes, and upload a photo. The `pen-hand` service on a home-lab board
   (`services/pen_hand`) traces each word and fits a style in a few minutes; the studio shows each word as it's
   traced and writes a test line in the new hand. Saved hands come first in the hand chips (rename and delete under

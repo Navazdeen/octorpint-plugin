@@ -1513,7 +1513,7 @@ def _http_fetch(url, on_chunk):
 
 
 __plugin_name__ = "Kobra UI"
-__plugin_version__ = "3.8.7"
+__plugin_version__ = "3.8.9"
 __plugin_description__ = "Full-screen console for the Kobra 2 Neo on OctoPrint + Klipper"
 __plugin_pythoncompat__ = ">=3.9,<4"
 __plugin_implementation__ = KobraUiPlugin()

@@ -282,13 +282,14 @@ const summary = (d) => ({ id: d.id, name: d.name, original: d.original, size_mm:
   ok("W the weights URL carries the pinned checksum (a new pin is a new URL)", LOADS.length > 0 && LOADS.every(u => /\/pengpt\/pengpt\.npz\?v=d678fc79c863/.test(u)), LOADS);
   await p.setInputFiles("#kui-pen-pdf", __dirname + "/../../octorpint-plugin-pen/tests/pen/fixtures/notes.pdf");
   await p.waitForFunction(VM_ => { const v = eval(VM_); return v.penSheets().length && !v.penBusy(); }, VM, { timeout: 30000 }).catch(() => {});
-  const WR = await p.evaluate(VM_ => { const v = eval(VM_); return { sheets: v.penSheets().length, src: (document.getElementById("kui-pen-src") || {}).innerText || "", hand: v.penHand(), writes: window._W.filter(x => x.write).length }; }, VM);
+  const WR = await p.evaluate(VM_ => { const v = eval(VM_); return { sheets: v.penSheets().length, src: (document.getElementById("kui-pen-src") || {}).innerText || "", hand: v.penHand(), writes: window._W.filter(x => x.write).length, cur: v.penCur(), title: document.getElementById("kui-pen-sheettitle").innerText }; }, VM);
+  ok("W while it writes, the preview follows the text onto each new sheet (ends on sheet 3 of 3)", WR.cur === 2 && WR.title === "Sheet 3 of 3", WR);
   ok("W a 2-page PDF becomes 3 sheets at the defaults, written in the hand 'sam'", WR.sheets === 3 && /notes\.pdf/.test(WR.src) && /2 pages/.test(WR.src) && WR.hand === "sam" && WR.writes > 0, WR);
   await p.screenshot({ path: require("os").homedir() + "/kobra-printer/shots/pen-write.png" });
   const w0 = WR.writes;
-  await p.evaluate(VM_ => { const v = eval(VM_); v.penLineMm(7); }, VM); await p.waitForTimeout(800);
-  const RL = await p.evaluate(VM_ => { const v = eval(VM_); return { sheets: v.penSheets().length, writes: window._W.filter(x => x.write).length }; }, VM);
-  ok("W changing line spacing lays the sheets out again without writing again", RL.writes === w0 && RL.sheets === 2, { w0, RL });
+  await p.evaluate(VM_ => { const v = eval(VM_); v.penCur(0); v.penLineMm(7); }, VM); await p.waitForTimeout(800);
+  const RL = await p.evaluate(VM_ => { const v = eval(VM_); return { sheets: v.penSheets().length, writes: window._W.filter(x => x.write).length, cur: v.penCur() }; }, VM);
+  ok("W changing line spacing lays the sheets out again without writing again, and keeps the sheet you picked", RL.writes === w0 && RL.sheets === 2 && RL.cur === 0, { w0, RL });
   await p.evaluate(VM_ => { const v = eval(VM_); v.penLineMm(9); }, VM); await p.waitForTimeout(500);
   await p.evaluate(() => document.getElementById("kui-pen-save").click());
   await p.waitForFunction(VM_ => { const v = eval(VM_); return !v.penStudio() && v.plotSub().design; }, VM, { timeout: 20000 }).catch(() => {});

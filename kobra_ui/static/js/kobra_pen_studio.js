@@ -364,7 +364,14 @@ window.KobraPenStudio = function (self, h) {
     // the estimate is a lower bound: if the written words still run past the sheets, stop writing there
     paged.subscribe(function (pg) { if (pg.over && writing()) { stopped = true; eng().cancel(); writing(null); } });
     self.penCur = ko.observable(0);
-    self.penSheets.subscribe(function (s) { if (self.penCur() >= s.length) self.penCur(Math.max(0, s.length - 1)); });
+    // while it writes, the preview follows the text onto each new sheet, unless you picked an earlier one to look at;
+    // a layout change (no writing) keeps the sheet you're on
+    var sheetsBefore = 0;
+    self.penSheets.subscribe(function (s) {
+        var was = sheetsBefore; sheetsBefore = s.length;
+        if (self.penBusy() && s.length > was && self.penCur() >= was - 1) self.penCur(s.length - 1);
+        else if (self.penCur() >= s.length) self.penCur(Math.max(0, s.length - 1));
+    });
     self.penCurSheet = ko.pureComputed(function () { return self.penSheets()[self.penCur()] || null; });
     self.penVB = ko.pureComputed(function () { var s = sheetMm(); return "0 0 " + s[0] + " " + s[1]; });
     self.penPaper = ko.pureComputed(function () { var s = sheetMm(), m = clampNum(self.penMarginMm(), 5, 30, 12); return { w: s[0], h: s[1], m: m, iw: s[0] - 2 * m, ih: s[1] - 2 * m }; });
