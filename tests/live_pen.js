@@ -361,6 +361,37 @@ const summary = (d) => ({ id: d.id, name: d.name, original: d.original, size_mm:
     /^rgb\(/.test(LAY.bg) && LAY.inCard && !LAY.overlaps, LAY);
   ok("H Add a hand opens three steps: Get the template (Plot it, Download to print), Upload (fa-camera, name 'My hand'), Fitting",
     A1.open && A1.plot && A1.dl && A1.photo && A1.cam && A1.name === "My hand" && !/heic|heif/i.test(A1.accept) && /Get the template/.test(A1.steps[0]) && /Upload/.test(A1.steps[1]) && /Fitting/.test(A1.steps[2]), A1);
+  const TPDL = await p.evaluate(async () => {
+    let blob = null, name = null; const cu = URL.createObjectURL, ck = HTMLAnchorElement.prototype.click;
+    URL.createObjectURL = (b) => { blob = b; return "blob:x"; }; HTMLAnchorElement.prototype.click = function () { name = this.download; };
+    document.getElementById("kui-pen-tpldl").click();
+    URL.createObjectURL = cu; HTMLAnchorElement.prototype.click = ck;
+    return { name, type: blob && blob.type, head: blob ? (await blob.text()).slice(0, 8) : null, label: document.getElementById("kui-pen-tpldl").innerText.trim() };
+  });
+  ok("H the template downloads as a PDF", TPDL.name === "handwriting-template.pdf" && TPDL.type === "application/pdf" && TPDL.head === "%PDF-1.4" && /PDF/.test(TPDL.label), TPDL);
+  const panelOpen = () => p.evaluate(() => !!(document.getElementById("kui-pen-handpanel") || {}).offsetParent);
+  const CL = {};
+  for (const [k, sel] of [["text", "#kui-pen-views button:nth-child(2)"], ["ink", "#kui-pen-views button:nth-child(1)"], ["layout", "#kui-pen-layout"]]) {
+    if (!(await panelOpen())) { await p.evaluate(() => document.getElementById("kui-pen-addhand").click()); await p.waitForTimeout(300); }
+    await p.click(sel); await p.waitForTimeout(300); CL[k] = await panelOpen();
+  }
+  ok("H pressing Ink, Text or Layout closes Add a hand", CL.text === false && CL.ink === false && CL.layout === false, CL);
+  await p.evaluate(VM_ => { const v = eval(VM_); v.penLayout(false); v.penView("ink"); v.penText("Dear Ana,\n\nThe garden is lovely this week and the window boxes are full."); }, VM);
+  await p.waitForFunction(VM_ => !!eval(VM_).penCurSheet(), VM, { timeout: 20000 }).catch(() => {});
+  const VW = { tabs: await p.evaluate(() => [...document.querySelectorAll("#kui-pen-views button")].map(b => b.innerText.trim())) };
+  await p.click("#kui-pen-views button:nth-child(2)"); await p.waitForTimeout(400);
+  Object.assign(VW, await p.evaluate(() => { const ta = document.getElementById("kui-pen-text"), sv = document.querySelector("#kui-pen-studio .kp-paper");
+    const a = ta && ta.getBoundingClientRect(), b = sv && sv.getBoundingClientRect();
+    return { ta: !!(ta && ta.offsetParent), svg: !!(b && b.width > 100), side: !!(a && b && (a.right <= b.left + 1 || b.right <= a.left + 1 || a.bottom <= b.top + 1)), ink: ((document.querySelector("#kui-pen-studio .kp-paperink") || { getAttribute: () => "" }).getAttribute("d") || "").length }; }));
+  const rules = () => p.evaluate(() => ({ n: document.querySelectorAll("#kui-pen-studio .kp-paperrule").length, pressed: document.getElementById("kui-pen-layout").getAttribute("aria-pressed") }));
+  VW.off = await rules(); await p.click("#kui-pen-layout"); await p.waitForTimeout(300); VW.on = await rules();
+  VW.view = await p.evaluate(VM_ => eval(VM_).penView(), VM);
+  await p.screenshot({ path: require("os").homedir() + "/kobra-printer/shots/pen-text-split.png" });
+  await p.click("#kui-pen-layout"); await p.waitForTimeout(300); VW.again = await rules();
+  ok("V the sheet has two tabs, Ink and Text; Text shows the input box beside the live preview; Layout is a switch over either",
+    VW.tabs.join() === "Ink,Text" && VW.ta && VW.svg && VW.side && VW.ink > 50 && VW.off.n === 0 && VW.off.pressed === "false" && VW.on.n > 0 && VW.on.pressed === "true" && VW.view === "text" && VW.again.n === 0, VW);
+  await p.evaluate(VM_ => { const v = eval(VM_); v.penView("ink"); v.penText(""); }, VM);
+  await p.evaluate(() => document.getElementById("kui-pen-addhand").click()); await p.waitForTimeout(400);
   await p.setInputFiles("#kui-pen-handphoto", { name: "sheet.jpg", mimeType: "image/jpeg", buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9]) });
   await p.waitForFunction(VM_ => eval(VM_).penFit().state === "done", VM, { timeout: 30000 }).catch(() => {});
   await p.waitForFunction(() => { const e = document.querySelector("#kui-pen-handtest path"); return e && (e.getAttribute("d") || "").length > 10; }, null, { timeout: 15000 }).catch(() => {});

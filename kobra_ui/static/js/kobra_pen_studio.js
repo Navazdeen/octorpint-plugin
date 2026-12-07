@@ -229,7 +229,11 @@ window.KobraPenStudio = function (self, h) {
     self.penText = ko.observable("");
     self.penSource = ko.observable(null);                 // {name, pages, words}
     self.penDropped = ko.observable(0);
-    self.penView = ko.observable("ink");                  // ink | layout | text
+    self.penView = ko.observable("ink");                  // ink | text (the input box beside the live preview)
+    self.penLayout = ko.observable(false);                // the rules and margins over the sheet, in either view
+    // the sheet's own controls close Add a hand (its fit keeps going: Add a hand picks it up again)
+    self.penShowView = function (v) { self.penAddClose(); self.penView(v); };
+    self.penLayoutToggle = function () { self.penAddClose(); self.penLayout(!self.penLayout()); };
     self.penHands = ko.observableArray([]);
     self.penHand = ko.observable("sam");
     var handChips = ko.observableArray([]);
@@ -710,8 +714,8 @@ window.KobraPenStudio = function (self, h) {
     };
     self.penTplDownload = function () {
         if (!TPL) return;
-        var a = document.createElement("a"), u = URL.createObjectURL(new Blob([TPL.sheet(TPL.V1)], { type: "image/svg+xml" }));
-        a.href = u; a.download = "handwriting-template.svg"; document.body.appendChild(a); a.click(); a.remove();
+        var a = document.createElement("a"), u = URL.createObjectURL(new Blob([TPL.pdf(TPL.V1)], { type: "application/pdf" }));
+        a.href = u; a.download = "handwriting-template.pdf"; document.body.appendChild(a); a.click(); a.remove();
         setTimeout(function () { URL.revokeObjectURL(u); }, 5000);
     };
 

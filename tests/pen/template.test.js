@@ -111,3 +111,40 @@ test("every marker keeps 3 mm of clear paper around it (ArUco needs a quiet zone
         others.forEach((r) => assert.ok(!overlap(zone, r), "marker " + m.id + " crowded"));
     });
 });
+
+/* The download is a PDF (A4, the sheet at its true size in the middle, so a printer's margins never clip a marker). */
+const PT = 72 / 25.4;
+test("pdf(): a one-page A4 PDF whose xref points at every object", () => {
+    const pdf = T.pdf(V1);
+    assert.match(pdf, /^%PDF-1\.4\n/);
+    assert.match(pdf, /%%EOF\n$/);
+    assert.match(pdf, /\/MediaBox \[0 0 595\.28 841\.89\]/);
+    assert.ok(/^[\x00-\x7f]*$/.test(pdf), "ASCII only, so string offsets are byte offsets");
+    const xref = +pdf.match(/startxref\n(\d+)\n/)[1];
+    assert.equal(pdf.slice(xref, xref + 4), "xref");
+    const offs = pdf.slice(xref).match(/^\d{10} 00000 n $/gm).map((l) => +l.slice(0, 10));
+    offs.forEach((o, i) => assert.equal(pdf.slice(o, o + String(i + 1).length + 6), (i + 1) + " 0 obj"));
+    const len = +pdf.match(/\/Length (\d+)/)[1], s = pdf.indexOf("stream\n") + 7;
+    assert.equal(pdf.slice(s + len, s + len + 10), "\nendstream");
+});
+
+test("pdf(): every stroke of the sheet, 0.4 mm round pen, centred at true size", () => {
+    const pdf = T.pdf(V1), lines = T.strokes(V1);
+    assert.equal((pdf.match(/ m\n/g) || []).length, lines.length);
+    assert.match(pdf, new RegExp((0.4 * PT).toFixed(2) + " w 1 J 1 j"));
+    const ox = (210 - V1.sheetMm[0]) / 2, oy = (297 - V1.sheetMm[1]) / 2, p = lines[0][0];
+    const first = pdf.match(/([\d.]+) ([\d.]+) m\n/);
+    assert.ok(Math.abs(+first[1] - (ox + p[0]) * PT) < 0.01 && Math.abs(+first[2] - (297 - oy - p[1]) * PT) < 0.01);
+});
+
+test("pdf(): pdf.js opens it as one A4 page with the strokes", async () => {
+    const dir = path.join(__dirname, "../../kobra_ui/static/vendor/pdfjs/");
+    const pj = await import(dir + "pdf.min.mjs");
+    pj.GlobalWorkerOptions.workerSrc = dir + "pdf.worker.min.mjs";
+    const doc = await pj.getDocument({ data: new Uint8Array(Buffer.from(T.pdf(V1), "latin1")), isEvalSupported: false, useWorkerFetch: false }).promise;
+    assert.equal(doc.numPages, 1);
+    const page = await doc.getPage(1);
+    assert.deepEqual(page.view.map((v) => Math.round(v)), [0, 0, 595, 842]);
+    const ops = await page.getOperatorList();
+    assert.ok(ops.fnArray.length > T.strokes(V1).length);
+});

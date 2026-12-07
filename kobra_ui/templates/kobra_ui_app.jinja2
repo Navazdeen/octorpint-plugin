@@ -879,10 +879,10 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
               <h2 id="kui-pen-sheettitle" data-bind="text: penSheetTitle()"></h2>
               <span class="kp-pstatus" data-bind="visible: penStatus()"><i class="fa-solid fa-signature" aria-hidden="true" data-bind="css: { 'im-running im-draw': penBusy() }"></i><span data-bind="text: penStatus()"></span></span>
               <div class="kp-tools"><span class="seg kp-seg" id="kui-pen-views" role="group" aria-label="Show">
-                <button type="button" data-bind="attr: { 'aria-pressed': penView() === 'ink' ? 'true' : 'false' }, click: function () { penView('ink') }">Ink</button>
-                <button type="button" data-bind="attr: { 'aria-pressed': penView() === 'layout' ? 'true' : 'false' }, click: function () { penView('layout') }">Layout</button>
-                <button type="button" data-bind="attr: { 'aria-pressed': penView() === 'text' ? 'true' : 'false' }, click: function () { penView('text') }">Text</button>
-              </span></div>
+                <button type="button" data-bind="attr: { 'aria-pressed': penView() === 'ink' ? 'true' : 'false' }, click: function () { penShowView('ink') }">Ink</button>
+                <button type="button" data-bind="attr: { 'aria-pressed': penView() === 'text' ? 'true' : 'false' }, click: function () { penShowView('text') }">Text</button>
+              </span>
+              <button type="button" class="kb sm kp-toggle" id="kui-pen-layout" title="Show the lines and margins" data-bind="attr: { 'aria-pressed': penLayout() ? 'true' : 'false' }, click: penLayoutToggle"><i class="fa-solid fa-ruler-combined"></i>Layout</button></div>
             </div>
             <div class="kp-board kp-penboard">
               <!-- Add a hand (spec 2026-12-06-pen-hand §5): the template, a photo, the fit -->
@@ -893,7 +893,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                   <section class="kp-hstep"><h4><b class="num">1</b>Get the template</h4>
                     <p>Write each of the 16 words in its box, in your normal hand, with a dark pen.</p>
                     <div class="kp-row"><button type="button" class="kb sm accent im-draw" id="kui-pen-tplplot" data-bind="click: penTplPlot"><i class="fa-solid fa-pen-nib"></i>Plot it</button>
-                      <button type="button" class="kb sm im-drop" id="kui-pen-tpldl" data-bind="click: penTplDownload"><i class="fa-solid fa-download"></i>Download to print</button></div></section>
+                      <button type="button" class="kb sm im-drop" id="kui-pen-tpldl" data-bind="click: penTplDownload"><i class="fa-regular fa-file-pdf"></i>Download PDF</button></div></section>
                   <section class="kp-hstep"><h4><b class="num">2</b>Upload</h4>
                     <!-- ko if: penSvc().state === 'down' --><p class="kp-pinfo warn" id="kui-pen-handoffline"><i class="fa-solid fa-plug-circle-xmark im-warn" aria-hidden="true"></i><span data-bind="text: penSvc().reason"></span></p><!-- /ko -->
                     <!-- ko if: penSvc().state === 'checking' --><p class="kp-muted"><span class="spin" aria-hidden="true"></span> Asking the Rock 5C…</p><!-- /ko -->
@@ -914,23 +914,25 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                       <button type="button" class="kb sm primary im-jog-right" id="kui-pen-handsave" data-bind="visible: penFit().state === 'done', click: penHandSave"><i class="fa-solid fa-floppy-disk"></i>Save hand</button></div></section>
                 </div>
               </div>
-              <!-- ko if: penView() !== 'text' -->
+              <div class="kp-penwork" data-bind="css: { split: penView() === 'text' }">
+              <!-- ko if: penView() === 'text' -->
+              <label class="kp-pentext"><span>The text to write. <b># </b>starts a heading, <b>- </b>a list item, a blank line a new paragraph.</span>
+                <textarea id="kui-pen-text" spellcheck="true" data-bind="textInput: penText" placeholder="Type or paste here, or choose a PDF"></textarea></label>
+              <!-- /ko -->
+              <div class="kp-penview">
               <svg class="kp-paper" preserveAspectRatio="xMidYMid meet" role="img" aria-label="The sheet as it will be drawn" data-bind="attr: { viewBox: penVB() }">
                 <rect class="kp-paperbg" x="0" y="0" data-bind="attr: { width: penPaper().w, height: penPaper().h }"></rect>
                 <rect class="kp-papermargin" data-bind="attr: { x: penPaper().m, y: penPaper().m, width: penPaper().iw, height: penPaper().ih }"></rect>
-                <!-- ko if: penView() === 'layout' --><!-- ko foreach: penRules() --><line class="kp-paperrule" data-bind="attr: { x1: x1, x2: x2, y1: y, y2: y }, css: type"></line><!-- /ko --><!-- /ko -->
-                <path class="kp-paperink" data-bind="attr: { d: penInkD() }, style: { stroke: penPenObj().color, opacity: penView() === 'layout' ? .35 : 1 }"></path>
+                <!-- ko if: penLayout() --><!-- ko foreach: penRules() --><line class="kp-paperrule" data-bind="attr: { x1: x1, x2: x2, y1: y, y2: y }, css: type"></line><!-- /ko --><!-- /ko -->
+                <path class="kp-paperink" data-bind="attr: { d: penInkD() }, style: { stroke: penPenObj().color, opacity: penLayout() ? .35 : 1 }"></path>
               </svg>
               <div class="kp-bwait" data-bind="visible: !penCurSheet()">
                 <!-- ko if: penLayoutErr() --><i class="fa-solid fa-triangle-exclamation im-warn" aria-hidden="true"></i><span data-bind="text: penLayoutErr()"></span><!-- /ko -->
                 <!-- ko ifnot: penLayoutErr() --><!-- ko if: penBusy() --><span class="spin" aria-hidden="true"></span>Writing…<!-- /ko --><!-- ko ifnot: penBusy() --><i class="fa-regular fa-file-lines" aria-hidden="true"></i><span>Choose a PDF or type under <b>Text</b>.</span><!-- /ko --><!-- /ko -->
               </div>
               <span class="chip kp-paperchip" data-bind="visible: !!penCurSheet()"><i class="fa-solid fa-ruler-combined" aria-hidden="true"></i><span data-bind="text: penLayoutChip()"></span></span>
-              <!-- /ko -->
-              <!-- ko if: penView() === 'text' -->
-              <label class="kp-pentext"><span>The text to write. <b># </b>starts a heading, <b>- </b>a list item, a blank line a new paragraph.</span>
-                <textarea id="kui-pen-text" spellcheck="true" data-bind="textInput: penText" placeholder="Type or paste here, or choose a PDF"></textarea></label>
-              <!-- /ko -->
+              </div>
+              </div>
             </div>
             <div class="kp-pstrip" data-bind="visible: penSheets().length">
               <!-- ko foreach: penStrip() -->

@@ -134,5 +134,27 @@
 
     function sheet(t) { return Svg.sheetSvg(strokes(t || V1), { sheetMm: (t || V1).sheetMm, color: "#000000" }); }
 
-    return { V1: V1, strokes: strokes, sheet: sheet, markerCells: markerCells };
+    // The sheet as a one-page A4 PDF, at its true size in the middle of the page (so a printer's margins never clip a
+    // marker), drawn with the same 0.4 mm round pen as the plotter. ASCII only: string offsets are the xref's byte offsets.
+    var A4 = [210, 297], PT = 72 / 25.4;
+    function pdf(t) {
+        t = t || V1;
+        var ox = (A4[0] - t.sheetMm[0]) / 2, oy = (A4[1] - t.sheetMm[1]) / 2, f = function (v) { return (v * PT).toFixed(2); };
+        var ops = [f(PEN) + " w 1 J 1 j 0 G"];
+        strokes(t).forEach(function (line) {
+            line.forEach(function (p, i) { ops.push(f(ox + p[0]) + " " + f(A4[1] - oy - p[1]) + (i ? " l" : " m")); });
+            ops.push("S");
+        });
+        var stream = ops.join("\n");
+        var objs = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 " + f(A4[0]) + " " + f(A4[1]) + "] /Contents 4 0 R /Resources << >> >>",
+            "<< /Length " + stream.length + " >>\nstream\n" + stream + "\nendstream"];
+        var out = "%PDF-1.4\n", offs = [];
+        objs.forEach(function (o, i) { offs.push(out.length); out += (i + 1) + " 0 obj\n" + o + "\nendobj\n"; });
+        var xref = out.length;
+        out += "xref\n0 " + (objs.length + 1) + "\n0000000000 65535 f \n" + offs.map(function (o) { return ("000000000" + o).slice(-10) + " 00000 n \n"; }).join("");
+        return out + "trailer\n<< /Size " + (objs.length + 1) + " /Root 1 0 R >>\nstartxref\n" + xref + "\n%%EOF\n";
+    }
+
+    return { V1: V1, strokes: strokes, sheet: sheet, pdf: pdf, markerCells: markerCells };
 });
