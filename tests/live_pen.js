@@ -370,27 +370,26 @@ const summary = (d) => ({ id: d.id, name: d.name, original: d.original, size_mm:
   });
   ok("H the template downloads as a PDF", TPDL.name === "handwriting-template.pdf" && TPDL.type === "application/pdf" && TPDL.head === "%PDF-1.4" && /PDF/.test(TPDL.label), TPDL);
   const panelOpen = () => p.evaluate(() => !!(document.getElementById("kui-pen-handpanel") || {}).offsetParent);
-  const CL = {};
-  for (const [k, sel] of [["text", "#kui-pen-views button:nth-child(2)"], ["ink", "#kui-pen-views button:nth-child(1)"], ["layout", "#kui-pen-layout"]]) {
-    if (!(await panelOpen())) { await p.evaluate(() => document.getElementById("kui-pen-addhand").click()); await p.waitForTimeout(300); }
-    await p.click(sel); await p.waitForTimeout(300); CL[k] = await panelOpen();
-  }
-  ok("H pressing Ink, Text or Layout closes Add a hand", CL.text === false && CL.ink === false && CL.layout === false, CL);
-  await p.evaluate(VM_ => { const v = eval(VM_); v.penLayout(false); v.penView("ink"); v.penText("Dear Ana,\n\nThe garden is lovely this week and the window boxes are full."); }, VM);
+  if (!(await panelOpen())) { await p.evaluate(() => document.getElementById("kui-pen-addhand").click()); await p.waitForTimeout(300); }
+  await p.click("#kui-pen-layout"); await p.waitForTimeout(300);
+  ok("H pressing Layout closes Add a hand", (await panelOpen()) === false);
+  await p.evaluate(VM_ => { const v = eval(VM_); v.penLayout(false); v.penText(""); }, VM); await p.waitForTimeout(400);
+  const VW = await p.evaluate(() => { const card = document.querySelector("#kui-pen-studio .kp-boardcard"), panel = document.querySelector("#kui-pen-studio aside.kp-panel"), vis = (e) => !!(e && e.offsetParent);
+    const pick = [...card.querySelectorAll("button")].find(b => /Choose a PDF/.test(b.innerText));
+    return { tabs: !!document.getElementById("kui-pen-views"), ta: vis(document.getElementById("kui-pen-text")), src: !!card.querySelector("#kui-pen-src"), srcInPanel: !!panel.querySelector("#kui-pen-src"),
+      pick: vis(pick), empty: (card.querySelector(".kp-bwait") || {}).innerText || "" }; });
+  await p.evaluate(VM_ => eval(VM_).penText("Dear Ana,\n\nThe garden is lovely this week and the window boxes are full."), VM);
   await p.waitForFunction(VM_ => !!eval(VM_).penCurSheet(), VM, { timeout: 20000 }).catch(() => {});
-  const VW = { tabs: await p.evaluate(() => [...document.querySelectorAll("#kui-pen-views button")].map(b => b.innerText.trim())) };
-  await p.click("#kui-pen-views button:nth-child(2)"); await p.waitForTimeout(400);
   Object.assign(VW, await p.evaluate(() => { const ta = document.getElementById("kui-pen-text"), sv = document.querySelector("#kui-pen-studio .kp-paper");
     const a = ta && ta.getBoundingClientRect(), b = sv && sv.getBoundingClientRect();
-    return { ta: !!(ta && ta.offsetParent), svg: !!(b && b.width > 100), side: !!(a && b && (a.right <= b.left + 1 || b.right <= a.left + 1 || a.bottom <= b.top + 1)), ink: ((document.querySelector("#kui-pen-studio .kp-paperink") || { getAttribute: () => "" }).getAttribute("d") || "").length }; }));
+    return { svg: !!(b && b.width > 100), side: !!(a && b && (a.right <= b.left + 1 || b.right <= a.left + 1 || a.bottom <= b.top + 1)), ink: ((document.querySelector("#kui-pen-studio .kp-paperink") || { getAttribute: () => "" }).getAttribute("d") || "").length }; }));
   const rules = () => p.evaluate(() => ({ n: document.querySelectorAll("#kui-pen-studio .kp-paperrule").length, pressed: document.getElementById("kui-pen-layout").getAttribute("aria-pressed") }));
   VW.off = await rules(); await p.click("#kui-pen-layout"); await p.waitForTimeout(300); VW.on = await rules();
-  VW.view = await p.evaluate(VM_ => eval(VM_).penView(), VM);
   await p.screenshot({ path: require("os").homedir() + "/kobra-printer/shots/pen-text-split.png" });
   await p.click("#kui-pen-layout"); await p.waitForTimeout(300); VW.again = await rules();
-  ok("V the sheet has two tabs, Ink and Text; Text shows the input box beside the live preview; Layout is a switch over either",
-    VW.tabs.join() === "Ink,Text" && VW.ta && VW.svg && VW.side && VW.ink > 50 && VW.off.n === 0 && VW.off.pressed === "false" && VW.on.n > 0 && VW.on.pressed === "true" && VW.view === "text" && VW.again.n === 0, VW);
-  await p.evaluate(VM_ => { const v = eval(VM_); v.penView("ink"); v.penText(""); }, VM);
+  ok("V one view, no tabs: the text box and Choose a PDF sit together beside the live sheet; Layout is a switch",
+    !VW.tabs && VW.ta && VW.src && !VW.srcInPanel && VW.pick && !/under/i.test(VW.empty) && VW.svg && VW.side && VW.ink > 50 && VW.off.n === 0 && VW.off.pressed === "false" && VW.on.n > 0 && VW.on.pressed === "true" && VW.again.n === 0, VW);
+  await p.evaluate(VM_ => eval(VM_).penText(""), VM);
   await p.evaluate(() => document.getElementById("kui-pen-addhand").click()); await p.waitForTimeout(400);
   await p.setInputFiles("#kui-pen-handphoto", { name: "sheet.jpg", mimeType: "image/jpeg", buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9]) });
   await p.waitForFunction(VM_ => eval(VM_).penFit().state === "done", VM, { timeout: 30000 }).catch(() => {});

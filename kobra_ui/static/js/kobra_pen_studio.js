@@ -171,7 +171,7 @@ window.KobraPenStudio = function (self, h) {
         self.penErr(""); dirty(false); editing(null); self.penHandGone(""); self.penAddClose();
         if (engine) engine.cancel();
         if (mode === "write") {
-            self.penText(""); self.penSource(null); words([]); self.penView("ink"); self.penCur(0); writtenKey = null; self.penDropped(0);
+            self.penText(""); self.penSource(null); words([]); self.penCur(0); writtenKey = null; self.penDropped(0);
         } else {
             self.penPrompt(""); self.penResults([]); self.penPick(-1); self.penCaption("");
         }
@@ -229,10 +229,8 @@ window.KobraPenStudio = function (self, h) {
     self.penText = ko.observable("");
     self.penSource = ko.observable(null);                 // {name, pages, words}
     self.penDropped = ko.observable(0);
-    self.penView = ko.observable("ink");                  // ink | text (the input box beside the live preview)
-    self.penLayout = ko.observable(false);                // the rules and margins over the sheet, in either view
-    // the sheet's own controls close Add a hand (its fit keeps going: Add a hand picks it up again)
-    self.penShowView = function (v) { self.penAddClose(); self.penView(v); };
+    self.penLayout = ko.observable(false);                // the ruled lines over the sheet, a switch
+    // the sheet's own control closes Add a hand (its fit keeps going: Add a hand picks it up again)
     self.penLayoutToggle = function () { self.penAddClose(); self.penLayout(!self.penLayout()); };
     self.penHands = ko.observableArray([]);
     self.penHand = ko.observable("sam");
@@ -407,11 +405,10 @@ window.KobraPenStudio = function (self, h) {
             self.toastClose(t);
             self.penSource({ name: f.name, pages: r.pages, words: r.words });
             self.penText(T.blocksToText(r.blocks));
-            self.penView("ink");
         }, function (x) {
             var msg = errText(x, "It couldn't be read");
             self.toastSet(t, "Can't use " + f.name, "bad", dot(msg));
-            if (msg === T.NO_TEXT) self.penView("text");
+            if (msg === T.NO_TEXT) { var ta = document.getElementById("kui-pen-text"); if (ta) ta.focus(); }
         });
     };
     self.penSourceText = ko.pureComputed(function () {

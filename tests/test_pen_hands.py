@@ -214,7 +214,7 @@ def test_settings_token_is_a_restricted_path():
     assert '["penHand", "token"]' in funcs["get_settings_restricted_paths"]
     assert '"penHand": {"url": "", "token": ""}' in funcs["get_settings_defaults"]
     assert 'data.pop("penHand", None)' in funcs["on_settings_save"]
-    assert '__plugin_version__ = "3.8.6"' in src
+    assert '__plugin_version__ = "3.8.7"' in src
 
 
 def test_pengpt_accepts_user_hand():

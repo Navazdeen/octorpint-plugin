@@ -878,10 +878,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
             <div class="kp-bhead">
               <h2 id="kui-pen-sheettitle" data-bind="text: penSheetTitle()"></h2>
               <span class="kp-pstatus" data-bind="visible: penStatus()"><i class="fa-solid fa-signature" aria-hidden="true" data-bind="css: { 'im-running im-draw': penBusy() }"></i><span data-bind="text: penStatus()"></span></span>
-              <div class="kp-tools"><span class="seg kp-seg" id="kui-pen-views" role="group" aria-label="Show">
-                <button type="button" data-bind="attr: { 'aria-pressed': penView() === 'ink' ? 'true' : 'false' }, click: function () { penShowView('ink') }">Ink</button>
-                <button type="button" data-bind="attr: { 'aria-pressed': penView() === 'text' ? 'true' : 'false' }, click: function () { penShowView('text') }">Text</button>
-              </span>
+              <div class="kp-tools">
               <button type="button" class="kb sm kp-toggle" id="kui-pen-layout" title="Show the lines and margins" data-bind="attr: { 'aria-pressed': penLayout() ? 'true' : 'false' }, click: penLayoutToggle"><i class="fa-solid fa-ruler-combined"></i>Layout</button></div>
             </div>
             <div class="kp-board kp-penboard">
@@ -914,11 +911,17 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
                       <button type="button" class="kb sm primary im-jog-right" id="kui-pen-handsave" data-bind="visible: penFit().state === 'done', click: penHandSave"><i class="fa-solid fa-floppy-disk"></i>Save hand</button></div></section>
                 </div>
               </div>
-              <div class="kp-penwork" data-bind="css: { split: penView() === 'text' }">
-              <!-- ko if: penView() === 'text' -->
-              <label class="kp-pentext"><span>The text to write. <b># </b>starts a heading, <b>- </b>a list item, a blank line a new paragraph.</span>
-                <textarea id="kui-pen-text" spellcheck="true" data-bind="textInput: penText" placeholder="Type or paste here, or choose a PDF"></textarea></label>
-              <!-- /ko -->
+              <div class="kp-penwork">
+              <div class="kp-penwords">
+                <div class="kp-psrc" id="kui-pen-src">
+                  <!-- ko if: penSource() --><i class="fa-regular fa-file-pdf" aria-hidden="true"></i><span class="kp-psrcname"><b data-bind="text: penSource().name"></b> <span class="kp-muted" data-bind="text: penSourceText()"></span></span>
+                  <button type="button" class="kb sm im-spin" data-bind="click: penChoosePdf"><i class="fa-solid fa-rotate"></i>Replace</button><!-- /ko -->
+                  <!-- ko ifnot: penSource() --><button type="button" class="kb sm im-drop" data-bind="click: penChoosePdf"><i class="fa-regular fa-file-pdf"></i>Choose a PDF</button><span class="kp-muted">or type below</span><!-- /ko -->
+                </div>
+                <textarea id="kui-pen-text" spellcheck="true" aria-label="The text to write" data-bind="textInput: penText" placeholder="Dear Ana,&#10;&#10;Type or paste what to write. It appears on the sheet as you type."></textarea>
+                <p class="kp-pkeys"><b># </b>heading <b>- </b>list item, blank line for a new paragraph<!-- ko if: penSource() -->. Only the PDF's text is used, so pictures and tables are left out<!-- /ko --></p>
+                <p class="kp-pinfo warn" data-bind="visible: penDropped() > 0"><i class="fa-solid fa-triangle-exclamation im-warn" aria-hidden="true"></i><span data-bind="text: penDropped() + (penDropped() === 1 ? ' character' : ' characters') + ' can’t be written by hand and were left out.'"></span></p>
+              </div>
               <div class="kp-penview">
               <svg class="kp-paper" preserveAspectRatio="xMidYMid meet" role="img" aria-label="The sheet as it will be drawn" data-bind="attr: { viewBox: penVB() }">
                 <rect class="kp-paperbg" x="0" y="0" data-bind="attr: { width: penPaper().w, height: penPaper().h }"></rect>
@@ -928,7 +931,7 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
               </svg>
               <div class="kp-bwait" data-bind="visible: !penCurSheet()">
                 <!-- ko if: penLayoutErr() --><i class="fa-solid fa-triangle-exclamation im-warn" aria-hidden="true"></i><span data-bind="text: penLayoutErr()"></span><!-- /ko -->
-                <!-- ko ifnot: penLayoutErr() --><!-- ko if: penBusy() --><span class="spin" aria-hidden="true"></span>Writing…<!-- /ko --><!-- ko ifnot: penBusy() --><i class="fa-regular fa-file-lines" aria-hidden="true"></i><span>Choose a PDF or type under <b>Text</b>.</span><!-- /ko --><!-- /ko -->
+                <!-- ko ifnot: penLayoutErr() --><!-- ko if: penBusy() --><span class="spin" aria-hidden="true"></span>Writing…<!-- /ko --><!-- ko ifnot: penBusy() --><i class="fa-solid fa-signature" aria-hidden="true"></i><span>Your words are written here as you type.</span><!-- /ko --><!-- /ko -->
               </div>
               <span class="chip kp-paperchip" data-bind="visible: !!penCurSheet()"><i class="fa-solid fa-ruler-combined" aria-hidden="true"></i><span data-bind="text: penLayoutChip()"></span></span>
               </div>
@@ -948,12 +951,6 @@ if (document.documentElement.classList.contains("kui-on") && !document.getElemen
             <div class="kp-phead"><h2 id="kui-pen-ptitle">Write</h2><span class="kp-aside kp-pmodel" id="kui-pen-model"><i class="fa-solid" aria-hidden="true" data-bind="css: penModelReady() ? 'fa-circle-check ok' : penModel().state === 'failed' ? 'fa-triangle-exclamation im-warn' : 'fa-cloud-arrow-down'"></i><span data-bind="text: penModelText()"></span></span></div>
             <div class="kp-pbody kp-pform">
               <button type="button" class="kb primary im-drop" id="kui-pen-get" data-bind="visible: penModel().state === 'need' || penModel().state === 'failed', click: penGet"><i class="fa-solid fa-cloud-arrow-down"></i><span data-bind="text: penGetText()"></span></button>
-              <div class="kp-asect"><h3><i class="fa-regular fa-file-pdf" aria-hidden="true"></i>Source</h3>
-                <div class="kp-psrc" id="kui-pen-src"><span><!-- ko if: penSource() --><b data-bind="text: penSource().name"></b> <span class="kp-muted" data-bind="text: penSourceText()"></span><!-- /ko --><!-- ko ifnot: penSource() --><span class="kp-muted">Typed text</span><!-- /ko --></span>
-                  <button type="button" class="kb sm im-spin" data-bind="click: penChoosePdf"><i class="fa-solid" data-bind="css: penSource() ? 'fa-rotate' : 'fa-file-pdf'"></i><span data-bind="text: penSource() ? 'Replace' : 'Choose a PDF'"></span></button></div>
-                <p class="kp-pinfo"><i class="fa-solid fa-circle-info" aria-hidden="true"></i><span>Only the text is used: pictures and tables are left out. Edit anything under <b>Text</b>.</span></p>
-                <p class="kp-pinfo warn" data-bind="visible: penDropped() > 0"><i class="fa-solid fa-triangle-exclamation im-warn" aria-hidden="true"></i><span data-bind="text: penDropped() + (penDropped() === 1 ? ' character' : ' characters') + ' can’t be written by hand and were left out.'"></span></p>
-              </div>
               <div class="kp-asect"><h3><i class="fa-solid fa-signature" aria-hidden="true"></i>Hand</h3>
                 <div class="kp-chips" id="kui-pen-handchips">
                   <!-- ko foreach: penHandChips() --><button type="button" class="kp-chipb" data-bind="css: { on: $root.penHand() === key, mine: user }, attr: { 'aria-pressed': $root.penHand() === key ? 'true' : 'false' }, click: $root.penHandPick"><!-- ko if: user --><i class="fa-solid fa-user-pen" aria-hidden="true"></i><!-- /ko --><span data-bind="text: label"></span></button><!-- /ko -->
